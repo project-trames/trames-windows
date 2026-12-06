@@ -220,7 +220,7 @@ impl Machine {
         let bytes = unsafe {
             std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
         };
-        self.partition.ram.put(MAILBOX, bytes);
+        self.cpu.ram.put(MAILBOX, bytes);
         for (at, value) in [
             (0x90, state.cs as u64),
             (0x98, state.ss as u64),
@@ -230,7 +230,7 @@ impl Machine {
             (0xb8, state.trap),
             (0xc8, state.orig_rax),
         ] {
-            self.partition.ram.put(MAILBOX + at, &value.to_le_bytes());
+            self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
         }
         self.set(
             &[
@@ -277,7 +277,7 @@ impl Machine {
                 size_of::<X86_64Registers>(),
             )
         };
-        self.partition.ram.copy(MAILBOX, output);
+        self.cpu.ram.copy(MAILBOX, output);
         let values = self.get(&fp_names())?;
         for i in 0..16 {
             vector_bytes(values[i], &mut state.fp.0[160 + i * 16..176 + i * 16]);
@@ -298,23 +298,23 @@ impl Machine {
         let exception =
             self.get64(WHvX64RegisterRip)? == monitor::VIRTUAL_BASE + monitor::EXCEPTION_OFFSET;
         state.cs = if exception {
-            self.partition.ram.word(MAILBOX + 0x90) as u16
+            self.cpu.ram.word(MAILBOX + 0x90) as u16
         } else {
             0x33
         };
         state.ss = if exception {
-            self.partition.ram.word(MAILBOX + 0x98) as u16
+            self.cpu.ram.word(MAILBOX + 0x98) as u16
         } else {
             0x2b
         };
-        state.orig_rax = self.partition.ram.word(MAILBOX + 0xc8);
+        state.orig_rax = self.cpu.ram.word(MAILBOX + 0xc8);
         state.trap = if exception {
-            self.partition.ram.word(MAILBOX + 0xb8)
+            self.cpu.ram.word(MAILBOX + 0xb8)
         } else {
             0
         };
         state.error_code = if exception {
-            self.partition.ram.word(MAILBOX + 0xa0)
+            self.cpu.ram.word(MAILBOX + 0xa0)
         } else {
             0
         };

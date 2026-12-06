@@ -4,11 +4,11 @@ mod context;
 use self::api::{check, Api};
 use crate::{Error, Result};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     mem::{size_of, ManuallyDrop},
     ptr::NonNull,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
 };
 use trames_execution::{X86_64Registers, X86_64UserState};
 use trames_x86_64::{
@@ -17,6 +17,7 @@ use trames_x86_64::{
 };
 use windows_sys::Win32::System::{Hypervisor::*, Memory::*};
 
+const PROCESSORS: u32 = 64;
 const RAM_BYTES: usize = 16 * 1024 * 1024;
 const MAILBOX: usize = 0x8000;
 const CONTROL_END: usize = 0x20000;
@@ -79,48 +80,170 @@ impl Drop for Ram {
 struct Partition {
     api: Api,
     handle: WHV_PARTITION_HANDLE,
-    ram: ManuallyDrop<Ram>,
+    free: Mutex<BTreeSet<u32>>,
 }
-// SAFETY: the only cross-thread operation is WHvCancelRunVirtualProcessor,
-// explicitly supported by WHP. RAM accesses and all CPU/table operations stay
-// on the !Send Machine's owner thread. Last-owner destruction is exclusive.
+// SAFETY: the native API supports independent vCPUs and cross-thread cancel.
+// Mutable user/control bytes stay with each !Send Machine's original thread.
 unsafe impl Send for Partition {}
 unsafe impl Sync for Partition {}
+impl Partition {
+    fn shared() -> Result<Arc<Self>> {
+        // WHP on this host permits one live partition per process. Keep that
+        // partition for process lifetime; individual CPUs/RAM retire normally.
+        static SHARED: OnceLock<Arc<Partition>> = OnceLock::new();
+        static INITIALIZING: Mutex<()> = Mutex::new(());
+        if let Some(partition) = SHARED.get() {
+            return Ok(partition.clone());
+        }
+        let _initializing = INITIALIZING.lock().unwrap();
+        if let Some(partition) = SHARED.get() {
+            return Ok(partition.clone());
+        }
+        let api = Api::load()?;
+        api.require_hypervisor()?;
+        context::require_profile()?;
+        let mut handle: WHV_PARTITION_HANDLE = 0;
+        // SAFETY: initialized handle output; guard owns all subsequent failures.
+        check(unsafe { (api.create)(&mut handle) }, "WHvCreatePartition")?;
+        let partition = Arc::new(Partition {
+            api,
+            handle,
+            free: Mutex::new((0..PROCESSORS).collect()),
+        });
+        let set_property = |code, data: *const std::ffi::c_void, bytes| {
+            // SAFETY: live partition before setup, exact property buffer.
+            check(
+                unsafe { (partition.api.property)(handle, code, data, bytes) },
+                "WHvSetPartitionProperty",
+            )
+        };
+        set_property(
+            WHvPartitionPropertyCodeProcessorCount,
+            (&PROCESSORS as *const u32).cast(),
+            4,
+        )?;
+        // CPUID exits are handled with Runtime's existing conservative profile.
+        set_property(
+            WHvPartitionPropertyCodeExtendedVmExits,
+            (&1u64 as *const u64).cast(), // WHV_EXTENDED_VM_EXITS.X64CpuidExit
+            8,
+        )?;
+        let cpuid: Vec<u32> = (0..=0x20)
+            .chain(0x8000_0000..=0x8000_0020)
+            .chain(0x4000_0000..=0x4000_0010)
+            .collect();
+        set_property(
+            WHvPartitionPropertyCodeCpuidExitList,
+            cpuid.as_ptr().cast(),
+            (cpuid.len() * 4) as u32,
+        )?;
+        // SAFETY: configured cold partition, stable initialized RAM.
+        check(
+            unsafe { (partition.api.setup)(handle) },
+            "WHvSetupPartition",
+        )?;
+        let _ = SHARED.set(partition.clone());
+        Ok(partition)
+    }
+}
 impl Drop for Partition {
     fn drop(&mut self) {
-        // SAFETY: no live Machine/vCPU/table owner remains. Cancellation retains
-        // this exact partition, so numeric/handle reuse cannot retarget it.
-        if unsafe { (self.api.delete)(self.handle) } >= 0 {
-            unsafe { ManuallyDrop::drop(&mut self.ram) };
+        // Only cold construction failures drop this process-owned partition.
+        unsafe { (self.api.delete)(self.handle) };
+    }
+}
+struct Processor {
+    partition: Arc<Partition>,
+    id: u32,
+    gpa: u64,
+    ram: ManuallyDrop<Ram>,
+    mapped: bool,
+    created: bool,
+}
+// SAFETY: only cancellation crosses threads. The complete processor lease,
+// including its original control RAM and ID, survives every cancellation clone.
+unsafe impl Send for Processor {}
+unsafe impl Sync for Processor {}
+impl Processor {
+    fn new(partition: &Arc<Partition>) -> Result<Arc<Self>> {
+        let ram = Ram::new()?;
+        let id = partition
+            .free
+            .lock()
+            .unwrap()
+            .pop_first()
+            .ok_or_else(|| Error("WHPX processor capacity exhausted".into()))?;
+        let mut processor = Self {
+            partition: partition.clone(),
+            id,
+            gpa: u64::from(id) * RAM_BYTES as u64,
+            ram: ManuallyDrop::new(ram),
+            mapped: false,
+            created: false,
+        };
+        check(
+            unsafe {
+                (partition.api.map)(
+                    partition.handle,
+                    processor.ram.0.as_ptr().cast(),
+                    processor.gpa,
+                    RAM_BYTES as u64,
+                    WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute,
+                )
+            },
+            "WHvMapGpaRange(control)",
+        )?;
+        processor.mapped = true;
+        check(
+            unsafe { (partition.api.create_cpu)(partition.handle, id, 0) },
+            "WHvCreateVirtualProcessor",
+        )?;
+        processor.created = true;
+        Ok(Arc::new(processor))
+    }
+}
+impl Drop for Processor {
+    fn drop(&mut self) {
+        // Last lease excludes every run/cancel. On a native teardown failure,
+        // retain both this RAM and the ID rather than permit dangling aliases.
+        if self.created
+            && unsafe { (self.partition.api.delete_cpu)(self.partition.handle, self.id) } < 0
+        {
+            return;
         }
-        // If Windows rejects destruction, retain its RAM rather than let a
-        // surviving mapping access freed host storage. This is a failure leak.
+        if self.mapped
+            && unsafe {
+                (self.partition.api.unmap)(self.partition.handle, self.gpa, RAM_BYTES as u64)
+            } < 0
+        {
+            return;
+        }
+        unsafe { ManuallyDrop::drop(&mut self.ram) };
+        self.partition.free.lock().unwrap().insert(self.id);
     }
 }
 #[derive(Clone)]
-pub struct Cancellation(Arc<Partition>);
+pub struct Cancellation(Arc<Processor>);
 impl Cancellation {
     pub fn cancel(&self) -> Result<()> {
-        // SAFETY: retained original partition, supported cross-thread API.
+        // The retained original CPU ID cannot be recycled while this lives.
         check(
-            unsafe { (self.0.api.cancel)(self.0.handle, 0, 0) },
+            unsafe { (self.0.partition.api.cancel)(self.0.partition.handle, self.0.id, 0) },
             "WHvCancelRunVirtualProcessor",
         )
     }
 }
 struct Page {
-    partition: Arc<Partition>,
+    cpu: Arc<Processor>,
     at: usize,
 }
-// SAFETY: distinct bump-allocated 4KiB pages in retained initialized RAM.
-// Tables are private to a stopped Machine and are never recycled while live.
+// SAFETY: distinct bump-allocated pages in the original CPU's retained RAM.
 unsafe impl TablePage for Page {
     fn physical_address(&self) -> u64 {
-        self.at as u64
+        self.cpu.gpa + self.at as u64
     }
     fn pointer(&self) -> NonNull<u64> {
-        // SAFETY: allocator checked this aligned complete page.
-        unsafe { NonNull::new_unchecked(self.partition.ram.0.as_ptr().add(self.at).cast()) }
+        unsafe { NonNull::new_unchecked(self.cpu.ram.0.as_ptr().add(self.at).cast()) }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -164,85 +287,32 @@ enum Stop {
 /// full session backend will bind canonical Runtime HardwareStorage pages.
 pub struct Machine {
     partition: Arc<Partition>,
+    cpu: Arc<Processor>,
     tables: Tables<Page>,
     next: usize,
     users: BTreeMap<u64, (usize, Permissions)>,
     stop: Stop,
     _owner: std::marker::PhantomData<Rc<()>>,
 }
-fn page(partition: &Arc<Partition>, next: &mut usize) -> Result<Page> {
+fn page(cpu: &Arc<Processor>, next: &mut usize) -> Result<Page> {
     if *next > RAM_BYTES - 4096 {
         return Err(Error("bounded WHPX RAM exhausted".into()));
     }
     let at = *next;
     *next += 4096;
     Ok(Page {
-        partition: partition.clone(),
+        cpu: cpu.clone(),
         at,
     })
 }
 impl Machine {
     pub fn new() -> Result<Self> {
-        let api = Api::load()?;
-        api.require_hypervisor()?;
-        context::require_profile()?;
-        let ram = Ram::new()?;
-        let mut handle: WHV_PARTITION_HANDLE = 0;
-        // SAFETY: initialized handle output; guard owns all subsequent failures.
-        check(unsafe { (api.create)(&mut handle) }, "WHvCreatePartition")?;
-        let partition = Arc::new(Partition {
-            api,
-            handle,
-            ram: ManuallyDrop::new(ram),
-        });
-        let set_property = |code, data: *const std::ffi::c_void, bytes| {
-            // SAFETY: live partition before setup, exact property buffer.
-            check(
-                unsafe { (partition.api.property)(handle, code, data, bytes) },
-                "WHvSetPartitionProperty",
-            )
-        };
-        set_property(
-            WHvPartitionPropertyCodeProcessorCount,
-            (&1u32 as *const u32).cast(),
-            4,
-        )?;
-        // CPUID exits are handled with Runtime's existing conservative profile.
-        set_property(
-            WHvPartitionPropertyCodeExtendedVmExits,
-            (&1u64 as *const u64).cast(), // WHV_EXTENDED_VM_EXITS.X64CpuidExit
-            8,
-        )?;
-        let cpuid: Vec<u32> = (0..=0x20)
-            .chain(0x8000_0000..=0x8000_0020)
-            .chain(0x4000_0000..=0x4000_0010)
-            .collect();
-        set_property(
-            WHvPartitionPropertyCodeCpuidExitList,
-            cpuid.as_ptr().cast(),
-            (cpuid.len() * 4) as u32,
-        )?;
-        // SAFETY: configured cold partition, stable initialized RAM.
-        check(
-            unsafe { (partition.api.setup)(handle) },
-            "WHvSetupPartition",
-        )?;
-        check(
-            unsafe {
-                (partition.api.map)(
-                    handle,
-                    partition.ram.0.as_ptr().cast(),
-                    0,
-                    RAM_BYTES as u64,
-                    WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute,
-                )
-            },
-            "WHvMapGpaRange",
-        )?;
+        let partition = Partition::shared()?;
+        let cpu = Processor::new(&partition)?;
         let mut next = CONTROL_END;
         // SAFETY: fresh private root; no CPU exists yet.
-        let mut tables = unsafe { Tables::new(page(&partition, &mut next)?, 36) }
-            .map_err(|e| Error(e.to_string()))?;
+        let mut tables =
+            unsafe { Tables::new(page(&cpu, &mut next)?, 36) }.map_err(|e| Error(e.to_string()))?;
         for (offset, physical, write, execute) in [
             (0, 0x10000, false, true),
             (0x5000, 0x5000, false, false),
@@ -256,22 +326,19 @@ impl Machine {
             unsafe {
                 tables.map_supervisor(
                     monitor::VIRTUAL_BASE + offset,
-                    physical,
+                    cpu.gpa + physical,
                     write,
                     execute,
-                    || page(&partition, &mut next),
+                    || page(&cpu, &mut next),
                 )
             }
             .map_err(|e| Error(e.to_string()))?;
         }
-        partition.ram.put(0x10000, monitor::image());
-        context::install_descriptors(&partition.ram);
-        check(
-            unsafe { (partition.api.create_cpu)(handle, 0, 0) },
-            "WHvCreateVirtualProcessor",
-        )?;
+        cpu.ram.put(0x10000, monitor::image());
+        context::install_descriptors(&cpu.ram);
         let mut machine = Self {
             partition,
+            cpu,
             tables,
             next,
             users: BTreeMap::new(),
@@ -282,7 +349,7 @@ impl Machine {
         Ok(machine)
     }
     pub fn cancellation(&self) -> Cancellation {
-        Cancellation(self.partition.clone())
+        Cancellation(self.cpu.clone())
     }
     fn mutable_checkpoint(&self) -> Result<()> {
         if matches!(self.stop, Stop::Initial | Stop::Mailbox) {
@@ -300,19 +367,19 @@ impl Machine {
         {
             return Err(Error("invalid, overlapping or oversized user page".into()));
         }
-        let storage = page(&self.partition, &mut self.next)?;
+        let storage = page(&self.cpu, &mut self.next)?;
         let at = storage.at;
-        self.partition.ram.put(at, bytes);
+        self.cpu.ram.put(at, bytes);
         // SAFETY: all hardware users stopped at accepted checkpoint. Pages
         // remain in this partition's monotonic arena until partition deletion.
         // The shared monitor reloads CR3 before every subsequent user entry.
         unsafe {
             self.tables.map_user(
                 address,
-                at as u64,
+                self.cpu.gpa + at as u64,
                 permissions.write,
                 permissions.execute,
-                || page(&self.partition, &mut self.next),
+                || page(&self.cpu, &mut self.next),
             )
         }
         .map_err(|e| Error(e.to_string()))?;
@@ -338,7 +405,7 @@ impl Machine {
                     .users
                     .get(&base)
                     .ok_or_else(|| Error(format!("unmapped guest address {address:#x}")))?;
-                self.partition
+                self.cpu
                     .ram
                     .copy(at + offset, &mut chunk[done..done + count]);
                 address += count as u64;
@@ -360,7 +427,7 @@ impl Machine {
                 unsafe {
                     (self.partition.api.run)(
                         self.partition.handle,
-                        0,
+                        self.cpu.id,
                         (&raw mut exit).cast(),
                         size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
                     )
@@ -405,9 +472,9 @@ impl Machine {
                         Exit::Syscall
                     } else {
                         Exit::Exception {
-                            vector: self.partition.ram.word(MAILBOX + 0xb8),
-                            error: self.partition.ram.word(MAILBOX + 0xa0),
-                            address: self.partition.ram.word(MAILBOX + 0xb0),
+                            vector: self.cpu.ram.word(MAILBOX + 0xb8),
+                            error: self.cpu.ram.word(MAILBOX + 0xa0),
+                            address: self.cpu.ram.word(MAILBOX + 0xb0),
                         }
                     });
                 }
@@ -434,7 +501,7 @@ impl Machine {
                 "syscall return requires its accepted continuation".into(),
             ));
         }
-        self.partition.ram.put(MAILBOX, &value.to_le_bytes());
+        self.cpu.ram.put(MAILBOX, &value.to_le_bytes());
         Ok(())
     }
     fn set(&self, names: &[WHV_REGISTER_NAME], values: &[WHV_REGISTER_VALUE]) -> Result<()> {
@@ -443,7 +510,7 @@ impl Machine {
             unsafe {
                 (self.partition.api.set)(
                     self.partition.handle,
-                    0,
+                    self.cpu.id,
                     names.as_ptr(),
                     names.len() as u32,
                     values.as_ptr(),
@@ -458,7 +525,7 @@ impl Machine {
             unsafe {
                 (self.partition.api.get)(
                     self.partition.handle,
-                    0,
+                    self.cpu.id,
                     names.as_ptr(),
                     names.len() as u32,
                     values.as_mut_ptr(),
@@ -509,10 +576,47 @@ impl Machine {
         )
     }
 }
-impl Drop for Machine {
-    fn drop(&mut self) {
-        // SAFETY: !Send owning thread, no run in progress. Partition and all
-        // mapped storage survive until every table/cancellation owner retires.
-        unsafe { (self.partition.api.delete_cpu)(self.partition.handle, 0) };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn independent_native_workers_share_one_partition_without_sharing_user_ram() {
+        let start = Arc::new(std::sync::Barrier::new(4));
+        let workers: Vec<_> = (0..4u64)
+            .map(|worker| {
+                let start = start.clone();
+                std::thread::spawn(move || -> Result<()> {
+                    let machine = Machine::new();
+                    start.wait();
+                    let mut machine = machine?;
+                    let tag = 0x7123_4567_0000_0000 | worker;
+                    let mut code = vec![0x49, 0xbc]; // movabs r12, tag
+                    code.extend_from_slice(&tag.to_le_bytes());
+                    code.extend_from_slice(&[0x48, 0xbb]); // movabs rbx, 0x600000
+                    code.extend_from_slice(&0x600000u64.to_le_bytes());
+                    code.extend_from_slice(&[0x4c, 0x89, 0x23, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+                    machine.map_page(0x400000, &code, Permissions::RX)?;
+                    machine.map_page(0x600000, &[], Permissions::RW)?;
+                    machine.map_page(0x700000, &[], Permissions::RW)?;
+                    machine.restore_user(&X86_64UserState::for_exec(0x400000, 0x701000))?;
+                    if !matches!(machine.run()?, Exit::Syscall) {
+                        return Err(Error("worker missed syscall".into()));
+                    }
+                    let state = machine.checkpoint_user()?;
+                    if state.regs.r12 != tag || state.orig_rax != 39 {
+                        return Err(Error("another worker replaced registers".into()));
+                    }
+                    let mut bytes = [0; 8];
+                    machine.read_user(0x600000, &mut bytes)?;
+                    if u64::from_le_bytes(bytes) != tag {
+                        return Err(Error("another worker replaced native RAM".into()));
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
     }
 }

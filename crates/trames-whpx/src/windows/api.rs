@@ -73,6 +73,7 @@ api! {
     create_cpu: "WHvCreateVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
     delete_cpu: "WHvDeleteVirtualProcessor" (WHV_PARTITION_HANDLE, u32),
     map: "WHvMapGpaRange" (WHV_PARTITION_HANDLE, *const c_void, u64, u64, WHV_MAP_GPA_RANGE_FLAGS),
+    unmap: "WHvUnmapGpaRange" (WHV_PARTITION_HANDLE, u64, u64),
     set: "WHvSetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *const WHV_REGISTER_VALUE),
     get: "WHvGetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *mut WHV_REGISTER_VALUE),
     run: "WHvRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, *mut c_void, u32),
