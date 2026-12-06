@@ -1,0 +1,15 @@
+[package]
+name = "trames-whpx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+trames-execution.workspace = true
+trames-x86_64.workspace = true
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_LibraryLoader", "Win32_System_Memory"] }
+
+[lints]
+workspace = true

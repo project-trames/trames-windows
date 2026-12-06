@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use trames_execution::X86_64FpState;
+use trames_x86_64::checkpoint;
+
+pub(super) fn require_profile() -> Result<()> {
+    let basic = core::arch::x86_64::__cpuid(1);
+    let extended = core::arch::x86_64::__cpuid(0x8000_0001);
+    if basic.edx & 0x0780_8171 != 0x0780_8171 || extended.edx & 0x2010_0800 != 0x2010_0800 {
+        return Err(Error(
+            "host lacks Runtime's baseline x87/SSE2/long-mode/NX/SYSCALL profile".into(),
+        ));
+    }
+    let mut fp = X86_64FpState::default();
+    // SAFETY: aligned initialized 512-byte local; FXSAVE changes no host state.
+    unsafe {
+        core::arch::asm!("fxsave64 [{}]", in(reg) fp.0.as_mut_ptr(), options(nostack, preserves_flags))
+    };
+    let mask = u32::from_le_bytes(fp.0[28..32].try_into().unwrap());
+    if mask & X86_64FpState::MXCSR_MASK != X86_64FpState::MXCSR_MASK {
+        return Err(Error(
+            "host MXCSR mask lacks the Runtime SSE2/DAZ profile".into(),
+        ));
+    }
+    Ok(())
+}
+pub(super) fn cpuid(leaf: u32, subleaf: u32) -> Result<[u32; 4]> {
+    let mut r = core::arch::x86_64::__cpuid_count(leaf, subleaf);
+    match leaf {
+        0 => r.eax = 1,
+        1 => {
+            r.ecx = 0;
+            r.edx &= 0x0780_8171;
+            r.ebx = 0;
+        }
+        0x8000_0000 => r.eax = 0x8000_0001,
+        0x8000_0001 => {
+            r.eax = 0;
+            r.ebx = 0;
+            r.ecx = 0;
+            r.edx = 0x2010_0800;
+        }
+        _ => return Ok([0; 4]),
+    }
+    Ok([r.eax, r.ebx, r.ecx, r.edx])
+}
+fn segment(selector: u16, base: u64, attributes: u16, limit: u32) -> WHV_REGISTER_VALUE {
+    WHV_REGISTER_VALUE {
+        Segment: WHV_X64_SEGMENT_REGISTER {
+            Base: base,
+            Limit: limit,
+            Selector: selector,
+            Anonymous: WHV_X64_SEGMENT_REGISTER_0 {
+                Attributes: attributes,
+            },
+        },
+    }
+}
+pub(super) fn install_descriptors(ram: &Ram) {
+    let tss = monitor::VIRTUAL_BASE + 0x6000;
+    let descriptor = 103 | ((tss & 0x00ff_ffff) << 16) | (0x8b << 40) | ((tss >> 24 & 0xff) << 56);
+    for (i, value) in [
+        0,
+        0x00af_9b00_0000_ffff,
+        0x00cf_9300_0000_ffff,
+        0,
+        0,
+        0x00cf_f300_0000_ffff,
+        0x00af_fb00_0000_ffff,
+        descriptor,
+        tss >> 32,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ram.put(0x5000 + i * 8, &value.to_le_bytes());
+    }
+    ram.put(0x6004, &monitor::STACK_TOP.to_le_bytes());
+    ram.put(0x6024, &monitor::IST_TOP.to_le_bytes());
+    ram.put(0x6066, &104u16.to_le_bytes());
+    for vector in 0..256 {
+        let target = monitor::VIRTUAL_BASE
+            + if vector < 32 {
+                0x500 + vector as u64 * 16
+            } else {
+                monitor::INTERNAL_OFFSET
+            };
+        let mut gate = [0; 16];
+        gate[..2].copy_from_slice(&(target as u16).to_le_bytes());
+        gate[2..4].copy_from_slice(&8u16.to_le_bytes());
+        gate[4] = u8::from(matches!(vector, 2 | 8 | 18));
+        gate[5] = if matches!(vector, 3 | 4) { 0xee } else { 0x8e };
+        gate[6..8].copy_from_slice(&((target >> 16) as u16).to_le_bytes());
+        gate[8..12].copy_from_slice(&((target >> 32) as u32).to_le_bytes());
+        ram.put(0x7000 + vector * 16, &gate);
+    }
+}
+fn vector(bytes: &[u8]) -> WHV_REGISTER_VALUE {
+    WHV_REGISTER_VALUE {
+        Reg128: WHV_UINT128 {
+            Dword: std::array::from_fn(|i| {
+                u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+            }),
+        },
+    }
+}
+fn vector_bytes(value: WHV_REGISTER_VALUE, output: &mut [u8]) {
+    // SAFETY: WHvGetVirtualProcessorRegisters filled this 128-bit register.
+    for (word, bytes) in unsafe { value.Reg128.Dword }
+        .into_iter()
+        .zip(output.as_chunks_mut::<4>().0.iter_mut())
+    {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+}
+fn fp_names() -> Vec<WHV_REGISTER_NAME> {
+    (WHvX64RegisterXmm0..=WHvX64RegisterXmm15)
+        .chain(WHvX64RegisterFpMmx0..=WHvX64RegisterFpMmx7)
+        .chain([
+            WHvX64RegisterFpControlStatus,
+            WHvX64RegisterXmmControlStatus,
+        ])
+        .collect()
+}
+impl Machine {
+    pub(super) fn configure(&mut self) -> Result<()> {
+        let names = [
+            WHvX64RegisterCs,
+            WHvX64RegisterSs,
+            WHvX64RegisterDs,
+            WHvX64RegisterEs,
+            WHvX64RegisterTr,
+            WHvX64RegisterLdtr,
+            WHvX64RegisterGdtr,
+            WHvX64RegisterIdtr,
+            WHvX64RegisterCr0,
+            WHvX64RegisterCr3,
+            WHvX64RegisterCr4,
+            WHvX64RegisterEfer,
+            WHvX64RegisterStar,
+            WHvX64RegisterLstar,
+            WHvX64RegisterSfmask,
+            WHvX64RegisterRip,
+            WHvX64RegisterRsp,
+            WHvX64RegisterRflags,
+            WHvX64RegisterDr6,
+            WHvX64RegisterDr7,
+        ];
+        let values = [
+            segment(8, 0, 0xa09b, u32::MAX),
+            segment(16, 0, 0xc093, u32::MAX),
+            segment(16, 0, 0xc093, u32::MAX),
+            segment(16, 0, 0xc093, u32::MAX),
+            segment(0x38, monitor::VIRTUAL_BASE + 0x6000, 0x008b, 103),
+            segment(0, 0, 0, 0),
+            WHV_REGISTER_VALUE {
+                Table: WHV_X64_TABLE_REGISTER {
+                    Base: monitor::VIRTUAL_BASE + 0x5000,
+                    Limit: 71,
+                    ..Default::default()
+                },
+            },
+            WHV_REGISTER_VALUE {
+                Table: WHV_X64_TABLE_REGISTER {
+                    Base: monitor::VIRTUAL_BASE + 0x7000,
+                    Limit: 4095,
+                    ..Default::default()
+                },
+            },
+            WHV_REGISTER_VALUE { Reg64: 0x8001_0033 },
+            WHV_REGISTER_VALUE {
+                Reg64: self.tables.root_address(),
+            },
+            WHV_REGISTER_VALUE { Reg64: 0x620 },
+            WHV_REGISTER_VALUE { Reg64: 0xd01 },
+            WHV_REGISTER_VALUE {
+                Reg64: (0x23 << 48) | (8 << 32),
+            },
+            WHV_REGISTER_VALUE {
+                Reg64: monitor::VIRTUAL_BASE + monitor::SYSCALL_OFFSET,
+            },
+            WHV_REGISTER_VALUE { Reg64: 0x40700 },
+            WHV_REGISTER_VALUE { Reg64: RESUME },
+            WHV_REGISTER_VALUE {
+                Reg64: monitor::STACK_TOP,
+            },
+            WHV_REGISTER_VALUE { Reg64: 2 },
+            WHV_REGISTER_VALUE { Reg64: 0xffff_0ff0 },
+            WHV_REGISTER_VALUE { Reg64: 0x400 },
+        ];
+        self.set(&names, &values)
+    }
+    pub fn restore_user(&mut self, state: &X86_64UserState) -> Result<()> {
+        self.mutable_checkpoint()?;
+        if !checkpoint::restorable(state) {
+            return Err(Error(
+                "user context is outside Runtime's LP64 profile".into(),
+            ));
+        }
+        self.settled()?;
+        let mut fp = state.fp.clone();
+        fp.sanitize();
+        let mut values = Vec::with_capacity(26);
+        values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
+        values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
+        values.push(vector(&fp.0[..16]));
+        values.push(vector(&fp.0[16..32]));
+        self.set(&fp_names(), &values)?;
+        self.set(
+            &[WHvX64RegisterFs, WHvX64RegisterGs, WHvX64RegisterCr2],
+            &[
+                segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX),
+                segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX),
+                WHV_REGISTER_VALUE {
+                    Reg64: state.fault_address,
+                },
+            ],
+        )?;
+        // SAFETY: repr(C) register struct is 18 initialized u64s, no padding.
+        let bytes = unsafe {
+            std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
+        };
+        self.partition.ram.put(MAILBOX, bytes);
+        for (at, value) in [
+            (0x90, state.cs as u64),
+            (0x98, state.ss as u64),
+            (0xa0, state.error_code),
+            (0xa8, state.regs.rip),
+            (0xb0, state.fault_address),
+            (0xb8, state.trap),
+            (0xc8, state.orig_rax),
+        ] {
+            self.partition.ram.put(MAILBOX + at, &value.to_le_bytes());
+        }
+        self.set(
+            &[
+                WHvX64RegisterCs,
+                WHvX64RegisterSs,
+                WHvX64RegisterRip,
+                WHvX64RegisterRsp,
+                WHvX64RegisterRflags,
+            ],
+            &[
+                segment(8, 0, 0xa09b, u32::MAX),
+                segment(16, 0, 0xc093, u32::MAX),
+                WHV_REGISTER_VALUE { Reg64: RESUME },
+                WHV_REGISTER_VALUE {
+                    Reg64: monitor::STACK_TOP,
+                },
+                WHV_REGISTER_VALUE { Reg64: 2 },
+            ],
+        )
+    }
+    fn settled(&self) -> Result<()> {
+        for value in self.get(&[WHvRegisterPendingInterruption, WHvRegisterPendingEvent])? {
+            // SAFETY: initialized raw 128-bit returned union, compare bytes.
+            if unsafe { value.Reg128.Dword }.iter().any(|v| *v != 0) {
+                return Err(Error(
+                    "pending hardware event prevents a complete user checkpoint".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub fn checkpoint_user(&self) -> Result<X86_64UserState> {
+        if self.stop != Stop::Mailbox {
+            return Err(Error(
+                "checkpoint requires accepted syscall/exception OUT".into(),
+            ));
+        }
+        self.settled()?;
+        let mut state = X86_64UserState::default();
+        // SAFETY: exclusive local plain-u64 output, no reference into guest RAM.
+        let output = unsafe {
+            std::slice::from_raw_parts_mut(
+                (&raw mut state.regs).cast(),
+                size_of::<X86_64Registers>(),
+            )
+        };
+        self.partition.ram.copy(MAILBOX, output);
+        let values = self.get(&fp_names())?;
+        for i in 0..16 {
+            vector_bytes(values[i], &mut state.fp.0[160 + i * 16..176 + i * 16]);
+        }
+        for i in 0..8 {
+            vector_bytes(values[16 + i], &mut state.fp.0[32 + i * 16..48 + i * 16]);
+        }
+        vector_bytes(values[24], &mut state.fp.0[..16]);
+        vector_bytes(values[25], &mut state.fp.0[16..32]);
+        state.fp.sanitize();
+        let tls = self.get(&[WHvX64RegisterFs, WHvX64RegisterGs])?;
+        // SAFETY: requested SDK segment registers.
+        let (fs, gs) = unsafe { (tls[0].Segment, tls[1].Segment) };
+        state.fs_base = fs.Base;
+        state.gs_base = gs.Base;
+        state.fs_selector = fs.Selector;
+        state.gs_selector = gs.Selector;
+        let exception =
+            self.get64(WHvX64RegisterRip)? == monitor::VIRTUAL_BASE + monitor::EXCEPTION_OFFSET;
+        state.cs = if exception {
+            self.partition.ram.word(MAILBOX + 0x90) as u16
+        } else {
+            0x33
+        };
+        state.ss = if exception {
+            self.partition.ram.word(MAILBOX + 0x98) as u16
+        } else {
+            0x2b
+        };
+        state.orig_rax = self.partition.ram.word(MAILBOX + 0xc8);
+        state.trap = if exception {
+            self.partition.ram.word(MAILBOX + 0xb8)
+        } else {
+            0
+        };
+        state.error_code = if exception {
+            self.partition.ram.word(MAILBOX + 0xa0)
+        } else {
+            0
+        };
+        state.fault_address = self.get64(WHvX64RegisterCr2)?;
+        Ok(state)
+    }
+}

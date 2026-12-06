@@ -1,0 +1,19 @@
+[package]
+name = "trames-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "trames"
+path = "src/main.rs"
+
+[dependencies]
+trames-whpx.workspace = true
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+trames-execution.workspace = true
+
+[lints]
+workspace = true

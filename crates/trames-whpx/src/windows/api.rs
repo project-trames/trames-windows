@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Resolve WHP only when a backend is requested. Help/version remain usable
+//! when the Windows Hypervisor Platform optional component is absent.
+use crate::{Error, Result};
+use std::{ffi::c_void, mem::size_of};
+use windows_sys::{
+    core::HRESULT,
+    Win32::{
+        Foundation::{FreeLibrary, HMODULE},
+        System::{
+            Hypervisor::*,
+            LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
+        },
+    },
+};
+
+pub(super) fn check(status: HRESULT, operation: &str) -> Result<()> {
+    if status < 0 {
+        Err(Error(format!(
+            "{operation}: HRESULT 0x{:08x}",
+            status as u32
+        )))
+    } else {
+        Ok(())
+    }
+}
+struct Module(HMODULE);
+// SAFETY: module handles and immutable function pointers are process-wide.
+unsafe impl Send for Module {}
+unsafe impl Sync for Module {}
+impl Drop for Module {
+    fn drop(&mut self) {
+        // SAFETY: exactly one successful LoadLibraryExW reference.
+        unsafe { FreeLibrary(self.0) };
+    }
+}
+
+macro_rules! api {
+    ($($field:ident: $export:literal ($($arg:ty),*) ),* $(,)?) => {
+        pub(super) struct Api {
+            $(pub $field: unsafe extern "system" fn($($arg),*) -> HRESULT,)*
+            _module: Module,
+        }
+        impl Api {
+            pub fn load() -> Result<Self> {
+                let name: Vec<u16> = "WinHvPlatform.dll\0".encode_utf16().collect();
+                // SAFETY: terminated UTF-16 name, system directory only.
+                let handle = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+                if handle.is_null() {
+                    return Err(Error(format!("load WinHvPlatform.dll: {}; enable Windows Hypervisor Platform and reboot", std::io::Error::last_os_error())));
+                }
+                let module = Module(handle);
+                $(
+                    // SAFETY: exported Windows ABI signatures match the SDK's
+                    // windows-sys definitions. Module outlives every call.
+                    let $field = unsafe {
+                        let address = GetProcAddress(handle, concat!($export, "\0").as_ptr())
+                            .ok_or_else(|| Error(concat!("missing WHP export ", $export).into()))?;
+                        std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn($($arg),*) -> HRESULT>(address)
+                    };
+                )*
+                Ok(Self { $($field,)* _module: module })
+            }
+        }
+    };
+}
+api! {
+    capability: "WHvGetCapability" (WHV_CAPABILITY_CODE, *mut c_void, u32, *mut u32),
+    create: "WHvCreatePartition" (*mut WHV_PARTITION_HANDLE),
+    delete: "WHvDeletePartition" (WHV_PARTITION_HANDLE),
+    property: "WHvSetPartitionProperty" (WHV_PARTITION_HANDLE, WHV_PARTITION_PROPERTY_CODE, *const c_void, u32),
+    setup: "WHvSetupPartition" (WHV_PARTITION_HANDLE),
+    create_cpu: "WHvCreateVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
+    delete_cpu: "WHvDeleteVirtualProcessor" (WHV_PARTITION_HANDLE, u32),
+    map: "WHvMapGpaRange" (WHV_PARTITION_HANDLE, *const c_void, u64, u64, WHV_MAP_GPA_RANGE_FLAGS),
+    set: "WHvSetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *const WHV_REGISTER_VALUE),
+    get: "WHvGetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *mut WHV_REGISTER_VALUE),
+    run: "WHvRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, *mut c_void, u32),
+    cancel: "WHvCancelRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
+}
+impl Api {
+    pub fn require_hypervisor(&self) -> Result<()> {
+        let mut present = 0i32;
+        let mut written = 0;
+        // SAFETY: initialized BOOL output and exact SDK size.
+        check(
+            unsafe {
+                (self.capability)(
+                    WHvCapabilityCodeHypervisorPresent,
+                    (&raw mut present).cast(),
+                    size_of::<i32>() as u32,
+                    &mut written,
+                )
+            },
+            "WHvGetCapability(HypervisorPresent)",
+        )?;
+        if written != 4 || present == 0 {
+            return Err(Error("Windows hypervisor is not running; enable firmware virtualization and Windows Hypervisor Platform, then reboot".into()));
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,41 @@
+{
+    "utc":  "2026-12-06T14:00:08.9809116Z",
+    "os":  "10.0.26200",
+    "cpu":  "12th Gen Intel(R) Core(TM) i7-12700K",
+    "hypervisor_present":  true,
+    "executable_sha256":  "300C2536472E13E79174BB85F8BC5B52C0D254EC143F7623CB5DD9E6D07B66F4",
+    "results":  [
+                    {
+                        "command":  "doctor",
+                        "repetition":  0,
+                        "exit_code":  0,
+                        "elapsed_ms":  555,
+                        "stdout":  "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile\n",
+                        "stderr":  ""
+                    },
+                    {
+                        "command":  "smoke",
+                        "repetition":  1,
+                        "exit_code":  0,
+                        "elapsed_ms":  45,
+                        "stdout":  "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile\nPASS native CPL3 + syscall arguments + return + GPR preservation\nPASS conservative CPUID profile\nPASS task switch + FS/GS + XMM15 + x87 checkpoints\nPASS UD2\nPASS unmapped read\nPASS read-only write\nPASS NX execute\nPASS supervisor access\nPASS user OUT\nHello from native amd64 on Trames/WHPX!\nPASS native amd64 hello/write/exit bring-up harness\nPASS cross-thread WHPX cancellation + incomplete-checkpoint rejection\n",
+                        "stderr":  ""
+                    },
+                    {
+                        "command":  "smoke",
+                        "repetition":  2,
+                        "exit_code":  0,
+                        "elapsed_ms":  44,
+                        "stdout":  "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile\nPASS native CPL3 + syscall arguments + return + GPR preservation\nPASS conservative CPUID profile\nPASS task switch + FS/GS + XMM15 + x87 checkpoints\nPASS UD2\nPASS unmapped read\nPASS read-only write\nPASS NX execute\nPASS supervisor access\nPASS user OUT\nHello from native amd64 on Trames/WHPX!\nPASS native amd64 hello/write/exit bring-up harness\nPASS cross-thread WHPX cancellation + incomplete-checkpoint rejection\n",
+                        "stderr":  ""
+                    },
+                    {
+                        "command":  "smoke",
+                        "repetition":  3,
+                        "exit_code":  0,
+                        "elapsed_ms":  34,
+                        "stdout":  "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile\nPASS native CPL3 + syscall arguments + return + GPR preservation\nPASS conservative CPUID profile\nPASS task switch + FS/GS + XMM15 + x87 checkpoints\nPASS UD2\nPASS unmapped read\nPASS read-only write\nPASS NX execute\nPASS supervisor access\nPASS user OUT\nHello from native amd64 on Trames/WHPX!\nPASS native amd64 hello/write/exit bring-up harness\nPASS cross-thread WHPX cancellation + incomplete-checkpoint rejection\n",
+                        "stderr":  ""
+                    }
+                ]
+}
