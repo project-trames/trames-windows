@@ -961,6 +961,7 @@ dependencies = [
  "trames-platform",
  "trames-session",
  "trames-shared",
+ "trames-vfs",
  "trames-x86_64",
  "windows-sys 0.61.2",
 ]
@@ -970,7 +971,12 @@ name = "trames-windows"
 version = "0.1.0"
 dependencies = [
  "trames-execution",
+ "trames-linux",
+ "trames-session",
+ "trames-shared",
+ "trames-vfs",
  "trames-whpx",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

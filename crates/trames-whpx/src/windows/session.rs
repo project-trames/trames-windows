@@ -30,3 +30,101 @@ fn full_runtime_elf_processes_signals_memory_files_pipes_and_timers() {
         runtime.linux.vfs.close(fd).unwrap();
     }
 }
+
+#[test]
+fn host_error_and_unwind_cancel_original_io_before_the_pool_joins() {
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        mpsc, Arc,
+    };
+    struct Pending {
+        ready: mpsc::Sender<()>,
+        cancel: mpsc::Receiver<()>,
+        released: Arc<AtomicBool>,
+    }
+    impl trames_linux::HostFileTask for Pending {
+        fn run(self: Box<Self>, _: Option<trames_linux::HostFileAdmission>) {
+            self.ready.send(()).unwrap();
+            self.released.store(
+                self.cancel
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .is_ok(),
+                Relaxed,
+            );
+        }
+        fn fail(self: Box<Self>) {
+            panic!("original I/O admission failed");
+        }
+    }
+    struct Host {
+        panic: bool,
+        cancel: Option<mpsc::Sender<()>>,
+        released: Arc<AtomicBool>,
+        aborts: Arc<AtomicUsize>,
+    }
+    impl trames_linux::GuestOutput for Host {
+        fn source_console(&mut self) -> Arc<dyn trames_vfs::ConsoleIo> {
+            Arc::new(trames_vfs::CapturedConsole::default())
+        }
+        fn bind_host_files(
+            &mut self,
+            executor: Arc<dyn trames_linux::FileExecutor>,
+            _: Arc<trames_linux::FileLayouts>,
+        ) {
+            let (ready, started) = mpsc::channel();
+            let (cancel, receive) = mpsc::channel();
+            self.cancel = Some(cancel);
+            executor.submit_host(
+                Box::new(Pending {
+                    ready,
+                    cancel: receive,
+                    released: self.released.clone(),
+                }),
+                None,
+            );
+            started
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }
+        fn host_interest(&mut self, _: &mut trames_linux::HostWait) -> std::io::Result<()> {
+            if self.panic {
+                panic!("test host unwind");
+            }
+            Err(std::io::Error::other("test host I/O error"))
+        }
+        fn abort_host(&mut self) {
+            self.aborts.fetch_add(1, Relaxed);
+            let _ = self.cancel.take().unwrap().send(());
+        }
+        fn write(&mut self, _: trames_linux::OutputFd, _: &[u8]) -> std::io::Result<usize> {
+            unreachable!()
+        }
+    }
+    for panic in [false, true] {
+        let mut runtime = trames_session::Runtime::<Cpu>::load(
+            include_bytes!(concat!(env!("OUT_DIR"), "/session.elf")),
+            &["scope".into()],
+            &[],
+        )
+        .unwrap();
+        runtime.cpu_count = 1;
+        let mut host = Host {
+            panic,
+            cancel: None,
+            released: Arc::default(),
+            aborts: Arc::default(),
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime.run(&mut host, u64::MAX)
+        }));
+        assert_eq!(result.is_err(), panic);
+        if let Ok(result) = result {
+            assert!(result.is_err());
+        }
+        assert_eq!(host.aborts.load(Relaxed), 1);
+        assert!(
+            host.released.load(Relaxed),
+            "the original pending operation must cancel before worker join"
+        );
+    }
+}

@@ -8,7 +8,9 @@ fn run(command: &mut Command) {
 }
 fn main() {
     println!("cargo:rerun-if-env-changed=TRAMES_X86_CLANG");
-    println!("cargo:rerun-if-changed=../../tests/guest/session.S");
+    for name in ["session", "stdio", "cancel-stdio"] {
+        println!("cargo:rerun-if-changed=../../tests/guest/{name}.S");
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let sysroot = Command::new(env::var_os("RUSTC").unwrap())
         .args(["--print", "sysroot"])
@@ -23,28 +25,30 @@ fn main() {
     };
     let linker = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim())
         .join(format!("lib/rustlib/{host}/bin/{name}"));
-    run(
-        Command::new(env::var_os("TRAMES_X86_CLANG").unwrap_or_else(|| "clang".into()))
+    for name in ["session", "stdio", "cancel-stdio"] {
+        run(
+            Command::new(env::var_os("TRAMES_X86_CLANG").unwrap_or_else(|| "clang".into()))
+                .args([
+                    "--target=x86_64-linux-gnu",
+                    "-c",
+                    &format!("../../tests/guest/{name}.S"),
+                    "-o",
+                ])
+                .arg(out.join(format!("{name}.o"))),
+        );
+        run(Command::new(&linker)
             .args([
-                "--target=x86_64-linux-gnu",
-                "-c",
-                "../../tests/guest/session.S",
+                "-flavor",
+                "gnu",
+                "-m",
+                "elf_x86_64",
+                "-static",
+                "--build-id=none",
+                "-e",
+                "_start",
                 "-o",
             ])
-            .arg(out.join("session.o")),
-    );
-    run(Command::new(linker)
-        .args([
-            "-flavor",
-            "gnu",
-            "-m",
-            "elf_x86_64",
-            "-static",
-            "--build-id=none",
-            "-e",
-            "_start",
-            "-o",
-        ])
-        .arg(out.join("session.elf"))
-        .arg(out.join("session.o")));
+            .arg(out.join(format!("{name}.elf")))
+            .arg(out.join(format!("{name}.o"))));
+    }
 }

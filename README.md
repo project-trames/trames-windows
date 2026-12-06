@@ -5,8 +5,9 @@ Linux amd64 指令。`trames-whpx::Cpu` 已接入原有 Runtime：ELF、Linux AB
 fork/COW、信号与 VFS 均由共享 Runtime 提供。
 
 真机已通过完整 ELF Session 的单核/四核验收及 16 项 WHPX 测试。
-命令行当前开放 `doctor` 和 `smoke`；发行版管理、交互终端和 WinUI 3 启动器
-仍在接入，尚未完成普通 Linux 应用与原生窗口的产品验收。
+命令行已开放 `doctor`、`smoke` 与 `run <amd64-elf> [args...]`，支持原始字节
+管道和原生 Unicode 控制台，交互输入沿用 Runtime 的 Linux PTY。发行版生命周期
+和 WinUI 3 启动器仍在接入，尚未完成普通 Linux 应用与原生窗口的产品验收。
 
 ## 构建与验证
 
@@ -28,6 +29,7 @@ rustup toolchain install nightly-2026-10-16 --profile minimal --component rustfm
 ./scripts/validate-whpx.ps1 -Release
 ./scripts/build.ps1 -Test
 ./scripts/build.ps1 -Check
+./scripts/validate-cli.ps1
 ```
 
 WHP DLL 从系统目录按需加载；help/version 不会初始化 hypervisor。验收脚本保留
