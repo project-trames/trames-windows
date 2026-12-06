@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Canonical Runtime pages, revoking only their native hardware aliases during
+//! original host byte borrows. No slice crosses hardware execution.
+use super::*;
+use std::sync::Weak;
+use trames_memory::{HardwareStorage, HardwareWait, MemoryError, SharedMapping};
+use trames_platform::fd::{AsRawFd, RawFd};
+const PAGE: usize = 4096;
+const FIRST_GPA: u64 = 0x4000_0000;
+#[derive(Default)]
+struct Addresses {
+    next: u64,
+    free: Vec<u64>,
+    live: usize,
+    owners: BTreeMap<u64, Weak<Storage>>,
+}
+#[derive(Default)]
+struct Leases {
+    count: usize,
+    generation: u64,
+    waiters: Vec<Arc<HardwareWait>>,
+}
+#[derive(Default)]
+pub(super) struct Pool {
+    addresses: Mutex<Addresses>,
+    imports: Mutex<BTreeMap<(u64, u64, u64), Weak<Storage>>>,
+}
+enum Backing {
+    Private(NonNull<u8>),
+    Imported(SharedMapping),
+}
+impl Drop for Backing {
+    fn drop(&mut self) {
+        if let Self::Private(pointer) = self {
+            unsafe { VirtualFree(pointer.as_ptr().cast(), 0, MEM_RELEASE) };
+        }
+    }
+}
+struct Storage {
+    partition: Arc<Partition>,
+    pointer: usize,
+    gpa: u64,
+    hosts: Mutex<Leases>,
+    // A native unmap failure deliberately retains physical storage and GPA.
+    backing: ManuallyDrop<Backing>,
+    mapped: bool,
+    import_key: OnceLock<(u64, u64, u64)>,
+}
+// SAFETY: stable retained private RAM/file mapping, shared per-physical-page
+// alias exclusion, and synchronous native GPA map/unmap. Original SharedPage
+// guards retain host/host and external device synchronization responsibility.
+unsafe impl Send for Storage {}
+unsafe impl Sync for Storage {}
+impl Storage {
+    fn new(partition: &Arc<Partition>, backing: Backing) -> Result<Arc<Self>> {
+        let pointer = match &backing {
+            Backing::Private(pointer) => pointer.as_ptr() as usize,
+            Backing::Imported(mapping) => mapping.pointer() as usize,
+        };
+        let gpa = {
+            let mut addresses = partition.storage.addresses.lock().unwrap();
+            let gpa = if let Some(gpa) = addresses.free.pop() {
+                gpa
+            } else {
+                let gpa = FIRST_GPA + addresses.next;
+                if gpa >= 1 << 36 {
+                    return Err(Error("WHPX physical address space exhausted".into()));
+                }
+                addresses.next += PAGE as u64;
+                gpa
+            };
+            addresses.live += 1;
+            gpa
+        };
+        let mut storage = Self {
+            partition: partition.clone(),
+            pointer,
+            gpa,
+            hosts: Mutex::new(Leases::default()),
+            backing: ManuallyDrop::new(backing),
+            mapped: false,
+            import_key: OnceLock::new(),
+        };
+        storage.map()?;
+        storage.mapped = true;
+        let storage = Arc::new(storage);
+        partition
+            .storage
+            .addresses
+            .lock()
+            .unwrap()
+            .owners
+            .insert(gpa, Arc::downgrade(&storage));
+        Ok(storage)
+    }
+    fn map(&self) -> Result<()> {
+        check(
+            unsafe {
+                (self.partition.api.map)(
+                    self.partition.handle,
+                    self.pointer as *const _,
+                    self.gpa,
+                    PAGE as u64,
+                    WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute,
+                )
+            },
+            "WHvMapGpaRange(canonical)",
+        )
+    }
+    fn begin(&self) {
+        let mut hosts = self.hosts.lock().unwrap();
+        if hosts.count == 0 {
+            assert!(
+                unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
+                    >= 0,
+                "cannot revoke WHPX byte access"
+            );
+        }
+        hosts.count += 1;
+        hosts.generation = hosts.generation.wrapping_add(1);
+    }
+    fn end(&self) {
+        let mut hosts = self.hosts.lock().unwrap();
+        assert!(hosts.count != 0);
+        hosts.count -= 1;
+        hosts.generation = hosts.generation.wrapping_add(1);
+        if hosts.count == 0 {
+            self.map().expect("cannot restore WHPX byte access");
+            let waiters = std::mem::take(&mut hosts.waiters);
+            drop(hosts);
+            for wait in waiters {
+                wait.fire();
+            }
+        }
+    }
+}
+impl Drop for Storage {
+    fn drop(&mut self) {
+        if self.mapped
+            && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
+                < 0
+        {
+            return;
+        }
+        // Never hold cache/allocation locks across original owner destruction.
+        if let Some(key) = self.import_key.get().copied() {
+            let mut imports = self.partition.storage.imports.lock().unwrap();
+            if imports
+                .get(&key)
+                .is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self))
+            {
+                imports.remove(&key);
+            }
+        }
+        unsafe { ManuallyDrop::drop(&mut self.backing) };
+        let mut addresses = self.partition.storage.addresses.lock().unwrap();
+        addresses.owners.remove(&self.gpa);
+        addresses.free.push(self.gpa);
+        addresses.live -= 1;
+    }
+}
+// SAFETY: each export retains its exact original pointer and the shared native
+// physical gate; canonical storage is never copied during ordinary execution.
+unsafe impl HardwareStorage for Storage {
+    fn pointer(&self) -> *mut u8 {
+        self.pointer as *mut u8
+    }
+    fn physical_address(&self) -> u64 {
+        self.gpa
+    }
+    fn begin_host_access(&self) {
+        self.begin();
+    }
+    fn end_host_access(&self) {
+        self.end();
+    }
+}
+struct Imported {
+    original: SharedMapping,
+    storage: Arc<Storage>,
+}
+// SAFETY: all independently mapped aliases of this original file offset share
+// the same native GPA and gate; this wrapper preserves the caller's pointer.
+unsafe impl HardwareStorage for Imported {
+    fn pointer(&self) -> *mut u8 {
+        self.original.pointer()
+    }
+    fn physical_address(&self) -> u64 {
+        self.storage.gpa
+    }
+    fn shared_mapping(&self) -> Option<SharedMapping> {
+        Some(self.original.clone())
+    }
+    fn begin_host_access(&self) {
+        self.storage.begin();
+    }
+    fn end_host_access(&self) {
+        self.storage.end();
+    }
+}
+impl Partition {
+    pub(super) fn page(
+        self: &Arc<Self>,
+        bytes: Option<&[u8]>,
+    ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
+        let pointer = NonNull::new(
+            unsafe {
+                VirtualAlloc(
+                    std::ptr::null(),
+                    PAGE,
+                    MEM_RESERVE | MEM_COMMIT,
+                    PAGE_READWRITE,
+                )
+            }
+            .cast::<u8>(),
+        )
+        .ok_or(MemoryError::BackingIo(12))?;
+        if let Some(bytes) = bytes {
+            assert_eq!(bytes.len(), PAGE);
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.as_ptr(), PAGE);
+            }
+        }
+        Storage::new(self, Backing::Private(pointer))
+            .map(|s| s as Arc<dyn HardwareStorage>)
+            .map_err(|_| MemoryError::BackingIo(12))
+    }
+    pub(super) fn import(
+        self: &Arc<Self>,
+        mapping: SharedMapping,
+    ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let unsupported = || MemoryError::BackingIo(95);
+        if !mapping.file_geometry_owned() || !(mapping.pointer() as usize).is_multiple_of(PAGE) {
+            return Err(unsupported());
+        }
+        let fd = mapping.file_descriptor().ok_or_else(unsupported)?;
+        let RawFd::File(handle) = fd.as_raw_fd() else {
+            return Err(unsupported());
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(handle as _, &mut info) } == 0 {
+            return Err(MemoryError::BackingIo(5));
+        }
+        let offset = mapping
+            .file_offset()
+            .ok_or_else(unsupported)?
+            .checked_add(mapping.allocation_offset() as u64)
+            .ok_or_else(unsupported)?;
+        if !offset.is_multiple_of(PAGE as u64) {
+            return Err(unsupported());
+        }
+        let key = (
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            offset,
+        );
+        let storage = {
+            let mut imports = self.storage.imports.lock().unwrap();
+            if let Some(storage) = imports.get(&key).and_then(Weak::upgrade) {
+                storage
+            } else {
+                let storage = Storage::new(self, Backing::Imported(mapping.clone()))
+                    .map_err(|_| MemoryError::BackingIo(12))?;
+                storage.import_key.set(key).unwrap();
+                imports.insert(key, Arc::downgrade(&storage));
+                storage
+            }
+        };
+        Ok(Arc::new(Imported {
+            original: mapping,
+            storage,
+        }))
+    }
+    pub(super) fn known_page(&self, gpa: u64) -> bool {
+        self.storage
+            .addresses
+            .lock()
+            .unwrap()
+            .owners
+            .get(&(gpa & !4095))
+            .is_some_and(|owner| owner.strong_count() != 0)
+    }
+    pub(super) fn slot_count(&self) -> usize {
+        self.storage.addresses.lock().unwrap().live
+    }
+    pub(super) fn publish_code(&self, _: u64, _: *mut u8) -> Result<()> {
+        Ok(())
+    }
+    pub(super) fn wait_for_lease(&self, gpa: u64) -> Result<(Option<Arc<HardwareWait>>, u64)> {
+        // Subscribe only to the faulted physical page. An unrelated console,
+        // device or address space borrow never postpones this CPU's retry.
+        let owner = self
+            .storage
+            .addresses
+            .lock()
+            .unwrap()
+            .owners
+            .get(&(gpa & !4095))
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| Error("WHPX faulted storage has retired".into()))?;
+        let mut leases = owner.hosts.lock().unwrap();
+        let wait = if leases.count != 0 {
+            let wait = Arc::new(HardwareWait::default());
+            leases.waiters.push(wait.clone());
+            Some(wait)
+        } else {
+            None
+        };
+        Ok((wait, leases.generation))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trames_platform::fd::AsFd;
+    #[test]
+    fn independent_physical_borrows_complete_only_their_own_waiters() {
+        let vm = Partition::shared().unwrap();
+        let a = vm.page(None).unwrap();
+        let b = vm.page(None).unwrap();
+        a.begin_host_access();
+        b.begin_host_access();
+        let aw = vm.wait_for_lease(a.physical_address()).unwrap().0.unwrap();
+        let bw = vm.wait_for_lease(b.physical_address()).unwrap().0.unwrap();
+        a.end_host_access();
+        assert!(aw.ready());
+        assert!(!bw.ready());
+        assert!(vm.wait_for_lease(a.physical_address()).unwrap().0.is_none());
+        b.end_host_access();
+        assert!(bw.ready());
+    }
+    #[test]
+    fn original_file_aliases_share_a_physical_gate_and_keep_their_own_pointers() {
+        let vm = Partition::shared().unwrap();
+        let file = trames_shared::SharedFile::anonymous().unwrap();
+        file.set_len(131072).unwrap();
+        let imported_file =
+            trames_shared::SharedFile::import(file.as_fd().try_clone_to_owned().unwrap()).unwrap();
+        let left = unsafe { SharedMapping::from_shared_file(file.map(0, 65536).unwrap()) };
+        let right =
+            unsafe { SharedMapping::from_shared_file(imported_file.map(0, 131072).unwrap()) };
+        assert_ne!(left.pointer(), right.pointer());
+        let l = vm.import(left.clone()).unwrap();
+        let r = vm.import(right.clone()).unwrap();
+        assert_eq!(l.pointer(), left.pointer());
+        assert_eq!(r.pointer(), right.pointer());
+        assert_eq!(l.physical_address(), r.physical_address());
+        l.begin_host_access();
+        r.begin_host_access();
+        let (wait, _) = vm.wait_for_lease(l.physical_address()).unwrap();
+        assert!(wait.is_some());
+        l.end_host_access();
+        assert!(vm.wait_for_lease(l.physical_address()).unwrap().0.is_some());
+        r.end_host_access();
+        let candidates: Vec<_> = vm
+            .storage
+            .imports
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(key, weak)| (*key, weak.clone()))
+            .collect();
+        let (key, original) = candidates
+            .into_iter()
+            .filter_map(|(key, weak)| weak.upgrade().map(|owner| (key, owner)))
+            .find(|(_, storage)| storage.gpa == l.physical_address())
+            .unwrap();
+        assert_eq!(original.hosts.lock().unwrap().count, 0);
+        drop(original);
+        drop(l);
+        drop(r);
+        assert!(!vm.storage.imports.lock().unwrap().contains_key(&key));
+    }
+}

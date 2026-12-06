@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use trames_memory::{parallel::Registry, Memory, Permissions};
+const CODE: u64 = 0x400000;
+const DATA: u64 = 0x1_0000_0000;
+fn memory(code: &[u8]) -> Memory {
+    let mut memory = Memory::default();
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, code).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.map(DATA, 4096, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    memory
+}
+#[test]
+fn host_byte_lease_returns_wait_and_recovers_after_original_wakeup() {
+    let mut memory = memory(&[0x48, 0x8b, 0x1f, 0x48, 0xc7, 0xc0, 39, 0, 0, 0, 0x0f, 0x05]);
+    memory.write_array(DATA, 7u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    let mut e = Executor::new().unwrap();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 7);
+    let owner = e.pages[&DATA].owner.upgrade().unwrap();
+    owner.begin_host_access();
+    state.regs.rip = CODE;
+    let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+    assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
+    let wait = e.take_wait().expect("original storage lease has a waiter");
+    assert!(!wait.ready());
+    assert_eq!(state.regs.rip, CODE, "revoked load has not retired");
+    unsafe {
+        owner.pointer().cast::<u64>().write(99);
+    }
+    owner.end_host_access();
+    assert!(
+        wait.ready(),
+        "original storage completion wakes without a polling bus"
+    );
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 99);
+}
+#[test]
+fn assignment_keeps_short_syscall_budget_and_rearms_shorter_deadline() {
+    let mut memory = memory(&[0x0f, 0x05, 0xeb, 0xfc]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    e.begin_assignment().unwrap();
+    let mut end = None;
+    for _ in 0..16 {
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(2)),
+            Outcome::Syscall { .. }
+        ));
+        let now = e.budget.as_ref().unwrap().0;
+        assert_eq!(
+            *end.get_or_insert(now),
+            now,
+            "short syscall must not renew the assignment budget"
+        );
+    }
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_millis(15)),
+        Outcome::Syscall { .. }
+    ));
+    let short = e.budget.as_ref().unwrap().0;
+    assert!(short < end.unwrap());
+    std::thread::sleep(Duration::from_millis(25));
+    let saved = state.clone();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(2)),
+        Outcome::Yield { .. }
+    ));
+    assert_eq!(state, saved);
+    assert!(e.budget.is_none());
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    e.finish_assignment();
+    assert!(e.budget.is_none());
+}
+
+const LOAD: &[u8] = &[0x48, 0x8b, 0x1f, 0x0f, 0x05];
+fn execute(
+    e: &mut Executor,
+    memory: &mut Memory,
+    registry: &mut Registry,
+    pc: u64,
+) -> (Outcome, X86_64UserState) {
+    let mut view = memory.parallel_view(registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(pc, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    state.regs.rbx = 73;
+    let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+    drop(view);
+    memory.commit_parallel().unwrap();
+    (outcome, state)
+}
+fn load(e: &mut Executor, memory: &mut Memory, registry: &mut Registry, expected: u64) {
+    let (outcome, state) = execute(e, memory, registry, CODE);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(state.regs.rbx, expected);
+}
+#[test]
+fn cached_roots_isolate_same_addresses_without_repeated_shadow_faults() {
+    let mut a = memory(LOAD);
+    a.write_array(DATA, 11u64.to_le_bytes()).unwrap();
+    let mut b = a.clone();
+    b.write_array(DATA, 22u64.to_le_bytes()).unwrap();
+    b.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    load(&mut e, &mut a, &mut registry, 11);
+    let first = e.machine.root_address();
+    load(&mut e, &mut b, &mut registry, 22);
+    let second = e.machine.root_address();
+    assert_ne!(first, second);
+    let faults = e.shadow_faults;
+    for _ in 0..16 {
+        load(&mut e, &mut a, &mut registry, 11);
+        assert_eq!(e.machine.root_address(), first);
+        load(&mut e, &mut b, &mut registry, 22);
+        assert_eq!(e.machine.root_address(), second);
+    }
+    assert_eq!(
+        e.shadow_faults, faults,
+        "warm mm switches must not rebuild translations"
+    );
+    assert_eq!(e.spaces.len(), 1);
+    assert_eq!(e.mapped_bytes(), 4 * PAGE);
+}
+#[test]
+fn cached_root_revalidates_inactive_protection_replacement_and_cow() {
+    let mut code = LOAD.to_vec();
+    code.resize(16, 0x90);
+    code.extend_from_slice(&[0x48, 0x89, 0x1f, 0x0f, 0x05]); // mov [rdi], rbx; syscall
+    let mut a = memory(&code);
+    a.write_array(DATA, 11u64.to_le_bytes()).unwrap();
+    let mut b = memory(LOAD);
+    b.write_array(DATA, 22u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    load(&mut e, &mut a, &mut registry, 11);
+    load(&mut e, &mut b, &mut registry, 22);
+    a.protect(DATA, PAGE as u64, Permissions::R).unwrap();
+    let (outcome, _) = execute(&mut e, &mut a, &mut registry, CODE + 16);
+    assert!(
+        matches!(outcome, Outcome::Fault(Fault::Memory { .. })),
+        "{outcome:?}"
+    );
+    load(&mut e, &mut b, &mut registry, 22);
+    a.unmap(DATA, PAGE as u64).unwrap();
+    let (outcome, _) = execute(&mut e, &mut a, &mut registry, CODE);
+    assert!(
+        matches!(outcome, Outcome::Fault(Fault::Memory { .. })),
+        "{outcome:?}"
+    );
+    load(&mut e, &mut b, &mut registry, 22);
+    a.map(DATA, PAGE as u64, Permissions::RW).unwrap();
+    a.write_array(DATA, 33u64.to_le_bytes()).unwrap();
+    load(&mut e, &mut a, &mut registry, 33);
+    load(&mut e, &mut b, &mut registry, 22);
+    let mut child = a.clone();
+    child.prepare_hardware().unwrap();
+    let (outcome, _) = execute(&mut e, &mut a, &mut registry, CODE + 16);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    load(&mut e, &mut child, &mut registry, 33);
+    load(&mut e, &mut a, &mut registry, 73);
+    load(&mut e, &mut b, &mut registry, 22);
+}
+#[test]
+fn cached_roots_are_bounded_and_retire_only_after_observed_flush() {
+    let mut e = Executor::new().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    for index in 0..CACHED_SPACES + 4 {
+        let mut m = memory(LOAD);
+        m.write_array(DATA, (index as u64).to_le_bytes()).unwrap();
+        let mut view = m.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA;
+        e.machine.restore(&state).unwrap();
+        e.synchronize(&view).unwrap();
+        assert!(e.spaces.len() < CACHED_SPACES);
+        assert_eq!(
+            e.machine.retired_space_count(),
+            usize::from(index >= CACHED_SPACES),
+            "root switches alone do not prove completion of the monitor's flush"
+        );
+        let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert_eq!(state.regs.rbx, index as u64);
+        assert_eq!(e.machine.retired_space_count(), 0);
+        let owner = e.pages[&DATA].owner.clone();
+        drop(view);
+        m.commit_parallel().unwrap();
+        drop(m);
+        assert!(
+            owner.upgrade().is_none(),
+            "cached translations cannot pin retired guest RAM"
+        );
+    }
+    assert_eq!(e.spaces.len(), CACHED_SPACES - 1);
+}
+
+#[test]
+fn original_host_borrow_revokes_a_page_while_another_native_cpu_is_running() {
+    let (ready_send, ready) = std::sync::mpsc::channel();
+    let (stopped_send, stopped) = std::sync::mpsc::channel();
+    let (resume, resume_receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut code = vec![0x48, 0xbb];
+        code.extend_from_slice(&DATA.to_le_bytes());
+        code.extend_from_slice(&[0x48, 0x8b, 0x03, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        code.extend_from_slice(&[0x49, 0xff, 0xc4, 0x48, 0xff, 0x03, 0xeb, 0xf8]);
+        code.resize(64, 0x90);
+        code.extend_from_slice(&[0x4c, 0x8b, 0x2b, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        let mut memory = memory(&code);
+        memory.write_array(DATA, 7u64.to_le_bytes()).unwrap();
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        let mut executor = Executor::new().unwrap();
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        ready_send
+            .send(executor.pages[&DATA].owner.upgrade().unwrap())
+            .unwrap();
+        let result = executor.run(&mut state, &mut view, Duration::from_secs(2));
+        assert!(matches!(result, Outcome::Yield { .. }), "{result:?}");
+        let wait = executor
+            .take_wait()
+            .expect("actual native data lease caused the exit");
+        stopped_send.send((state.regs.r12, wait.clone())).unwrap();
+        resume_receive.recv().unwrap();
+        assert!(wait.ready());
+        state.regs.rip = CODE + 64;
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.r13, 99);
+    });
+    let original: Arc<dyn HardwareStorage> = ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    struct Borrow(Arc<dyn HardwareStorage>);
+    impl Drop for Borrow {
+        fn drop(&mut self) {
+            self.0.end_host_access();
+        }
+    }
+    original.begin_host_access();
+    let borrow = Borrow(original.clone());
+    // The native unmap must exclude writes before returning, not merely kick
+    // the other CPU for eventual retirement. Only then may host bytes change.
+    unsafe {
+        original.pointer().cast::<u64>().write_volatile(99);
+    }
+    let (iterations, wait) = stopped.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(iterations > 100, "the actual native loop must have run");
+    assert!(!wait.ready());
+    assert_eq!(
+        unsafe { original.pointer().cast::<u64>().read_volatile() },
+        99
+    );
+    drop(borrow);
+    resume.send(()).unwrap();
+    worker.join().unwrap();
+}

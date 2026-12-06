@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Same-ISA Windows/amd64 hardware transport. Monitor, page tables and user
 //! context belong to Runtime; this crate owns Windows handles and stopped RAM.
+#![recursion_limit = "512"]
 use std::fmt;
 
 #[derive(Debug)]
@@ -16,7 +17,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use windows::{probe, Cancellation, Exit, Machine, Permissions};
+pub use windows::{probe, Cancellation, Cpu, Engine, Exit, Machine, Permissions};
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 pub fn probe() -> Result<String> {

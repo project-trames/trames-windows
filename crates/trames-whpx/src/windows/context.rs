@@ -251,14 +251,12 @@ impl Machine {
             ],
         )
     }
-    fn settled(&self) -> Result<()> {
-        for value in self.get(&[WHvRegisterPendingInterruption, WHvRegisterPendingEvent])? {
-            // SAFETY: initialized raw 128-bit returned union, compare bytes.
-            if unsafe { value.Reg128.Dword }.iter().any(|v| *v != 0) {
-                return Err(Error(
-                    "pending hardware event prevents a complete user checkpoint".into(),
-                ));
-            }
+    pub(super) fn settled(&self) -> Result<()> {
+        let events = self.events()?;
+        if events.pending || events.unsupported {
+            return Err(Error(
+                "pending/unsupported hardware event prevents a complete user checkpoint".into(),
+            ));
         }
         Ok(())
     }

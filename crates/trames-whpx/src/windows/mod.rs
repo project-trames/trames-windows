@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod api;
 mod context;
+mod cpu;
+mod engine;
+mod writes;
+pub use cpu::{Cpu, Engine};
+mod deadline;
+#[cfg(test)]
+mod session;
+mod storage;
 use self::api::{check, Api};
 use crate::{Error, Result};
 use std::{
@@ -18,9 +26,8 @@ use trames_x86_64::{
 use windows_sys::Win32::System::{Hypervisor::*, Memory::*};
 
 const PROCESSORS: u32 = 64;
-const RAM_BYTES: usize = 16 * 1024 * 1024;
+const RAM_BYTES: usize = 0x20000;
 const MAILBOX: usize = 0x8000;
-const CONTROL_END: usize = 0x20000;
 pub(super) const RESUME: u64 = monitor::VIRTUAL_BASE + monitor::RESUME_OFFSET;
 
 pub fn probe() -> Result<String> {
@@ -81,6 +88,7 @@ struct Partition {
     api: Api,
     handle: WHV_PARTITION_HANDLE,
     free: Mutex<BTreeSet<u32>>,
+    storage: storage::Pool,
 }
 // SAFETY: the native API supports independent vCPUs and cross-thread cancel.
 // Mutable user/control bytes stay with each !Send Machine's original thread.
@@ -109,6 +117,7 @@ impl Partition {
             api,
             handle,
             free: Mutex::new((0..PROCESSORS).collect()),
+            storage: storage::Pool::default(),
         });
         let set_property = |code, data: *const std::ffi::c_void, bytes| {
             // SAFETY: live partition before setup, exact property buffer.
@@ -159,6 +168,7 @@ struct Processor {
     ram: ManuallyDrop<Ram>,
     mapped: bool,
     created: bool,
+    control_free: Mutex<ManuallyDrop<Vec<Arc<dyn trames_memory::HardwareStorage>>>>,
 }
 // SAFETY: only cancellation crosses threads. The complete processor lease,
 // including its original control RAM and ID, survives every cancellation clone.
@@ -180,6 +190,7 @@ impl Processor {
             ram: ManuallyDrop::new(ram),
             mapped: false,
             created: false,
+            control_free: Mutex::new(ManuallyDrop::new(Vec::new())),
         };
         check(
             unsafe {
@@ -218,7 +229,10 @@ impl Drop for Processor {
         {
             return;
         }
-        unsafe { ManuallyDrop::drop(&mut self.ram) };
+        unsafe {
+            ManuallyDrop::drop(self.control_free.get_mut().unwrap());
+            ManuallyDrop::drop(&mut self.ram);
+        }
         self.partition.free.lock().unwrap().insert(self.id);
     }
 }
@@ -235,15 +249,26 @@ impl Cancellation {
 }
 struct Page {
     cpu: Arc<Processor>,
-    at: usize,
+    storage: Arc<dyn trames_memory::HardwareStorage>,
 }
-// SAFETY: distinct bump-allocated pages in the original CPU's retained RAM.
+impl Drop for Page {
+    fn drop(&mut self) {
+        // Tables only release retired pages after a proven flush. At Machine
+        // close, this pool retains physical controls until native CPU teardown.
+        self.cpu
+            .control_free
+            .lock()
+            .unwrap()
+            .push(self.storage.clone());
+    }
+}
+// SAFETY: private retained native pages; only this stopped worker edits them.
 unsafe impl TablePage for Page {
     fn physical_address(&self) -> u64 {
-        self.cpu.gpa + self.at as u64
+        self.storage.physical_address()
     }
     fn pointer(&self) -> NonNull<u64> {
-        unsafe { NonNull::new_unchecked(self.cpu.ram.0.as_ptr().add(self.at).cast()) }
+        NonNull::new(self.storage.pointer().cast()).unwrap()
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -274,6 +299,7 @@ pub enum Exit {
         address: u64,
     },
     Canceled,
+    Lease(u64),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stop {
@@ -283,36 +309,69 @@ enum Stop {
     Failed,
 }
 
-/// Bounded bring-up machine, not a replacement Memory implementation. The
-/// full session backend will bind canonical Runtime HardwareStorage pages.
+/// Thread-affine native CPU and private monitor roots. Linux user bytes are
+/// admitted and owned by Runtime HardwareStorage; fixture mappings stay private.
+pub(super) struct AddressSpace(Tables<Page>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Event {
+    Doorbell(u8),
+    Interrupted,
+    Lease(u64),
+}
+pub(super) struct Events {
+    pending: bool,
+    unsupported: bool,
+}
 pub struct Machine {
     partition: Arc<Partition>,
     cpu: Arc<Processor>,
     tables: Tables<Page>,
-    next: usize,
-    users: BTreeMap<u64, (usize, Permissions)>,
+    users: BTreeMap<u64, (Page, Permissions)>,
     stop: Stop,
+    retired_spaces: Vec<AddressSpace>,
     _owner: std::marker::PhantomData<Rc<()>>,
 }
-fn page(cpu: &Arc<Processor>, next: &mut usize) -> Result<Page> {
-    if *next > RAM_BYTES - 4096 {
-        return Err(Error("bounded WHPX RAM exhausted".into()));
+fn page(cpu: &Arc<Processor>) -> Result<Page> {
+    let reused = cpu.control_free.lock().unwrap().pop();
+    let storage = match reused {
+        Some(storage) => storage,
+        None => cpu
+            .partition
+            .page(None)
+            .map_err(|error| Error(error.to_string()))?,
+    };
+    // A new control/root page is unpublished, or retired after invalidation.
+    unsafe {
+        std::ptr::write_bytes(storage.pointer(), 0, 4096);
     }
-    let at = *next;
-    *next += 4096;
     Ok(Page {
         cpu: cpu.clone(),
-        at,
+        storage,
     })
 }
 impl Machine {
     pub fn new() -> Result<Self> {
         let partition = Partition::shared()?;
         let cpu = Processor::new(&partition)?;
-        let mut next = CONTROL_END;
+        let tables = Self::new_tables(&cpu)?;
+        cpu.ram.put(0x10000, monitor::image());
+        context::install_descriptors(&cpu.ram);
+        let mut machine = Self {
+            partition,
+            cpu,
+            tables,
+            users: BTreeMap::new(),
+            stop: Stop::Initial,
+            retired_spaces: Vec::new(),
+            _owner: std::marker::PhantomData,
+        };
+        machine.configure()?;
+        Ok(machine)
+    }
+    fn new_tables(cpu: &Arc<Processor>) -> Result<Tables<Page>> {
         // SAFETY: fresh private root; no CPU exists yet.
         let mut tables =
-            unsafe { Tables::new(page(&cpu, &mut next)?, 36) }.map_err(|e| Error(e.to_string()))?;
+            unsafe { Tables::new(page(cpu)?, 36) }.map_err(|e| Error(e.to_string()))?;
         for (offset, physical, write, execute) in [
             (0, 0x10000, false, true),
             (0x5000, 0x5000, false, false),
@@ -329,24 +388,29 @@ impl Machine {
                     cpu.gpa + physical,
                     write,
                     execute,
-                    || page(&cpu, &mut next),
+                    || page(cpu),
                 )
             }
             .map_err(|e| Error(e.to_string()))?;
         }
-        cpu.ram.put(0x10000, monitor::image());
-        context::install_descriptors(&cpu.ram);
-        let mut machine = Self {
-            partition,
-            cpu,
-            tables,
-            next,
-            users: BTreeMap::new(),
-            stop: Stop::Initial,
-            _owner: std::marker::PhantomData,
-        };
-        machine.configure()?;
-        Ok(machine)
+        Ok(tables)
+    }
+    pub(super) fn new_address_space(&self) -> Result<AddressSpace> {
+        Self::new_tables(&self.cpu).map(AddressSpace)
+    }
+    pub(super) fn switch_address_space(&mut self, space: AddressSpace) -> Result<AddressSpace> {
+        self.mutable_checkpoint()?;
+        self.set64(WHvX64RegisterCr3, space.0.root_address())?;
+        Ok(AddressSpace(std::mem::replace(&mut self.tables, space.0)))
+    }
+    pub(super) fn retire_address_space(&mut self, space: AddressSpace) {
+        self.retired_spaces.push(space);
+    }
+    fn after_flush(&mut self) {
+        unsafe {
+            self.tables.after_flush();
+        }
+        self.retired_spaces.clear();
     }
     pub fn cancellation(&self) -> Cancellation {
         Cancellation(self.cpu.clone())
@@ -367,23 +431,39 @@ impl Machine {
         {
             return Err(Error("invalid, overlapping or oversized user page".into()));
         }
-        let storage = page(&self.cpu, &mut self.next)?;
-        let at = storage.at;
-        self.cpu.ram.put(at, bytes);
+        let storage = page(&self.cpu)?;
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage.storage.pointer(), bytes.len());
+        }
         // SAFETY: all hardware users stopped at accepted checkpoint. Pages
         // remain in this partition's monotonic arena until partition deletion.
         // The shared monitor reloads CR3 before every subsequent user entry.
         unsafe {
             self.tables.map_user(
                 address,
-                self.cpu.gpa + at as u64,
+                storage.physical_address(),
                 permissions.write,
                 permissions.execute,
-                || page(&self.cpu, &mut self.next),
+                || page(&self.cpu),
             )
         }
         .map_err(|e| Error(e.to_string()))?;
-        self.users.insert(address, (at, permissions));
+        self.users.insert(address, (storage, permissions));
+        Ok(())
+    }
+    /// Bind an admitted canonical Runtime page. The caller retains its storage
+    /// while any execution can use this stopped root, matching TablePage's lease.
+    pub(super) fn map(&mut self, address: u64, physical: Option<(u64, bool, bool)>) -> Result<()> {
+        self.mutable_checkpoint()?;
+        if let Some((gpa, write, execute)) = physical {
+            unsafe {
+                self.tables
+                    .map_user(address, gpa, write, execute, || page(&self.cpu))
+            }
+            .map_err(|error| Error(error.to_string()))?;
+        } else {
+            unsafe { self.tables.unmap_user(address) };
+        }
         Ok(())
     }
     pub fn read_user(&self, mut address: u64, output: &mut [u8]) -> Result<()> {
@@ -401,13 +481,17 @@ impl Machine {
                 let base = address & !4095;
                 let offset = (address & 4095) as usize;
                 let count = (4096 - offset).min(chunk.len() - done);
-                let (at, _) = self
+                let (storage, _) = self
                     .users
                     .get(&base)
                     .ok_or_else(|| Error(format!("unmapped guest address {address:#x}")))?;
-                self.cpu
-                    .ram
-                    .copy(at + offset, &mut chunk[done..done + count]);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        storage.storage.pointer().add(offset),
+                        chunk[done..done + count].as_mut_ptr(),
+                        count,
+                    );
+                }
                 address += count as u64;
                 done += count;
             }
@@ -468,6 +552,7 @@ impl Machine {
                     // RIP explicitly completes this accepted scalar OUT.
                     self.set64(WHvX64RegisterRip, expected + 2)?;
                     self.stop = Stop::Mailbox;
+                    self.after_flush();
                     return Ok(if marker == 1 {
                         Exit::Syscall
                     } else {
@@ -479,6 +564,17 @@ impl Machine {
                     });
                 }
                 WHvRunVpExitReasonX64Cpuid => self.cpuid(&exit)?,
+                WHvRunVpExitReasonMemoryAccess => {
+                    let memory = unsafe { exit.Anonymous.MemoryAccess };
+                    if !self.partition.known_page(memory.Gpa) {
+                        return Err(Error(format!(
+                            "WHPX access to unowned GPA {:#x}",
+                            memory.Gpa
+                        )));
+                    }
+                    self.stop = Stop::Interrupted;
+                    return Ok(Exit::Lease(memory.Gpa));
+                }
                 WHvRunVpExitReasonCanceled => {
                     self.stop = Stop::Interrupted;
                     return Ok(Exit::Canceled);
@@ -491,6 +587,105 @@ impl Machine {
                 }
             }
         }
+    }
+    pub(super) fn event(&mut self) -> Result<Event> {
+        Ok(match self.run()? {
+            Exit::Syscall => Event::Doorbell(1),
+            Exit::Exception { .. } => Event::Doorbell(2),
+            Exit::Canceled => Event::Interrupted,
+            Exit::Lease(gpa) => Event::Lease(gpa),
+        })
+    }
+    pub(super) fn restore(&mut self, state: &X86_64UserState) -> Result<()> {
+        self.restore_user(state)
+    }
+    pub(super) fn location(&self) -> Result<Option<trames_x86_64::checkpoint::Location>> {
+        let values = self.get(&[WHvX64RegisterRip, WHvX64RegisterCs])?;
+        Ok(trames_x86_64::checkpoint::location(
+            unsafe { values[0].Reg64 },
+            unsafe { values[1].Segment.Selector },
+        ))
+    }
+    pub(super) fn events(&self) -> Result<Events> {
+        let values = self.get(&[
+            WHvRegisterPendingInterruption,
+            WHvRegisterPendingEvent,
+            WHvRegisterInterruptState,
+        ])?;
+        let interruption = unsafe { values[0].Reg64 };
+        let event = unsafe { values[1].Reg128.Dword[0] };
+        let state = unsafe { values[2].Reg64 };
+        let pending_interrupt = interruption & 1 != 0;
+        let pending_event = event & 1 != 0;
+        Ok(Events {
+            pending: pending_interrupt || pending_event,
+            unsupported: state != 0
+                || pending_interrupt && (interruption >> 1) & 7 != 3
+                || pending_event && (event >> 1) & 7 != 0,
+        })
+    }
+    #[cfg(test)]
+    fn root_address(&self) -> u64 {
+        self.tables.root_address()
+    }
+    #[cfg(test)]
+    fn retired_space_count(&self) -> usize {
+        self.retired_spaces.len()
+    }
+    pub(super) fn debug_status(&self) -> u64 {
+        self.cpu.ram.word(MAILBOX + 0xc0)
+    }
+    pub(super) fn capture(
+        &mut self,
+        location: trames_x86_64::checkpoint::Location,
+    ) -> Result<X86_64UserState> {
+        use trames_x86_64::checkpoint::Location;
+        if location == Location::Saving {
+            return Err(Error("incomplete native user save".into()));
+        }
+        self.settled()?;
+        // Each accepted location proves either a complete mailbox or live CPL3
+        // registers. No table/memory assignment is permitted before this proof.
+        self.stop = Stop::Mailbox;
+        let result = (|| {
+            let mut state = self.checkpoint_user()?;
+            if location == Location::User {
+                let names = [
+                    WHvX64RegisterRax,
+                    WHvX64RegisterRbx,
+                    WHvX64RegisterRcx,
+                    WHvX64RegisterRdx,
+                    WHvX64RegisterRsi,
+                    WHvX64RegisterRdi,
+                    WHvX64RegisterRbp,
+                    WHvX64RegisterRsp,
+                    WHvX64RegisterR8,
+                    WHvX64RegisterR9,
+                    WHvX64RegisterR10,
+                    WHvX64RegisterR11,
+                    WHvX64RegisterR12,
+                    WHvX64RegisterR13,
+                    WHvX64RegisterR14,
+                    WHvX64RegisterR15,
+                    WHvX64RegisterRip,
+                    WHvX64RegisterRflags,
+                ];
+                let values = self.get(&names)?;
+                let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[i].Reg64 });
+                // repr(C), exactly eighteen initialized u64 register fields in
+                // the same order as Runtime's fixed amd64 mailbox layout.
+                state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
+                state.orig_rax = u64::MAX;
+                self.after_flush();
+            }
+            state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
+            state.error_code = self.cpu.ram.word(MAILBOX + 0xa0);
+            Ok(state)
+        })();
+        if result.is_err() {
+            self.stop = Stop::Failed;
+        }
+        result
     }
     pub fn syscall_return(&mut self, value: u64) -> Result<()> {
         if self.stop != Stop::Mailbox {
@@ -579,6 +774,96 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_cancel_before_run_is_retained_until_the_next_entry() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let mut machine = Machine::new().unwrap();
+        machine
+            .map_page(0x400000, &[0xeb, 0xfe], Permissions::RX)
+            .unwrap();
+        machine
+            .restore_user(&X86_64UserState::for_exec(0x400000, 0x701000))
+            .unwrap();
+        machine.cancellation().cancel().unwrap();
+        let cancellation = machine.cancellation();
+        let watchdog_fired = Arc::new(AtomicBool::new(false));
+        let fired = watchdog_fired.clone();
+        let watchdog = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            fired.store(true, Relaxed);
+            cancellation.cancel().unwrap();
+        });
+        let exit = machine.run().unwrap();
+        let needed_watchdog = watchdog_fired.load(Relaxed);
+        watchdog.join().unwrap();
+        assert!(matches!(exit, Exit::Canceled));
+        assert!(!needed_watchdog, "cancel before native entry was lost");
+    }
+
+    #[test]
+    fn native_stores_update_the_original_runtime_page_and_its_retained_pin() {
+        use trames_memory::{Access, CpuMemory, Memory, Permissions as GuestPermissions};
+        let mut machine = Machine::new().unwrap();
+        let mut memory = Memory::default();
+        memory.map(0x400000, 4096, GuestPermissions::RW).unwrap();
+        memory.map(0x600000, 4096, GuestPermissions::RW).unwrap();
+        let tag = 0x71ab_2345_6789_cdefu64;
+        let mut code = vec![0x49, 0xbc];
+        code.extend_from_slice(&tag.to_le_bytes());
+        code.extend_from_slice(&[0x48, 0xbb]);
+        code.extend_from_slice(&0x600000u64.to_le_bytes());
+        code.extend_from_slice(&[0x4c, 0x89, 0x23, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        memory.write(0x400000, &code).unwrap();
+        memory
+            .protect(0x400000, 4096, GuestPermissions::RX)
+            .unwrap();
+        let pin = memory.pin_rw(0x600000, 8).unwrap();
+        pin.write(0, b"original").unwrap();
+        memory.prepare_hardware().unwrap();
+        let mut registry = trames_memory::parallel::Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut owners = Vec::new();
+        for (address, access) in [(0x400000, Access::Execute), (0x600000, Access::Write)] {
+            let (storage, info) = unsafe {
+                view.export_hardware_page_with_mapping(
+                    address,
+                    access,
+                    |bytes| machine.partition.page(bytes),
+                    |mapping| machine.partition.import(mapping),
+                )
+            }
+            .unwrap();
+            machine
+                .map(
+                    address,
+                    Some((
+                        storage.physical_address(),
+                        info.writable,
+                        info.permissions.execute,
+                    )),
+                )
+                .unwrap();
+            owners.push(storage);
+        }
+        machine
+            .restore_user(&X86_64UserState::for_exec(0x400000, 0x701000))
+            .unwrap();
+        assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+        view.mark_hardware_write(0x600000).unwrap();
+        assert_eq!(pin.read(0, 8).unwrap(), tag.to_le_bytes());
+        let mut bytes = [0; 8];
+        view.read(0x600000, &mut bytes).unwrap();
+        assert_eq!(bytes, tag.to_le_bytes());
+        drop(view);
+        memory.commit_parallel().unwrap();
+        memory.read(0x600000, &mut bytes).unwrap();
+        assert_eq!(bytes, tag.to_le_bytes());
+        drop(machine);
+        drop(owners);
+    }
+
     #[test]
     fn independent_native_workers_share_one_partition_without_sharing_user_ram() {
         let start = Arc::new(std::sync::Barrier::new(4));

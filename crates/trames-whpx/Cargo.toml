@@ -7,9 +7,18 @@ license.workspace = true
 repository.workspace = true
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+trames-engine = { path = "../../runtime/crates/trames-engine" }
+trames-kernel = { path = "../../runtime/crates/trames-kernel", features = ["guest-amd64"] }
+trames-memory = { path = "../../runtime/crates/trames-memory" }
+trames-platform = { path = "../../runtime/crates/trames-platform" }
+trames-shared = { path = "../../runtime/crates/trames-shared" }
 trames-execution.workspace = true
 trames-x86_64.workspace = true
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_LibraryLoader", "Win32_System_Memory"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
+trames-session = { path = "../../runtime/crates/trames-session", features = ["guest-amd64"] }
+trames-linux = { path = "../../runtime/crates/trames-linux", features = ["guest-amd64"] }
