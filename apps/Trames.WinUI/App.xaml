@@ -7,6 +7,9 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <CornerRadius x:Key="TramesCardCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="TramesBadgeCornerRadius">10</CornerRadius>
+            <Thickness x:Key="TramesCardPadding">16,12,16,12</Thickness>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
