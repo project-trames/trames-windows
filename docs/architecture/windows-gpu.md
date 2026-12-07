@@ -58,3 +58,6 @@ WinUI 设置提供 Vulkan 的“自动 / 启用 / 禁用”。自动模式按当
 Vulkan conformance。真机验收覆盖 Alpine amd64/musl；glibc SDK 已构建并验证 ELF。
 OpenGL/Zink、视频解码和 Windows 原生 ImageFds 扩展不在此批验收范围。GPU 内复制
 与每帧导入的性能优化可在保持现有租约契约的基础上继续推进。
+
+CUDA 的 `/dev/dxg` 路线仍处于研究阶段，实测边界与接入关卡见
+[可行性研究](../research/dxg-cuda-20261207.md)。

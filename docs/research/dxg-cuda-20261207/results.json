@@ -1,0 +1,371 @@
+{
+  "scope": "Research probes and design only; no product CUDA support yet",
+  "audit": {
+    "files_verified": 22,
+    "native_cuda_driver_version": 13030,
+    "native_vector_add_elements": 128,
+    "native_cuda_luid_low": 96816,
+    "native_kmt_physical_adapters": [
+      "Intel(R) UHD Graphics 770",
+      "NVIDIA GeForce RTX 4070 SUPER"
+    ],
+    "guest_driver_version_query": "passed",
+    "guest_cuda_initialization": "CUDA_ERROR_NO_DEVICE (100); unsupported baseline",
+    "guest_cuda_supported": false,
+    "loader_error": "CUDA_ERROR_OPERATING_SYSTEM (304)",
+    "production_changed": false
+  },
+  "native_kmt": {
+    "scope": "Win32 D3DKMT, no WSL/guest device",
+    "escape_export": true,
+    "adapters": [
+      {
+        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "vendor": 4318,
+        "device": 10115,
+        "luid_low": 151854,
+        "luid_high": 0,
+        "software": false,
+        "open": "0x00000000",
+        "query_adapter_type": "0x00000000",
+        "adapter_flags": 834,
+        "create_device": "0x00000000",
+        "create_paging_queue": "0x00000000",
+        "paging_fence_cpu_mapping": true,
+        "paging_fence_value": 7000,
+        "destroy_paging_queue": "0x00000000",
+        "create_monitored_fence": "0x00000000",
+        "sync_fence_cpu_mapping": true,
+        "sync_fence_gpu_va": 65536,
+        "destroy_monitored_fence": "0x00000000",
+        "destroy_device": "0x00000000",
+        "close_adapter": "0x00000000"
+      },
+      {
+        "name": "Intel(R) UHD Graphics 770",
+        "vendor": 32902,
+        "device": 18048,
+        "luid_low": 102193,
+        "luid_high": 0,
+        "software": false,
+        "open": "0x00000000",
+        "query_adapter_type": "0x00000000",
+        "adapter_flags": 8995,
+        "create_device": "0x00000000",
+        "create_paging_queue": "0x00000000",
+        "paging_fence_cpu_mapping": true,
+        "paging_fence_value": 7000,
+        "destroy_paging_queue": "0x00000000",
+        "create_monitored_fence": "0x00000000",
+        "sync_fence_cpu_mapping": true,
+        "sync_fence_gpu_va": 1048576,
+        "destroy_monitored_fence": "0x00000000",
+        "destroy_device": "0x00000000",
+        "close_adapter": "0x00000000"
+      },
+      {
+        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "vendor": 4318,
+        "device": 10115,
+        "luid_low": 96816,
+        "luid_high": 0,
+        "software": false,
+        "open": "0x00000000",
+        "query_adapter_type": "0x00000000",
+        "adapter_flags": 795,
+        "create_device": "0x00000000",
+        "create_paging_queue": "0x00000000",
+        "paging_fence_cpu_mapping": true,
+        "paging_fence_value": 7000,
+        "destroy_paging_queue": "0x00000000",
+        "create_monitored_fence": "0x00000000",
+        "sync_fence_cpu_mapping": true,
+        "sync_fence_gpu_va": 65536,
+        "destroy_monitored_fence": "0x00000000",
+        "destroy_device": "0x00000000",
+        "close_adapter": "0x00000000"
+      },
+      {
+        "name": "Microsoft Basic Render Driver",
+        "vendor": 5140,
+        "device": 140,
+        "luid_low": 102125,
+        "luid_high": 0,
+        "software": true,
+        "open": "0x00000000",
+        "query_adapter_type": "0x00000000",
+        "adapter_flags": 261,
+        "create_device": "0x00000000",
+        "create_paging_queue": "0x00000000",
+        "paging_fence_cpu_mapping": true,
+        "paging_fence_value": 7000,
+        "destroy_paging_queue": "0x00000000",
+        "create_monitored_fence": "0x00000000",
+        "sync_fence_cpu_mapping": true,
+        "sync_fence_gpu_va": 0,
+        "destroy_monitored_fence": "0x00000000",
+        "destroy_device": "0x00000000",
+        "close_adapter": "0x00000000"
+      }
+    ]
+  },
+  "native_cuda": {
+    "scope": "Native Windows nvcuda.dll baseline only; not Linux CUDA or /dev/dxg",
+    "calls": {
+      "cuDriverGetVersion": 0,
+      "cuInit": 0,
+      "cuDeviceGetCount": 0,
+      "cuDeviceGet": 0,
+      "cuDeviceGetName": 0,
+      "cuDeviceGetLuid": 0,
+      "cuDevicePrimaryCtxRetain": 0,
+      "cuCtxSetCurrent": 0,
+      "cuMemAlloc_v2": 0,
+      "cuMemcpyHtoD_v2": 0,
+      "cuModuleLoadData": 0,
+      "cuModuleGetFunction": 0,
+      "cuLaunchKernel": 0,
+      "cuCtxSynchronize": 0,
+      "cuMemcpyDtoH_v2": 0
+    },
+    "vector_add": true,
+    "driver_api_version": 13030,
+    "devices": 1,
+    "device_name": "NVIDIA GeForce RTX 4070 SUPER",
+    "device_luid_hex": "307a010000000000",
+    "node_mask": 1,
+    "ptx_sha256": "4b2005b1cc39eb0417bf39343331537d25020c1cfdca30cef3404ae0254f4001",
+    "elements_verified": 128
+  },
+  "guest_baseline": {
+    "scope": "Unmodified NVIDIA Linux libraries through WHPX; /dev/dxg absent; expected unsupported baseline",
+    "runner_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+    "inputs": {
+      "probe": "0e9749fdc163b389a2ca5ed66699ed37d7e7a3bb2474db1d30d860026682bf0f",
+      "libcuda-loader.so": "21b9179c622a519d339d3387bca37179a26b9f65548c8524a41c5c4ce43671f6",
+      "libdxcore.so": "83d1671a839bcf71709349e77cd68341515df2e63080765618876996a0f4190c",
+      "libcuda-driver.so": "b0fc5b0c2265e2a81c6c8b39983ee9ff163628f5448c157c95c7901b4cb075b6",
+      "libnvdxgdmal.so.1": "8d9b719509f93f461bcf8c985e68577fd9630be03202f8bfb6d6463d2bb11c3e"
+    },
+    "calls": [
+      {
+        "args": [
+          "env",
+          "list"
+        ],
+        "code": 0,
+        "stdout": "{\"capabilities\":[],\"environments\":[{\"config\":{\"boot\":{\"mode\":\"shell\"},\"components\":{\"audio\":false,\"audio_input\":false,\"thunking\":\"auto\",\"vaapi\":\"auto\",\"vulkan\":true},\"display\":{\"windows\":false},\"environment\":{\"name\":\"cts\",\"type\":\"linux\",\"uuid\":\"a57f5ed9-adf6-4752-b4b0-7ea86f8f6096\"},\"flags\":{\"interpreter_cached_extensions\":true,\"interpreter_cooperative\":true,\"interpreter_data_tlb\":true,\"interpreter_fusion\":true,\"jit_stats\":false,\"native_stub_fusion\":true},\"image\":{\"distribution\":\"custom\",\"sha256\":\"fd0b6d758415e62f0614314aecff233684eea4a95288b9994cdf26cebe30e0ed\",\"source\":null},\"interop\":{\"clipboard\":{\"enabled\":false},\"files\":{\"enabled\":false},\"host_cli\":{\"enabled\":false},\"host_exec\":{\"enabled\":false},\"host_ui\":{\"enabled\":false},\"mounts\":{\"enabled\":false},\"ports\":{\"enabled\":false}},\"kernel\":{\"sysctl\":{}},\"mounts\":[],\"network\":{\"bridge\":null,\"mode\":\"none\",\"publish\":[]},\"resources\":{\"cpus\":4,\"memory\":\"4096MiB\",\"memory_limit\":null},\"session\":{\"cwd\":\"\",\"shell\":[],\"user\":\"root\"},\"version\":1},\"control\":\"C:\\\\Users\\\\a123e\\\\AppData\\\\Local\\\\Temp\\\\trames\\\\84b5073478877f7a27cb55740a022898.gui\",\"error\":null,\"path\":\"\\\\\\\\?\\\\C:\\\\Users\\\\a123e\\\\source\\\\repos\\\\trames-windows\\\\target\\\\dxg-research\\\\guest-baseline\\\\registry\\\\environments\\\\a57f5ed9-adf6-4752-b4b0-7ea86f8f6096\",\"revision\":\"777481feacb71b1390799220b7fc6510cf7f08b84c945b4a85fc1e982f3d4dc8\",\"running\":false}],\"fields\":[{\"kind\":\"cpu\",\"path\":\"resources.cpus\",\"title\":\"CPU 核心\"},{\"kind\":\"text\",\"path\":\"resources.memory\",\"title\":\"内存\"},{\"kind\":\"optional\",\"path\":\"resources.memory_limit\",\"title\":\"额外内存上限\"},{\"kind\":\"text\",\"path\":\"session.user\",\"title\":\"登录用户\"},{\"kind\":\"text\",\"path\":\"session.cwd\",\"title\":\"工作目录\"},{\"kind\":\"switch\",\"path\":\"components.vulkan\",\"title\":\"Vulkan GPU\"},{\"kind\":\"bool\",\"path\":\"display.windows\",\"title\":\"应用窗口\"},{\"kind\":\"text\",\"path\":\"network.mode\",\"title\":\"网络（host / none）\"}],\"global\":{\"default_environment\":\"cts\",\"defaults\":{\"boot\":{\"mode\":\"shell\"},\"components\":{\"audio\":false,\"audio_input\":false,\"thunking\":\"auto\",\"vaapi\":\"auto\",\"vulkan\":true},\"display\":{\"windows\":false},\"environment\":{\"name\":\"\",\"type\":\"linux\",\"uuid\":\"\"},\"flags\":{\"interpreter_cached_extensions\":true,\"interpreter_cooperative\":true,\"interpreter_data_tlb\":true,\"interpreter_fusion\":true,\"jit_stats\":false,\"native_stub_fusion\":true},\"image\":{\"distribution\":\"alpine\",\"sha256\":\"\",\"source\":null},\"interop\":{\"clipboard\":{\"enabled\":false},\"files\":{\"enabled\":false},\"host_cli\":{\"enabled\":false},\"host_exec\":{\"enabled\":false},\"host_ui\":{\"enabled\":false},\"mounts\":{\"enabled\":false},\"ports\":{\"enabled\":false}},\"kernel\":{\"sysctl\":{}},\"mounts\":[],\"network\":{\"bridge\":null,\"mode\":\"none\",\"publish\":[]},\"resources\":{\"cpus\":4,\"memory\":\"4096MiB\",\"memory_limit\":null},\"session\":{\"cwd\":\"\",\"shell\":[],\"user\":\"root\"},\"version\":1},\"permission_defaults\":{\"clipboard\":false,\"files\":false,\"host_cli\":false,\"host_exec\":false,\"host_ui\":false,\"mounts\":false,\"ports\":false,\"shares\":{}},\"version\":1},\"product\":\"Trames\",\"registry\":\"\\\\\\\\?\\\\C:\\\\Users\\\\a123e\\\\source\\\\repos\\\\trames-windows\\\\target\\\\dxg-research\\\\guest-baseline\\\\registry\",\"version\":1}\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "config",
+          "set",
+          "cts",
+          "components.vulkan",
+          "false"
+        ],
+        "code": 0,
+        "stdout": "{\"applies_on_restart\":false,\"changes\":[{\"after\":false,\"before\":true,\"path\":\"components.vulkan\"}],\"config\":{\"boot\":{\"mode\":\"shell\"},\"components\":{\"audio\":false,\"audio_input\":false,\"thunking\":\"auto\",\"vaapi\":\"auto\",\"vulkan\":false},\"display\":{\"windows\":false},\"environment\":{\"name\":\"cts\",\"type\":\"linux\",\"uuid\":\"a57f5ed9-adf6-4752-b4b0-7ea86f8f6096\"},\"flags\":{\"interpreter_cached_extensions\":true,\"interpreter_cooperative\":true,\"interpreter_data_tlb\":true,\"interpreter_fusion\":true,\"jit_stats\":false,\"native_stub_fusion\":true},\"image\":{\"distribution\":\"custom\",\"sha256\":\"fd0b6d758415e62f0614314aecff233684eea4a95288b9994cdf26cebe30e0ed\",\"source\":null},\"interop\":{\"clipboard\":{\"enabled\":false},\"files\":{\"enabled\":false},\"host_cli\":{\"enabled\":false},\"host_exec\":{\"enabled\":false},\"host_ui\":{\"enabled\":false},\"mounts\":{\"enabled\":false},\"ports\":{\"enabled\":false}},\"kernel\":{\"sysctl\":{}},\"mounts\":[],\"network\":{\"bridge\":null,\"mode\":\"none\",\"publish\":[]},\"resources\":{\"cpus\":4,\"memory\":\"4096MiB\",\"memory_limit\":null},\"session\":{\"cwd\":\"\",\"shell\":[],\"user\":\"root\"},\"version\":1},\"revision\":\"0011642ffaa7f4b51107ea940a6dac21aa98beb52e052e7cbbe77c8e16bf6893\",\"saved\":true,\"toml\":\"version = 1\\nmounts = []\\n\\n[environment]\\nname = \\\"cts\\\"\\nuuid = \\\"a57f5ed9-adf6-4752-b4b0-7ea86f8f6096\\\"\\ntype = \\\"linux\\\"\\n\\n[image]\\ndistribution = \\\"custom\\\"\\nsha256 = \\\"fd0b6d758415e62f0614314aecff233684eea4a95288b9994cdf26cebe30e0ed\\\"\\n\\n[resources]\\ncpus = 4\\nmemory = \\\"4096MiB\\\"\\n\\n[kernel.sysctl]\\n\\n[network]\\nmode = \\\"none\\\"\\npublish = []\\n\\n[components]\\nvulkan = false\\nvaapi = \\\"auto\\\"\\nthunking = \\\"auto\\\"\\naudio = false\\naudio_input = false\\n\\n[flags]\\njit_stats = false\\ninterpreter_data_tlb = true\\ninterpreter_cooperative = true\\ninterpreter_cached_extensions = true\\ninterpreter_fusion = true\\nnative_stub_fusion = true\\n\\n[boot]\\nmode = \\\"shell\\\"\\n\\n[session]\\nuser = \\\"root\\\"\\nshell = []\\ncwd = \\\"\\\"\\n\\n[display]\\nwindows = false\\n\\n[interop.host_ui]\\nenabled = false\\n\\n[interop.host_cli]\\nenabled = false\\n\\n[interop.clipboard]\\nenabled = false\\n\\n[interop.host_exec]\\nenabled = false\\n\\n[interop.files]\\nenabled = false\\n\\n[interop.ports]\\nenabled = false\\n\\n[interop.mounts]\\nenabled = false\\n\",\"version\":1}\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "run",
+          "cts",
+          "--no-pty",
+          "--",
+          "/bin/mkdir",
+          "-p",
+          "/opt/dxg-research"
+        ],
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "put",
+          "cts",
+          "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\dxg-research\\cuda-guest-probe",
+          "/opt/dxg-research/probe",
+          "--executable"
+        ],
+        "code": 0,
+        "stdout": "Imported /opt/dxg-research/probe\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "put",
+          "cts",
+          "C:\\Windows\\System32\\lxss\\lib\\libcuda.so",
+          "/opt/dxg-research/libcuda-loader.so"
+        ],
+        "code": 0,
+        "stdout": "Imported /opt/dxg-research/libcuda-loader.so\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "put",
+          "cts",
+          "C:\\Program Files\\WSL\\lib\\libdxcore.so",
+          "/opt/dxg-research/libdxcore.so"
+        ],
+        "code": 0,
+        "stdout": "Imported /opt/dxg-research/libdxcore.so\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "put",
+          "cts",
+          "C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispig.inf_amd64_cc526ccc3287f5cd\\libcuda.so.1.1",
+          "/opt/dxg-research/libcuda-driver.so"
+        ],
+        "code": 0,
+        "stdout": "Imported /opt/dxg-research/libcuda-driver.so\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "put",
+          "cts",
+          "C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispig.inf_amd64_cc526ccc3287f5cd\\libnvdxgdmal.so.1",
+          "/opt/dxg-research/libnvdxgdmal.so.1"
+        ],
+        "code": 0,
+        "stdout": "Imported /opt/dxg-research/libnvdxgdmal.so.1\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "run",
+          "cts",
+          "--no-pty",
+          "--",
+          "/bin/sh",
+          "-c",
+          "export LD_LIBRARY_PATH=/opt/dxg-research; exec /opt/dxg-research/probe /opt/dxg-research/libcuda-loader.so"
+        ],
+        "code": 0,
+        "stdout": "dxg_open=-1 errno=2\ncuDriverGetVersion=304 version=-1\ncuInit=304\ncuDeviceGetCount=304 count=-1\n",
+        "stderr": "trames pid 1 syscall 12(0x0, 0x1430, 0x0, 0x9, 0x700000035750, 0x0) = 1073885184\ntrames pid 1 syscall 9(0x0, 0x2000, 0x3, 0x22, 0xffffffff, 0x0) = 268435456\ntrames pid 1 syscall 21(0x70000002c500, 0x4, 0x0, 0xfff, 0x700000000040, 0x1f8) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x400010f5) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefedc0, 0x80000, 0x0, 0x0, 0x400010f5) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 268443648\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x10000760, 0x80000, 0x0, 0x7fffffefef17, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefef38, 0x340, 0x0, 0x7fffffefef17, 0x0) = 832\ntrames pid 1 syscall 17(0x3, 0x7fffffefeaf0, 0x348, 0x40, 0x7fffffefef17, 0x0) = 840\ntrames pid 1 syscall 5(0x3, 0x7fffffefedc0, 0x3, 0x40, 0x10000760, 0x7000000375f0) = 0\ntrames pid 1 syscall 17(0x3, 0x7fffffefe9d0, 0x348, 0x40, 0xf4ff, 0x0) = 840\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = 268447744\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = suspended/replaced\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = 268611584\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = suspended/replaced\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = 270065664\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = suspended/replaced\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = 270417920\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = 270442496\ntrames pid 1 syscall 3(0x3, 0x100033a8, 0x1, 0xc0000002, 0x100033a0, 0x4) = 0\ntrames pid 1 syscall 9(0x0, 0x3000, 0x3, 0x22, 0xffffffff, 0x0) = 270495744\ntrames pid 1 syscall 158(0x1002, 0x101f7740, 0xffffffffefe07f30, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 218(0x101f7a10, 0x101f7740, 0x101f7740, 0x22, 0xffffffff, 0x0) = 1\ntrames pid 1 syscall 273(0x101f7a20, 0x18, 0x101f7740, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 334(0x101f7680, 0x20, 0x0, 0x53053053, 0x7000000355b8, 0x0) = 0\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e60, 0x0, 0x7fffffeff8f0) = suspended/replaced\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e60, 0x0, 0x7fffffeff8f0) = 0\ntrames pid 1 syscall 10(0x4001e000, 0x2000, 0x1, 0x10000df0, 0x0, 0x7fffffeff8f0) = suspended/replaced\ntrames pid 1 syscall 10(0x4001e000, 0x2000, 0x1, 0x10000df0, 0x0, 0x7fffffeff8f0) = 0\ntrames pid 1 syscall 226(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = 0\ntrames pid 1 syscall 302(0x0, 0x3, 0x0, 0x7fffffeff910, 0x0, 0x10) = 0\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff910, 0x700000034b18, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff910, 0x700000034b18, 0x0) = 0\ntrames pid 1 syscall 102(0x3, 0x7fffffeffce8, 0x7fffffeffd08, 0x7fffffeff910, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 104(0x3, 0x7fffffeffce8, 0x7fffffeffd08, 0x7fffffeff910, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 39(0x40022700, 0x0, 0xd036981d364a06a5, 0x7fffffeff910, 0x0, 0x700000005aa0) = 1\ntrames pid 1 syscall 13(0x11, 0x7fffffeff810, 0x0, 0x8, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 107(0x40020220, 0x44, 0x452, 0x40020220, 0x40022e20, 0xa41a41a5) = 0\ntrames pid 1 syscall 318(0x101ef218, 0x8, 0x1, 0x50, 0x40019900, 0x0) = 8\ntrames pid 1 syscall 12(0x0, 0x101e8ac0, 0x0, 0x101e8ac0, 0x21000, 0x1) = 1073885184\ntrames pid 1 syscall 12(0x40044000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x40044000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = 1074020352\ntrames pid 1 syscall 110(0xa, 0x101908e0, 0x4, 0x1018ffe0, 0x1999999999999999, 0x0) = 0\ntrames pid 1 syscall 79(0x400233f0, 0x1000, 0x0, 0x50, 0x101e8ac0, 0x1) = 6\ntrames pid 1 syscall 107(0x0, 0x65, 0x0, 0x50, 0x63, 0x1) = 0\ntrames pid 1 syscall 108(0x0, 0x65, 0x0, 0x50, 0x63, 0x1) = 0\ntrames pid 1 syscall 13(0x2, 0x0, 0x7fffffeff9c0, 0x8, 0x7fffffeffa70, 0x1) = 0\ntrames pid 1 syscall 13(0x2, 0x7fffffeff920, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 13(0x3, 0x0, 0x7fffffeff9c0, 0x8, 0x7fffffeffa70, 0x1) = 0\ntrames pid 1 syscall 13(0x3, 0x7fffffeff920, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 13(0xf, 0x0, 0x7fffffeff9d0, 0x8, 0x7fffffeffa80, 0x1) = 0\ntrames pid 1 syscall 13(0xf, 0x7fffffeff930, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 59(0x40023528, 0x40023598, 0x400235b0, 0x4002296d, 0x3, 0x1) = suspended/replaced\ntrames pid 1 syscall 59(0x40023528, 0x40023598, 0x400235b0, 0x4002296d, 0x3, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x0, 0x1430, 0x0, 0x9, 0x700000035750, 0x0) = 1073758208\ntrames pid 1 syscall 9(0x0, 0x2000, 0x3, 0x22, 0xffffffff, 0x0) = 268435456\ntrames pid 1 syscall 21(0x70000002c500, 0x4, 0x0, 0xfff, 0x700000000040, 0x1f8) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefed00, 0x80000, 0x0, 0x7fffffefef07, 0x0) = -2\ntrames pid 1 syscall 262(0xffffff9c, 0x7fffffefed00, 0x7fffffefedb0, 0x0, 0x7fffffefef07, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x400005ae) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefedb0, 0x80000, 0x0, 0x0, 0x400005ae) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 268443648\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x100007d0, 0x80000, 0x0, 0x7fffffefef07, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefef28, 0x340, 0x0, 0x7fffffefef07, 0x0) = 832\ntrames pid 1 syscall 17(0x3, 0x7fffffefeae0, 0x348, 0x40, 0x7fffffefef07, 0x0) = 840\ntrames pid 1 syscall 5(0x3, 0x7fffffefedb0, 0x3, 0x40, 0x100007d0, 0x7000000375f0) = 0\ntrames pid 1 syscall 17(0x3, 0x7fffffefe9c0, 0x348, 0x40, 0xf4ff, 0x0) = 840\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = 268447744\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = suspended/replaced\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = 268611584\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = suspended/replaced\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = 270065664\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = suspended/replaced\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = 270417920\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = 270442496\ntrames pid 1 syscall 3(0x3, 0x100033a8, 0x1, 0xc0000002, 0x100033a0, 0x4) = 0\ntrames pid 1 syscall 9(0x0, 0x3000, 0x3, 0x22, 0xffffffff, 0x0) = 270495744\ntrames pid 1 syscall 158(0x1002, 0x101f7740, 0xffffffffefe07f30, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 218(0x101f7a10, 0x101f7740, 0x101f7740, 0x22, 0xffffffff, 0x0) = 1\ntrames pid 1 syscall 273(0x101f7a20, 0x18, 0x101f7740, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 334(0x101f7680, 0x20, 0x0, 0x53053053, 0x7000000355b8, 0x0) = 0\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e20, 0x0, 0x7fffffeff8e0) = suspended/replaced\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e20, 0x0, 0x7fffffeff8e0) = 0\ntrames pid 1 syscall 10(0x40002000, 0x1000, 0x1, 0x0, 0x0, 0x7fffffeff8e0) = suspended/replaced\ntrames pid 1 syscall 10(0x40002000, 0x1000, 0x1, 0x0, 0x0, 0x7fffffeff8e0) = 0\ntrames pid 1 syscall 10(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = suspended/replaced\ntrames pid 1 syscall 10(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = 0\ntrames pid 1 syscall 302(0x0, 0x3, 0x0, 0x7fffffeff900, 0x0, 0x10) = 0\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff900, 0x700000034b18, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff900, 0x700000034b18, 0x0) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4000082e, 0x80000, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 5(0x1, 0x7fffffeff800, 0x101e6ee0, 0x0, 0x64, 0xffffffff) = 0\ntrames pid 1 syscall 318(0x101ef218, 0x8, 0x1, 0x0, 0x64, 0xffffffff) = 8\ntrames pid 1 syscall 12(0x0, 0x101e8ac0, 0x0, 0x101e8ac0, 0x21000, 0x1) = 1073758208\ntrames pid 1 syscall 12(0x40025000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x40025000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = 1073893376\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x14, 0x0, 0x0, 0x0) = 20\ntrames pid 1 syscall 257(0xffffff9c, 0x400052b0, 0x80000, 0x0, 0x7fffffeff217, 0x1) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff238, 0x340, 0x0, 0x7fffffeff217, 0x1) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffeff0c0, 0x3, 0x0, 0x400052b0, 0x0) = 0\ntrames pid 1 syscall 9(0x0, 0x2e718, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x2e718, 0x1, 0x802, 0x3, 0x0) = 270508032\ntrames pid 1 syscall 9(0x1020a000, 0x17000, 0x5, 0x812, 0x3, 0x10000) = suspended/replaced\ntrames pid 1 syscall 9(0x1020a000, 0x17000, 0x5, 0x812, 0x3, 0x10000) = 270573568\ntrames pid 1 syscall 9(0x10221000, 0x5000, 0x1, 0x812, 0x3, 0x27000) = suspended/replaced\ntrames pid 1 syscall 9(0x10221000, 0x5000, 0x1, 0x812, 0x3, 0x27000) = 270667776\ntrames pid 1 syscall 9(0x10226000, 0x3000, 0x3, 0x812, 0x3, 0x2b000) = suspended/replaced\ntrames pid 1 syscall 9(0x10226000, 0x3000, 0x3, 0x812, 0x3, 0x2b000) = 270688256\ntrames pid 1 syscall 3(0x3, 0x6, 0x101fa040, 0x70000029, 0x6, 0xeffffef5) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe970, 0x80000, 0x0, 0x7fffffefeb77, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x102050cb) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefea20, 0x80000, 0x0, 0x0, 0x102050cb) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 270700544\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x40005820, 0x80000, 0x0, 0x7fffffefeb77, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefeb98, 0x340, 0x0, 0x7fffffefeb77, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefea20, 0x3, 0x0, 0x40005820, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = 270704640\ntrames pid 1 syscall 9(0x1022b000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = suspended/replaced\ntrames pid 1 syscall 9(0x1022b000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = 270708736\ntrames pid 1 syscall 9(0x1022c000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x1022c000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = 270712832\ntrames pid 1 syscall 9(0x1022d000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x1022d000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = 270716928\ntrames pid 1 syscall 3(0x3, 0x1022a300, 0x1, 0xc0000002, 0x1022a2f8, 0x4) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe950, 0x80000, 0x0, 0x7fffffefeb57, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x40005d70, 0x80000, 0x0, 0x7fffffefeb57, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefeb78, 0x340, 0x0, 0x7fffffefeb57, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefea00, 0x3, 0x0, 0x40005d70, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = 270725120\ntrames pid 1 syscall 9(0x10230000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = suspended/replaced\ntrames pid 1 syscall 9(0x10230000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = 270729216\ntrames pid 1 syscall 9(0x10231000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x10231000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = 270733312\ntrames pid 1 syscall 9(0x10232000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x10232000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = 270737408\ntrames pid 1 syscall 3(0x3, 0x1022f300, 0x1, 0xc0000002, 0x1022f2f8, 0x4) = 0\ntrames pid 1 syscall 10(0x10232000, 0x1000, 0x1, 0x40006620, 0x0, 0x7fffffeff570) = suspended/replaced\ntrames pid 1 syscall 10(0x10232000, 0x1000, 0x1, 0x40006620, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 226(0x1022d000, 0x1000, 0x1, 0x40006478, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 10(0x10226000, 0x1000, 0x1, 0x400063e0, 0x0, 0x7fffffeff570) = suspended/replaced\ntrames pid 1 syscall 10(0x10226000, 0x1000, 0x1, 0x400063e0, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 215(0x10229000, 0xfff, 0x7fffffeffcf0, 0x2, 0x20, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefeec0, 0x80000, 0x0, 0x7fffffeff0c7, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff0e8, 0x340, 0x0, 0x7fffffeff0c7, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefef70, 0x3, 0x0, 0x400070b0, 0x0) = 0\ntrames pid 1 syscall 9(0x0, 0xec69c, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xec69c, 0x1, 0x802, 0x3, 0x0) = 270745600\ntrames pid 1 syscall 9(0x10297000, 0x7d000, 0x5, 0x812, 0x3, 0x62000) = suspended/replaced\ntrames pid 1 syscall 9(0x10297000, 0x7d000, 0x5, 0x812, 0x3, 0x62000) = 271151104\ntrames pid 1 syscall 9(0x10314000, 0x8000, 0x3, 0x812, 0x3, 0xde000) = suspended/replaced\ntrames pid 1 syscall 9(0x10314000, 0x8000, 0x3, 0x812, 0x3, 0xde000) = 271663104\ntrames pid 1 syscall 9(0x1031c000, 0x1000, 0x3, 0x812, 0x3, 0xe5000) = suspended/replaced\ntrames pid 1 syscall 9(0x1031c000, 0x1000, 0x3, 0x812, 0x3, 0xe5000) = 271695872\ntrames pid 1 syscall 9(0x1031d000, 0x369c, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x1031d000, 0x369c, 0x3, 0x32, 0xffffffff, 0x0) = 271699968\ntrames pid 1 syscall 3(0x3, 0x6, 0x10234040, 0x70000029, 0x53, 0xeffffef5) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe800, 0x80000, 0x0, 0x7fffffefea07, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x102376c9) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefe8b0, 0x80000, 0x0, 0x0, 0x102376c9) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 271716352\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x40007600, 0x80000, 0x0, 0x7fffffefea07, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefea28, 0x340, 0x0, 0x7fffffefea07, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefe8b0, 0x3, 0x0, 0x40007600, 0x400070e0) = 0\ntrames pid 1 syscall 9(0x0, 0xef018, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xef018, 0x1, 0x802, 0x3, 0x0) = 271720448\ntrames pid 1 syscall 9(0x10333000, 0x7d000, 0x5, 0x812, 0x3, 0x11000) = suspended/replaced\ntrames pid 1 syscall 9(0x10333000, 0x7d000, 0x5, 0x812, 0x3, 0x11000) = 271790080\ntrames pid 1 syscall 9(0x103b0000, 0x60000, 0x1, 0x812, 0x3, 0x8e000) = suspended/replaced\ntrames pid 1 syscall 9(0x103b0000, 0x60000, 0x1, 0x812, 0x3, 0x8e000) = 272302080\ntrames pid 1 syscall 9(0x10410000, 0x2000, 0x3, 0x812, 0x3, 0xed000) = suspended/replaced\ntrames pid 1 syscall 9(0x10410000, 0x2000, 0x3, 0x812, 0x3, 0xed000) = 272695296\ntrames pid 1 syscall 3(0x3, 0x10322300, 0x1, 0xc0000002, 0x103222f8, 0x4) = 0\ntrames pid 1 syscall 10(0x10410000, 0x1000, 0x1, 0x40007c00, 0x0, 0x7fffffeff420) = suspended/replaced\ntrames pid 1 syscall 10(0x10410000, 0x1000, 0x1, 0x40007c00, 0x0, 0x7fffffeff420) = 0\ntrames pid 1 syscall 10(0x10314000, 0x8000, 0x1, 0x1031c8c8, 0x0, 0x7fffffeff420) = suspended/replaced\ntrames pid 1 syscall 10(0x10314000, 0x8000, 0x1, 0x1031c8c8, 0x0, 0x7fffffeff420) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x10251d44, 0x80000, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 11(0x10321000, 0xfff, 0x0, 0x0, 0x0, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x10321000, 0xfff, 0x0, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 11(0x10234000, 0xec69c, 0x1, 0x40006140, 0x400087d8, 0x1) = suspended/replaced\ntrames pid 1 syscall 11(0x10234000, 0xec69c, 0x1, 0x40006140, 0x400087d8, 0x1) = 0\ntrames pid 1 syscall 11(0x10322000, 0xef018, 0x2, 0x40006140, 0x30, 0x40007f40) = suspended/replaced\ntrames pid 1 syscall 11(0x10322000, 0xef018, 0x2, 0x40006140, 0x30, 0x40007f40) = 0\ntrames pid 1 syscall 202(0x102286a8, 0x81, 0x7fffffff, 0x0, 0x90000002, 0x0) = 0\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x22, 0x0, 0x0, 0x0) = 34\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0xb, 0x0, 0x0, 0x0) = 11\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x1e, 0x0, 0x0, 0x0) = 30\ntrames pid 1 syscall 231(0x0, 0xffffffffffffffa0, 0xe7, 0x3, 0x7fffffeffaf8, 0x0) = suspended/replaced\n"
+      },
+      {
+        "args": [
+          "env",
+          "run",
+          "cts",
+          "--no-pty",
+          "--",
+          "/bin/sh",
+          "-c",
+          "export LD_LIBRARY_PATH=/opt/dxg-research; exec /opt/dxg-research/probe /opt/dxg-research/libcuda-driver.so"
+        ],
+        "code": 0,
+        "stdout": "dxg_open=-1 errno=2\ncuDriverGetVersion=0 version=13030\ncuInit=100\ncuDeviceGetCount=3 count=-1\n",
+        "stderr": "trames pid 1 syscall 12(0x0, 0x1430, 0x0, 0x9, 0x700000035750, 0x0) = 1073885184\ntrames pid 1 syscall 9(0x0, 0x2000, 0x3, 0x22, 0xffffffff, 0x0) = 268435456\ntrames pid 1 syscall 21(0x70000002c500, 0x4, 0x0, 0xfff, 0x700000000040, 0x1f8) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x400010f5) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefedc0, 0x80000, 0x0, 0x0, 0x400010f5) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 268443648\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x10000760, 0x80000, 0x0, 0x7fffffefef17, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefef38, 0x340, 0x0, 0x7fffffefef17, 0x0) = 832\ntrames pid 1 syscall 17(0x3, 0x7fffffefeaf0, 0x348, 0x40, 0x7fffffefef17, 0x0) = 840\ntrames pid 1 syscall 5(0x3, 0x7fffffefedc0, 0x3, 0x40, 0x10000760, 0x7000000375f0) = 0\ntrames pid 1 syscall 17(0x3, 0x7fffffefe9d0, 0x348, 0x40, 0xf4ff, 0x0) = 840\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = 268447744\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = suspended/replaced\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = 268611584\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = suspended/replaced\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = 270065664\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = suspended/replaced\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = 270417920\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = 270442496\ntrames pid 1 syscall 3(0x3, 0x100033a8, 0x1, 0xc0000002, 0x100033a0, 0x4) = 0\ntrames pid 1 syscall 9(0x0, 0x3000, 0x3, 0x22, 0xffffffff, 0x0) = 270495744\ntrames pid 1 syscall 158(0x1002, 0x101f7740, 0xffffffffefe07f30, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 218(0x101f7a10, 0x101f7740, 0x101f7740, 0x22, 0xffffffff, 0x0) = 1\ntrames pid 1 syscall 273(0x101f7a20, 0x18, 0x101f7740, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 334(0x101f7680, 0x20, 0x0, 0x53053053, 0x7000000355b8, 0x0) = 0\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e60, 0x0, 0x7fffffeff8f0) = suspended/replaced\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e60, 0x0, 0x7fffffeff8f0) = 0\ntrames pid 1 syscall 10(0x4001e000, 0x2000, 0x1, 0x10000df0, 0x0, 0x7fffffeff8f0) = suspended/replaced\ntrames pid 1 syscall 10(0x4001e000, 0x2000, 0x1, 0x10000df0, 0x0, 0x7fffffeff8f0) = 0\ntrames pid 1 syscall 226(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = 0\ntrames pid 1 syscall 302(0x0, 0x3, 0x0, 0x7fffffeff910, 0x0, 0x10) = 0\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff910, 0x700000034b18, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff910, 0x700000034b18, 0x0) = 0\ntrames pid 1 syscall 102(0x3, 0x7fffffeffce8, 0x7fffffeffd08, 0x7fffffeff910, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 104(0x3, 0x7fffffeffce8, 0x7fffffeffd08, 0x7fffffeff910, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 39(0x40022700, 0x0, 0x366077064c2c6898, 0x7fffffeff910, 0x0, 0x700000005aa0) = 1\ntrames pid 1 syscall 13(0x11, 0x7fffffeff810, 0x0, 0x8, 0x0, 0x700000005aa0) = 0\ntrames pid 1 syscall 107(0x40020220, 0x44, 0x452, 0x40020220, 0x40022e20, 0xa41a41a5) = 0\ntrames pid 1 syscall 318(0x101ef218, 0x8, 0x1, 0x50, 0x40019900, 0x0) = 8\ntrames pid 1 syscall 12(0x0, 0x101e8ac0, 0x0, 0x101e8ac0, 0x21000, 0x1) = 1073885184\ntrames pid 1 syscall 12(0x40044000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x40044000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = 1074020352\ntrames pid 1 syscall 110(0xa, 0x101908e0, 0x4, 0x1018ffe0, 0x1999999999999999, 0x0) = 0\ntrames pid 1 syscall 79(0x400233f0, 0x1000, 0x0, 0x50, 0x101e8ac0, 0x1) = 6\ntrames pid 1 syscall 107(0x0, 0x65, 0x0, 0x50, 0x63, 0x1) = 0\ntrames pid 1 syscall 108(0x0, 0x65, 0x0, 0x50, 0x63, 0x1) = 0\ntrames pid 1 syscall 13(0x2, 0x0, 0x7fffffeff9c0, 0x8, 0x7fffffeffa70, 0x1) = 0\ntrames pid 1 syscall 13(0x2, 0x7fffffeff920, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 13(0x3, 0x0, 0x7fffffeff9c0, 0x8, 0x7fffffeffa70, 0x1) = 0\ntrames pid 1 syscall 13(0x3, 0x7fffffeff920, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 13(0xf, 0x0, 0x7fffffeff9d0, 0x8, 0x7fffffeffa80, 0x1) = 0\ntrames pid 1 syscall 13(0xf, 0x7fffffeff930, 0x0, 0x8, 0x0, 0x1) = 0\ntrames pid 1 syscall 59(0x40023528, 0x40023598, 0x400235b0, 0x4002296d, 0x3, 0x1) = suspended/replaced\ntrames pid 1 syscall 59(0x40023528, 0x40023598, 0x400235b0, 0x4002296d, 0x3, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x0, 0x1430, 0x0, 0x9, 0x700000035750, 0x0) = 1073758208\ntrames pid 1 syscall 9(0x0, 0x2000, 0x3, 0x22, 0xffffffff, 0x0) = 268435456\ntrames pid 1 syscall 21(0x70000002c500, 0x4, 0x0, 0xfff, 0x700000000040, 0x1f8) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefed00, 0x80000, 0x0, 0x7fffffefef07, 0x0) = -2\ntrames pid 1 syscall 262(0xffffff9c, 0x7fffffefed00, 0x7fffffefedb0, 0x0, 0x7fffffefef07, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x400005ae) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefedb0, 0x80000, 0x0, 0x0, 0x400005ae) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 268443648\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x100007d0, 0x80000, 0x0, 0x7fffffefef07, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefef28, 0x340, 0x0, 0x7fffffefef07, 0x0) = 832\ntrames pid 1 syscall 17(0x3, 0x7fffffefeae0, 0x348, 0x40, 0x7fffffefef07, 0x0) = 840\ntrames pid 1 syscall 5(0x3, 0x7fffffefedb0, 0x3, 0x40, 0x100007d0, 0x7000000375f0) = 0\ntrames pid 1 syscall 17(0x3, 0x7fffffefe9c0, 0x348, 0x40, 0xf4ff, 0x0) = 840\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x1f3e50, 0x1, 0x802, 0x3, 0x0) = 268447744\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = suspended/replaced\ntrames pid 1 syscall 9(0x1002b000, 0x163000, 0x5, 0x812, 0x3, 0x28000) = 268611584\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = suspended/replaced\ntrames pid 1 syscall 9(0x1018e000, 0x56000, 0x1, 0x812, 0x3, 0x18b000) = 270065664\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = suspended/replaced\ntrames pid 1 syscall 9(0x101e4000, 0x6000, 0x3, 0x812, 0x3, 0x1e0000) = 270417920\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x101ea000, 0xce50, 0x3, 0x32, 0xffffffff, 0x0) = 270442496\ntrames pid 1 syscall 3(0x3, 0x100033a8, 0x1, 0xc0000002, 0x100033a0, 0x4) = 0\ntrames pid 1 syscall 9(0x0, 0x3000, 0x3, 0x22, 0xffffffff, 0x0) = 270495744\ntrames pid 1 syscall 158(0x1002, 0x101f7740, 0xffffffffefe07f30, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 218(0x101f7a10, 0x101f7740, 0x101f7740, 0x22, 0xffffffff, 0x0) = 1\ntrames pid 1 syscall 273(0x101f7a20, 0x18, 0x101f7740, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 334(0x101f7680, 0x20, 0x0, 0x53053053, 0x7000000355b8, 0x0) = 0\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e20, 0x0, 0x7fffffeff8e0) = suspended/replaced\ntrames pid 1 syscall 10(0x101e4000, 0x4000, 0x1, 0x10000e20, 0x0, 0x7fffffeff8e0) = 0\ntrames pid 1 syscall 10(0x40002000, 0x1000, 0x1, 0x0, 0x0, 0x7fffffeff8e0) = suspended/replaced\ntrames pid 1 syscall 10(0x40002000, 0x1000, 0x1, 0x0, 0x0, 0x7fffffeff8e0) = 0\ntrames pid 1 syscall 10(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = suspended/replaced\ntrames pid 1 syscall 10(0x700000034000, 0x2000, 0x1, 0x3, 0x0, 0x0) = 0\ntrames pid 1 syscall 302(0x0, 0x3, 0x0, 0x7fffffeff900, 0x0, 0x10) = 0\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff900, 0x700000034b18, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x10002000, 0xfff, 0x700000036000, 0x7fffffeff900, 0x700000034b18, 0x0) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4000082e, 0x80000, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 5(0x1, 0x7fffffeff800, 0x101e6ee0, 0x0, 0x64, 0xffffffff) = 0\ntrames pid 1 syscall 318(0x101ef218, 0x8, 0x1, 0x0, 0x64, 0xffffffff) = 8\ntrames pid 1 syscall 12(0x0, 0x101e8ac0, 0x0, 0x101e8ac0, 0x21000, 0x1) = 1073758208\ntrames pid 1 syscall 12(0x40025000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x40025000, 0x101e8ac0, 0x101efe40, 0x101e8ac0, 0x21000, 0x1) = 1073893376\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x14, 0x0, 0x0, 0x0) = 20\ntrames pid 1 syscall 257(0xffffff9c, 0x400052b0, 0x80000, 0x0, 0x7fffffeff217, 0x1) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff238, 0x340, 0x0, 0x7fffffeff217, 0x1) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffeff0c0, 0x3, 0x0, 0x400052b0, 0x0) = 0\ntrames pid 1 syscall 9(0x0, 0x1ada580, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x1ada580, 0x1, 0x802, 0x3, 0x0) = 270508032\ntrames pid 1 syscall 10(0x10395000, 0x176e000, 0x0, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 10(0x10395000, 0x176e000, 0x0, 0x802, 0x3, 0x0) = 0\ntrames pid 1 syscall 9(0x10395000, 0x1194000, 0x5, 0x812, 0x3, 0x19b000) = suspended/replaced\ntrames pid 1 syscall 9(0x10395000, 0x1194000, 0x5, 0x812, 0x3, 0x19b000) = 272191488\ntrames pid 1 syscall 9(0x11529000, 0x5d9000, 0x1, 0x812, 0x3, 0x132f000) = suspended/replaced\ntrames pid 1 syscall 9(0x11529000, 0x5d9000, 0x1, 0x812, 0x3, 0x132f000) = 290623488\ntrames pid 1 syscall 9(0x11b03000, 0x17c000, 0x3, 0x812, 0x3, 0x1908000) = suspended/replaced\ntrames pid 1 syscall 9(0x11b03000, 0x17c000, 0x3, 0x812, 0x3, 0x1908000) = 296759296\ntrames pid 1 syscall 9(0x11c7f000, 0x55580, 0x3, 0x32, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x11c7f000, 0x55580, 0x3, 0x32, 0xffffffff, 0x0) = 298315776\ntrames pid 1 syscall 3(0x3, 0x6, 0x101fa040, 0x70000029, 0x6, 0xeffffef5) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe990, 0x80000, 0x0, 0x7fffffefeb97, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x70000002b2b2, 0x80000, 0x0, 0x0, 0x1020774f) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffefea40, 0x80000, 0x0, 0x0, 0x1020774f) = 0\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xfff, 0x1, 0x2, 0x3, 0x0) = 298668032\ntrames pid 1 syscall 3(0x3, 0xfff, 0x1, 0x2, 0x3, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x40005820, 0x80000, 0x0, 0x7fffffefeb97, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefebb8, 0x340, 0x0, 0x7fffffefeb97, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefea40, 0x3, 0x0, 0x40005820, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = 298672128\ntrames pid 1 syscall 9(0x11cd7000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = suspended/replaced\ntrames pid 1 syscall 9(0x11cd7000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = 298676224\ntrames pid 1 syscall 9(0x11cd8000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11cd8000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = 298680320\ntrames pid 1 syscall 9(0x11cd9000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11cd9000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = 298684416\ntrames pid 1 syscall 3(0x3, 0x11cd6300, 0x1, 0xc0000002, 0x11cd62f8, 0x4) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe970, 0x80000, 0x0, 0x7fffffefeb77, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x40005d70, 0x80000, 0x0, 0x7fffffefeb77, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefeb98, 0x340, 0x0, 0x7fffffefeb77, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefea20, 0x3, 0x0, 0x40005d70, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0xef018, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0xef018, 0x1, 0x802, 0x3, 0x0) = 298692608\ntrames pid 1 syscall 9(0x11cec000, 0x7d000, 0x5, 0x812, 0x3, 0x11000) = suspended/replaced\ntrames pid 1 syscall 9(0x11cec000, 0x7d000, 0x5, 0x812, 0x3, 0x11000) = 298762240\ntrames pid 1 syscall 9(0x11d69000, 0x60000, 0x1, 0x812, 0x3, 0x8e000) = suspended/replaced\ntrames pid 1 syscall 9(0x11d69000, 0x60000, 0x1, 0x812, 0x3, 0x8e000) = 299274240\ntrames pid 1 syscall 9(0x11dc9000, 0x2000, 0x3, 0x812, 0x3, 0xed000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dc9000, 0x2000, 0x3, 0x812, 0x3, 0xed000) = 299667456\ntrames pid 1 syscall 3(0x3, 0x11cdb300, 0x1, 0xc0000002, 0x11cdb2f8, 0x4) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe930, 0x80000, 0x0, 0x7fffffefeb37, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x400062c0, 0x80000, 0x0, 0x7fffffefeb37, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefeb58, 0x340, 0x0, 0x7fffffefeb37, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefe9e0, 0x3, 0x0, 0x400062c0, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = 299675648\ntrames pid 1 syscall 9(0x11dcc000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dcc000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = 299679744\ntrames pid 1 syscall 9(0x11dcd000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dcd000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = 299683840\ntrames pid 1 syscall 9(0x11dce000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dce000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = 299687936\ntrames pid 1 syscall 3(0x3, 0x11dcb300, 0x1, 0xc0000002, 0x11dcb2f8, 0x4) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffefe910, 0x80000, 0x0, 0x7fffffefeb17, 0x0) = -2\ntrames pid 1 syscall 257(0xffffff9c, 0x40006810, 0x80000, 0x0, 0x7fffffefeb17, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffefeb38, 0x340, 0x0, 0x7fffffefeb17, 0x0) = 832\ntrames pid 1 syscall 5(0x3, 0x7fffffefe9c0, 0x3, 0x0, 0x40006810, 0x400052e0) = 0\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x4010, 0x1, 0x802, 0x3, 0x0) = 299696128\ntrames pid 1 syscall 9(0x11dd1000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dd1000, 0x1000, 0x5, 0x812, 0x3, 0x1000) = 299700224\ntrames pid 1 syscall 9(0x11dd2000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dd2000, 0x1000, 0x1, 0x812, 0x3, 0x2000) = 299704320\ntrames pid 1 syscall 9(0x11dd3000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = suspended/replaced\ntrames pid 1 syscall 9(0x11dd3000, 0x2000, 0x3, 0x812, 0x3, 0x2000) = 299708416\ntrames pid 1 syscall 3(0x3, 0x11dd0300, 0x1, 0xc0000002, 0x11dd02f8, 0x4) = 0\ntrames pid 1 syscall 10(0x11dd3000, 0x1000, 0x1, 0x40007588, 0x0, 0x7fffffeff570) = suspended/replaced\ntrames pid 1 syscall 10(0x11dd3000, 0x1000, 0x1, 0x40007588, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 226(0x11dce000, 0x1000, 0x1, 0x40007488, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 10(0x11dc9000, 0x1000, 0x1, 0x40007190, 0x0, 0x7fffffeff570) = suspended/replaced\ntrames pid 1 syscall 10(0x11dc9000, 0x1000, 0x1, 0x40007190, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 226(0x11cd9000, 0x1000, 0x1, 0x40007140, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 10(0x11b03000, 0x178000, 0x1, 0x40006ee0, 0x0, 0x7fffffeff570) = suspended/replaced\ntrames pid 1 syscall 10(0x11b03000, 0x178000, 0x1, 0x40006ee0, 0x0, 0x7fffffeff570) = 0\ntrames pid 1 syscall 146(0x2, 0x7fffffeff55c, 0x0, 0x4, 0x101ea820, 0x1) = 99\ntrames pid 1 syscall 147(0x2, 0x7fffffeff55c, 0x0, 0x4, 0x101ea820, 0x1) = 1\ntrames pid 1 syscall 11(0x11cd5000, 0xfff, 0x7014a27286b6ca5b, 0x4, 0x101e8ac0, 0x1) = suspended/replaced\ntrames pid 1 syscall 11(0x11cd5000, 0xfff, 0x7014a27286b6ca5b, 0x4, 0x101e8ac0, 0x1) = 0\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x23, 0x0, 0x0, 0x0) = 35\ntrames pid 1 syscall 39(0x0, 0x0, 0xffffffffffffffff, 0x0, 0x0, 0x0) = 1\ntrames pid 1 syscall 257(0xffffff9c, 0x101b09b8, 0x80000, 0x0, 0x0, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff510, 0x400, 0x0, 0x7fffffeff910, 0x0) = 4\ntrames pid 1 syscall 3(0x3, 0x3, 0x7fffffeff513, 0x1018ffe0, 0x1999999999999999, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x101b09b8, 0x80000, 0x0, 0x1999999999999999, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff510, 0x400, 0x0, 0x7fffffeff910, 0x0) = 4\ntrames pid 1 syscall 3(0x3, 0x3, 0x7fffffeff513, 0x1018ffe0, 0x1999999999999999, 0x0) = 0\ntrames pid 1 syscall 9(0x0, 0x21000, 0x3, 0x22, 0xffffffff, 0x0) = 299716608\ntrames pid 1 syscall 204(0x1, 0x8, 0x11dd5010, 0x22, 0x8, 0x0) = 8\ntrames pid 1 syscall 11(0x11dd5000, 0x21000, 0x0, 0x22, 0x21000, 0x0) = suspended/replaced\ntrames pid 1 syscall 11(0x11dd5000, 0x21000, 0x0, 0x22, 0x21000, 0x0) = 0\ntrames pid 1 syscall 228(0x4, 0x7fffffeffa00, 0x0, 0x22, 0x21000, 0x0) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x11655a75, 0x0, 0x0, 0x0, 0x0) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffeff0e0, 0x101e6ee0, 0x0, 0x11655a92, 0xffffffff) = 0\ntrames pid 1 syscall 0(0x3, 0x40009530, 0x1000, 0x0, 0x0, 0x0) = 2\ntrames pid 1 syscall 3(0x3, 0x0, 0x101e6ee0, 0x1018ffe0, 0x1, 0x0) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x1164ff30, 0x0, 0x0, 0x0, 0x0) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffeff860, 0x101e6ee0, 0x0, 0x101e8ac0, 0x1) = 0\ntrames pid 1 syscall 0(0x3, 0x400095b0, 0x1000, 0x0, 0x0, 0x0) = 1820\ntrames pid 1 syscall 0(0x3, 0x400095b0, 0x1000, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 3(0x3, 0x400095b0, 0x101e6ee0, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x7fffffeff980, 0x0, 0x0, 0x0, 0x0) = 3\ntrames pid 1 syscall 5(0x3, 0x7fffffeff7d0, 0x101e6ee0, 0x0, 0x101e8ac0, 0x1) = 0\ntrames pid 1 syscall 0(0x3, 0x400195c0, 0x1000, 0x0, 0x0, 0x0) = 4096\ntrames pid 1 syscall 0(0x3, 0x400195c0, 0x1000, 0x0, 0x0, 0x0) = 614\ntrames pid 1 syscall 0(0x3, 0x400195c0, 0x1000, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 3(0x3, 0x400195c0, 0x101e6ee0, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x101b09b8, 0x80000, 0x0, 0x100, 0x0) = 3\ntrames pid 1 syscall 0(0x3, 0x7fffffeff600, 0x400, 0x0, 0x7fffffeffa00, 0x0) = 4\ntrames pid 1 syscall 3(0x3, 0x3, 0x7fffffeff603, 0x1018ffe0, 0x1999999999999999, 0x0) = 0\ntrames pid 1 syscall 39(0x1, 0x3, 0x7fffffeff603, 0x1018ffe0, 0x1999999999999999, 0x0) = 1\ntrames pid 1 syscall 39(0x700000036a08, 0x10443c40, 0x0, 0x700000025a30, 0xffff, 0x20) = 1\ntrames pid 1 syscall 290(0x0, 0x80800, 0x10113a40, 0x101e9140, 0x101e8ac0, 0x1) = 3\ntrames pid 1 syscall 72(0x3, 0x4, 0x800, 0x101e9140, 0x101e8ac0, 0x1) = suspended/replaced\ntrames pid 1 syscall 72(0x3, 0x4, 0x800, 0x101e9140, 0x101e8ac0, 0x1) = 0\ntrames pid 1 syscall 13(0x21, 0x7fffffeff250, 0x0, 0x8, 0x0, 0x101e8b20) = 0\ntrames pid 1 syscall 14(0x1, 0x7fffffeff418, 0x0, 0x8, 0x0, 0x101e8b20) = 0\ntrames pid 1 syscall 9(0x0, 0x101000, 0x0, 0x20022, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 1 syscall 9(0x0, 0x101000, 0x0, 0x20022, 0xffffffff, 0x0) = 70368744177664\ntrames pid 1 syscall 226(0x400000001000, 0x100000, 0x3, 0x100000, 0xffffffff, 0x0) = 0\ntrames pid 1 syscall 14(0x0, 0x101b3728, 0x7fffffeff408, 0x8, 0xfff80, 0x101e8b20) = 0\ntrames pid 1 syscall 435(0x7fffffeff310, 0x58, 0x10095620, 0x8, 0x4000001006c0, 0x7fffffeff407) = suspended/replaced\ntrames pid 1 syscall 435(0x7fffffeff310, 0x58, 0x10095620, 0x8, 0x4000001006c0, 0x7fffffeff407) = 2\ntrames pid 2 syscall 334(0x400000100600, 0x20, 0x0, 0x53053053, 0x75, 0xffffffff) = 0\ntrames pid 2 syscall 273(0x4000001009a0, 0x18, 0x0, 0x53053053, 0x75, 0xffffffff) = 0\ntrames pid 2 syscall 14(0x2, 0x400000100fb0, 0x0, 0x8, 0x0, 0x4000001006c0) = 0\ntrames pid 2 syscall 186(0x400000100fb0, 0x0, 0x1009575b, 0x0, 0x4000001006c0, 0x400000100cdc) = 2\ntrames pid 2 syscall 228(0x4, 0x4000000ffe50, 0x1, 0x0, 0x4000001006c0, 0x0) = 0\ntrames pid 1 syscall 14(0x2, 0x7fffffeff408, 0x0, 0x8, 0x4000001006c0, 0x7fffffeff407) = 0\ntrames pid 2 syscall 9(0x0, 0x8000000, 0x0, 0x22, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 2 syscall 9(0x0, 0x8000000, 0x0, 0x22, 0xffffffff, 0x0) = 70368745230336\ntrames pid 2 syscall 11(0x400000101000, 0x3eff000, 0x0, 0x22, 0xffffffff, 0x0) = suspended/replaced\ntrames pid 2 syscall 11(0x400000101000, 0x3eff000, 0x0, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 2 syscall 215(0x400008000000, 0x101000, 0x0, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 2 syscall 226(0x400004000000, 0x21000, 0x3, 0x22, 0xffffffff, 0x0) = 0\ntrames pid 2 syscall 7(0x400004000b70, 0x1, 0xffffffffffffffff, 0x0, 0x0, 0x0) = suspended/replaced\ntrames pid 1 syscall 293(0x7fffffeff530, 0x80000, 0x38, 0x60, 0x40, 0x101e8b20) = 0\ntrames pid 1 syscall 293(0x7fffffeff538, 0x80000, 0x38, 0x60, 0x40, 0x101e8b20) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x7fffffeff500, 0x241, 0x1b6, 0x0, 0x0) = 8\ntrames pid 1 syscall 5(0x8, 0x7fffffeff370, 0x101e6ee0, 0x1b6, 0x0, 0x0) = 0\ntrames pid 1 syscall 1(0x8, 0x4001a6d0, 0xf, 0x0, 0x0, 0x0) = 15\ntrames pid 1 syscall 3(0x8, 0x0, 0x101e6ee0, 0x0, 0x0, 0x0) = 0\ntrames pid 1 syscall 1(0x3, 0x7fffffeff4a8, 0x8, 0x0, 0x0, 0x0) = 8\ntrames pid 2 syscall 7(0x400004000b70, 0x1, 0xffffffffffffffff, 0x0, 0x0, 0x0) = 1\ntrames pid 2 syscall 0(0x3, 0x4000000ffe48, 0x8, 0x0, 0x0, 0x0) = 8\ntrames pid 2 syscall 7(0x40019b70, 0x2, 0xffffffffffffffff, 0x0, 0x0, 0x0) = suspended/replaced\ntrames pid 1 syscall 257(0xffffff9c, 0x7fffffeff360, 0xa0002, 0x0, 0xfc00, 0x101e8b20) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x40019f20, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 96(0x7fffffefef50, 0x0, 0x4001a078, 0x150, 0x40019f60, 0xfefefeff62712c72) = 0\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a120, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a149, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a174, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a19f, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a1cd, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x4001a208, 0x0, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x1164bbf5, 0x101e8ac0, 0x7fffffefe301) = -22\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x1164bbfa, 0x101e8ac0, 0x7fffffefe306) = 1\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x7fffffefe710, 0x101e8ac0, 0x7fffffefe306) = -22\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x7fffffefe714, 0x101e8ac0, 0x7fffffefe308) = 23\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x7fffffefe713, 0x101e8ac0, 0x7fffffefe301) = -22\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x7fffffefe720, 0x101e8ac0, 0x7fffffefe305) = -22\ntrames pid 1 syscall 89(0x7fffffefe300, 0x7fffffefeb20, 0x3ff, 0x7fffffefe726, 0x101e8ac0, 0x7fffffefe312) = -22\ntrames pid 1 syscall 12(0x4005b000, 0x101e8ac0, 0x0, 0x101e8ac0, 0x36000, 0x1) = suspended/replaced\ntrames pid 1 syscall 12(0x4005b000, 0x101e8ac0, 0x0, 0x101e8ac0, 0x36000, 0x1) = 1074114560\ntrames pid 1 syscall 257(0xffffffffffffff9c, 0x11719ad4, 0x80000, 0x0, 0x0, 0x0) = -2\ntrames pid 1 syscall 3(0xffffffffffffffff, 0x0, 0x0, 0x0, 0x0, 0x0) = -9\ntrames pid 1 syscall 202(0x11c89f8c, 0x81, 0x7fffffff, 0x0, 0x101e8ac0, 0x1) = 0\ntrames pid 1 syscall 96(0x7fffffeff550, 0x0, 0x2f, 0x0, 0x0, 0xffffffff) = 0\ntrames pid 1 syscall 257(0xffffff9c, 0x101aa461, 0x80000, 0x0, 0x8, 0x1) = 8\ntrames pid 1 syscall 5(0x8, 0x7fffffeff3c0, 0x0, 0x0, 0x8, 0x1) = 0\ntrames pid 1 syscall 5(0x8, 0x7fffffeff1f0, 0x101e6ee0, 0x0, 0x8, 0x1) = 0\ntrames pid 1 syscall 0(0x8, 0x40020ae0, 0x1000, 0x101e92b0, 0x101e8ac0, 0x1) = 114\ntrames pid 1 syscall 8(0x8, 0xffffffffffffffc4, 0x1, 0x0, 0x101e8ac0, 0x4) = 54\ntrames pid 1 syscall 0(0x8, 0x40020ae0, 0x1000, 0x0, 0x101e8ac0, 0x4) = 60\ntrames pid 1 syscall 3(0x8, 0x30435455, 0x101e6ee0, 0x0, 0x7fffffeff380, 0x0) = 0\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0xb, 0x0, 0x0, 0x0) = 11\ntrames pid 1 syscall 1(0x1, 0x400042a0, 0x1c, 0x0, 0x0, 0x0) = 28\ntrames pid 1 syscall 231(0x0, 0xffffffffffffffa0, 0xe7, 0x40, 0x7fffffeffaf8, 0x0) = suspended/replaced\ntrames pid 2 syscall 7(0x40019b70, 0x2, 0xffffffffffffffff, 0x0, 0x0, 0x0) = suspended/replaced\n"
+      }
+    ]
+  },
+  "upstream_sources": [
+    {
+      "repo": "microsoft/libdxg",
+      "commit": "5c28ebb4ead460c23ec5e87decb7d1af7285bb59",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/microsoft/libdxg/5c28ebb4ead460c23ec5e87decb7d1af7285bb59/README.md",
+      "sha256": "4d82ab90d71979be07486e100e7945d902c88b797f8889af0d38e7f5f9338dd7"
+    },
+    {
+      "repo": "microsoft/libdxg",
+      "commit": "5c28ebb4ead460c23ec5e87decb7d1af7285bb59",
+      "path": "src/d3dkmt-wsl.cpp",
+      "url": "https://raw.githubusercontent.com/microsoft/libdxg/5c28ebb4ead460c23ec5e87decb7d1af7285bb59/src/d3dkmt-wsl.cpp",
+      "sha256": "0df511887185a1eac0b001aa3fedac88a77d452715ddcbedfc30404f5f1bbdb2"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "include/uapi/misc/d3dkmthk.h",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/include/uapi/misc/d3dkmthk.h",
+      "sha256": "00d7b0aaea43d0e2a1f4b06f4d3f55acd023ed17407567b5ec1552c99d54ccef"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "drivers/hv/dxgkrnl/ioctl.c",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/drivers/hv/dxgkrnl/ioctl.c",
+      "sha256": "05ff06664304876cd71be4fbb10deb89b4e5a837177738c8a4190b810eeafb0f"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "drivers/hv/dxgkrnl/dxgmodule.c",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/drivers/hv/dxgkrnl/dxgmodule.c",
+      "sha256": "6acbd8ac670e2796cb1c2142dcb7b080c1360c00ee7bf355184a92ad76d3c73c"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "drivers/hv/dxgkrnl/dxgprocess.c",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/drivers/hv/dxgkrnl/dxgprocess.c",
+      "sha256": "78400afb458ee96f3d1b2188486918407e56e137faf85900f9e2376df41fb1c1"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "drivers/hv/dxgkrnl/dxgvmbus.c",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/drivers/hv/dxgkrnl/dxgvmbus.c",
+      "sha256": "f20ca980bf8b758977d3ec0690860bedf53b31be58493ec5c48769f2fe1ebe89"
+    },
+    {
+      "repo": "microsoft/WSL2-Linux-Kernel",
+      "commit": "4ee82e228f384c4335f6b2048af72d6956f74c21",
+      "path": "drivers/hv/dxgkrnl/misc.c",
+      "url": "https://raw.githubusercontent.com/microsoft/WSL2-Linux-Kernel/4ee82e228f384c4335f6b2048af72d6956f74c21/drivers/hv/dxgkrnl/misc.c",
+      "sha256": "df3ae757086bc8097e1914e0bb711c569ab9a6ea66a1e426a070a5af2240d17d"
+    }
+  ],
+  "guest_build": {
+    "architecture": "Linux amd64 GNU/glibc",
+    "compiler_wrapper": "target/windows-compat-20261207/cc",
+    "flags": [
+      "-O1",
+      "-g0",
+      "-ldl"
+    ],
+    "source_sha256": "bd4818a9aafbd3054374cef6b162c2e736793bf710ad1355a1351385abc9c9e5",
+    "binary_sha256": "0e9749fdc163b389a2ca5ed66699ed37d7e7a3bb2474db1d30d860026682bf0f",
+    "product": "0628114cfc0f717d76d9c45e330d74072eaaf152",
+    "runtime": "79496c843bc279fd50df5a52170110bc2288e5ed",
+    "scope": "Research only; no production source or deployment change"
+  },
+  "post_research": {
+    "regular_environments": [
+      {
+        "name": "alpine-native",
+        "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd",
+        "running": false,
+        "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c"
+      }
+    ],
+    "cli_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+    "product": "0628114cfc0f717d76d9c45e330d74072eaaf152",
+    "runtime": "79496c843bc279fd50df5a52170110bc2288e5ed",
+    "wsl_status": "默认分发: Debian\r\n默认版本: 2\r\n"
+  },
+  "archive": {
+    "sha256": "4c294341eebeeffa5aab3aae48ca405c2c3950e1bb2f14f0c2eec813c60a626c",
+    "bytes": 20233
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "files_verified": 22,
+  "native_cuda_driver_version": 13030,
+  "native_vector_add_elements": 128,
+  "native_cuda_luid_low": 96816,
+  "native_kmt_physical_adapters": [
+    "Intel(R) UHD Graphics 770",
+    "NVIDIA GeForce RTX 4070 SUPER"
+  ],
+  "guest_driver_version_query": "passed",
+  "guest_cuda_initialization": "CUDA_ERROR_NO_DEVICE (100); unsupported baseline",
+  "guest_cuda_supported": false,
+  "loader_error": "CUDA_ERROR_OPERATING_SYSTEM (304)",
+  "production_changed": false
+}
