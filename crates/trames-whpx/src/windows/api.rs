@@ -14,6 +14,33 @@ use windows_sys::{
     },
 };
 
+// WinHvPlatformDefs.h declares WHV_UINT128 with DECLSPEC_ALIGN(16), which
+// propagates to WHV_REGISTER_VALUE. windows-sys 0.61.2 loses that alignment
+// (win32metadata#2278). Passing its 8-aligned stack arrays can fault inside
+// WHvSetVirtualProcessorRegisters in optimized builds. Keep the exact 16-byte
+// union representation and SDK member types, without copying register batches.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+#[allow(non_snake_case)]
+pub(super) union RegisterValue {
+    pub Reg128: WHV_UINT128,
+    pub Reg64: u64,
+    pub Segment: WHV_X64_SEGMENT_REGISTER,
+    pub Table: WHV_X64_TABLE_REGISTER,
+}
+impl Default for RegisterValue {
+    fn default() -> Self {
+        Self {
+            Reg128: WHV_UINT128 { Dword: [0; 4] },
+        }
+    }
+}
+const _: () = {
+    assert!(size_of::<WHV_REGISTER_VALUE>() == 16);
+    assert!(size_of::<RegisterValue>() == size_of::<WHV_REGISTER_VALUE>());
+    assert!(std::mem::align_of::<RegisterValue>() == 16);
+};
+
 pub(super) fn check(status: HRESULT, operation: &str) -> Result<()> {
     if status < 0 {
         Err(Error(format!(
@@ -74,8 +101,8 @@ api! {
     delete_cpu: "WHvDeleteVirtualProcessor" (WHV_PARTITION_HANDLE, u32),
     map: "WHvMapGpaRange" (WHV_PARTITION_HANDLE, *const c_void, u64, u64, WHV_MAP_GPA_RANGE_FLAGS),
     unmap: "WHvUnmapGpaRange" (WHV_PARTITION_HANDLE, u64, u64),
-    set: "WHvSetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *const WHV_REGISTER_VALUE),
-    get: "WHvGetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *mut WHV_REGISTER_VALUE),
+    set: "WHvSetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *const RegisterValue),
+    get: "WHvGetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *mut RegisterValue),
     run: "WHvRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, *mut c_void, u32),
     cancel: "WHvCancelRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
 }

@@ -9,7 +9,7 @@ mod deadline;
 #[cfg(test)]
 mod session;
 mod storage;
-use self::api::{check, Api};
+use self::api::{check, Api, RegisterValue as WHV_REGISTER_VALUE};
 use crate::{Error, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
