@@ -12,9 +12,9 @@ use std::{
 };
 use trames_engine::{CpuFault, SliceOutcome};
 use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
-use trames_kernel::signal::x86_64::{classify_exception, Exception};
+use trames_kernel::signal::x86_64::{Exception, classify_exception};
 use trames_memory::{
-    parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, MemoryError,
+    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, MemoryError, parallel::View,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -48,6 +48,8 @@ pub(crate) struct Executor {
     clock: u64,
     #[cfg(test)]
     shadow_faults: usize,
+    #[cfg(test)]
+    write_frame_queries: usize,
     version: Option<(u64, u64)>,
     wait: Option<Arc<HardwareWait>>,
 }
@@ -72,6 +74,8 @@ impl Executor {
             clock: 0,
             #[cfg(test)]
             shadow_faults: 0,
+            #[cfg(test)]
+            write_frame_queries: 0,
             version: None,
             wait: None,
         })
@@ -171,6 +175,12 @@ impl Executor {
                 self.machine.retire_address_space(old.root);
             }
         }
+        let mut refresh_writes = std::collections::BTreeSet::new();
+        if self.version.map(|version| version.1) != Some(version.1) {
+            // Joined publication changes only need the retained provider/code
+            // memberships. Ordinary canonical RAM has one VM-private dirty bit.
+            refresh_writes.extend(self.writes.bindings.keys().copied());
+        }
         if self.version.map(|v| v.0) != Some(version.0) {
             let addresses: Vec<_> = if let Some(ranges) = self
                 .version
@@ -193,6 +203,7 @@ impl Executor {
                     .zip(memory.hardware_page_info(va).ok())
                 {
                     if info == page.info {
+                        refresh_writes.insert(va);
                         continue;
                     }
                     // Mapping-only changes can keep the original canonical
@@ -204,11 +215,6 @@ impl Executor {
                         && info.backing_version == page.info.backing_version
                         && info.permissions.read
                     {
-                        let write = info
-                            .writable
-                            .then(|| memory.hardware_write_frame(va))
-                            .transpose()
-                            .map_err(Self::host)?;
                         if info.permissions.execute {
                             self.vm
                                 .publish_code(owner.physical_address(), owner.pointer())
@@ -224,29 +230,30 @@ impl Executor {
                                 )),
                             )
                             .map_err(Self::host)?;
-                        self.writes.replace(va, write);
+                        refresh_writes.insert(va);
                         self.pages.get_mut(&va).unwrap().info = info;
                         continue;
                     }
                 }
                 self.machine.map(va, None).map_err(Self::host)?;
                 self.pages.remove(&va);
+                refresh_writes.remove(&va);
                 self.writes.replace(va, None);
             }
         }
-        if self.version != Some(version) {
-            // Joined publication epochs changed. Re-acquire only the original
-            // Runtime write tokens; they retain metadata, not old guest RAM.
-            let mut writes = Writes::default();
-            for (&va, page) in &self.pages {
-                if page.info.writable {
-                    writes.replace(
-                        va,
-                        Some(memory.hardware_write_frame(va).map_err(Self::host)?),
-                    );
+        for va in refresh_writes {
+            let write = if self.pages.get(&va).is_some_and(|page| page.info.writable) {
+                #[cfg(test)]
+                {
+                    self.write_frame_queries += 1;
                 }
-            }
-            self.writes = writes;
+                Some(memory.hardware_write_frame(va).map_err(Self::host)?)
+            } else {
+                None
+            };
+            self.writes.replace(va, write);
+        }
+        if self.version != Some(version) {
             self.writes.publish(memory).map_err(Self::host)?;
         }
         self.version = Some(version);
@@ -304,6 +311,10 @@ impl Executor {
         if info.permissions.execute {
             vm.publish_code(owner.physical_address(), owner.pointer())
                 .map_err(Self::host)?;
+        }
+        #[cfg(test)]
+        if info.writable {
+            self.write_frame_queries += 1;
         }
         let write = info
             .writable
@@ -598,13 +609,13 @@ impl Executor {
                             address: Some(fault.address),
                             signal: fault.signal,
                             code: fault.code,
-                        }))
+                        }));
                     }
                     None => {
                         return Err(Self::host(format!(
                             "unsupported amd64 user exception {} error {:#x}",
                             state.trap, state.error_code
-                        )))
+                        )));
                     }
                 }
                 if Instant::now() >= end {

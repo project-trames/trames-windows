@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use trames_memory::{parallel::Registry, Memory, Permissions};
+use trames_memory::{Memory, Permissions, parallel::Registry};
 const CODE: u64 = 0x400000;
 const DATA: u64 = 0x1_0000_0000;
 fn memory(code: &[u8]) -> Memory {
@@ -289,4 +289,86 @@ fn original_host_borrow_revokes_a_page_while_another_native_cpu_is_running() {
     drop(borrow);
     resume.send(()).unwrap();
     worker.join().unwrap();
+}
+
+#[test]
+fn private_heap_growth_does_not_regather_every_unchanged_write_token() {
+    let mut memory = memory(LOAD);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut executor = Executor::new().unwrap();
+    for page in 0..128u64 {
+        let address = DATA + page * PAGE as u64;
+        if page != 0 {
+            memory.map(address, PAGE as u64, Permissions::RW).unwrap();
+        }
+        memory
+            .write_array(address, (page + 17).to_le_bytes())
+            .unwrap();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = address;
+        let outcome = executor.run(&mut state, &mut view, Duration::from_secs(1));
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert_eq!(state.regs.rbx, page + 17);
+        drop(view);
+        memory.commit_parallel().unwrap();
+    }
+    assert_eq!(executor.pages.len(), 129);
+    assert!(
+        executor.writes.bindings.is_empty(),
+        "canonical private heap needs no per-page publication"
+    );
+    assert!(
+        executor.write_frame_queries <= 256,
+        "unrelated growth regathered {} metadata tokens",
+        executor.write_frame_queries
+    );
+}
+
+#[test]
+fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and_protection() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let revision = Arc::new(AtomicU64::new(0));
+    let file = trames_shared::SharedFile::anonymous().unwrap();
+    file.set_len(PAGE).unwrap();
+    let mapping = file.map(0, PAGE).unwrap();
+    // The original SharedFile capability retains physical file geometry.
+    let shared = unsafe { trames_memory::SharedMapping::from_shared_file(mapping) }
+    .with_external_revision(revision.clone());
+    let mut code = LOAD.to_vec();
+    code.resize(16, 0x90);
+    code.extend_from_slice(&[0x48, 0x89, 0x1f, 0x0f, 0x05]);
+    let mut memory = memory(&code);
+    memory.import_mapping(DATA, PAGE as u64, shared).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut executor = Executor::new().unwrap();
+    for page in 0..16u64 {
+        let address = DATA + (page + 1) * PAGE as u64;
+        memory.map(address, PAGE as u64, Permissions::RW).unwrap();
+        let before = revision.load(Relaxed);
+        let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE + 16);
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert!(revision.load(Relaxed) > before);
+        assert_eq!(file.read_at(0, 8).unwrap(), 73u64.to_le_bytes());
+        assert_eq!(executor.writes.bindings.len(), 1);
+    }
+    memory.protect(DATA, PAGE as u64, Permissions::R).unwrap();
+    let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert!(executor.writes.bindings.is_empty());
+    let before = revision.load(Relaxed);
+    memory
+        .map(DATA + 0x40000, PAGE as u64, Permissions::RW)
+        .unwrap();
+    let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(
+        revision.load(Relaxed),
+        before,
+        "withdrawn writable provider must not publish"
+    );
 }
