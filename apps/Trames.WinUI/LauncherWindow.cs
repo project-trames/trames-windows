@@ -37,7 +37,7 @@ internal sealed class LauncherWindow : Window
     public LauncherWindow(BackendClient backend)
     {
         this.backend = backend;
-        Title = "Trames";
+        Title = AppChannel.Title;
         var scale = Math.Max(1, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0);
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         AppWindow.Resize(new SizeInt32(Math.Min(work.Width, (int)(1120 * scale)), Math.Min(work.Height, (int)(760 * scale))));
@@ -49,8 +49,8 @@ internal sealed class LauncherWindow : Window
         sidebar.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         sidebar.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var heading = new StackPanel { Spacing = 8 };
-        heading.Children.Add(new TextBlock { Text = "Trames", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "环境", Opacity = 0.65 });
+        heading.Children.Add(new TextBlock { Text = AppChannel.Title, FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = AppChannel.Name == "dev" ? "开发版 · 环境" : "稳定版 · 环境", Opacity = 0.65 });
         sidebar.Children.Add(heading);
         Grid.SetRow(environments, 1); sidebar.Children.Add(environments);
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

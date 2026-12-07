@@ -16,6 +16,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        AppChannel.Initialize();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(initialization =>
         {
@@ -54,7 +55,7 @@ public sealed partial class TramesApplication : Application
     }
     internal static void Log(Exception error)
     {
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Trames", "logs");
+        var directory = Path.Combine(AppChannel.DataRoot, "logs");
         Directory.CreateDirectory(directory);
         File.AppendAllText(Path.Combine(directory, "gui.log"), $"{DateTimeOffset.Now:o} {error}\n");
     }

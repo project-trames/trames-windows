@@ -43,9 +43,22 @@ rustup toolchain install nightly-2026-10-16 --profile minimal --component rustfm
 WinUI 还需要 .NET 8 SDK。构建可直接运行的自包含桌面目录：
 
 ```powershell
-./scripts/build-gui.ps1 -Release
-./target/desktop/Trames.WinUI.exe
+./scripts/build-gui.ps1 -Release -Install
+& "$env:LOCALAPPDATA\Programs\Trames\dev\Trames.WinUI.exe"
 ```
+
+安装分为两套：
+
+| 通道 | 程序 | 数据 | 入口 |
+| --- | --- | --- | --- |
+| Stable | `%LOCALAPPDATA%\Programs\Trames\stable` | `%LOCALAPPDATA%\Trames` | Trames Stable / `trames` |
+| Dev | `%LOCALAPPDATA%\Programs\Trames\dev` | `%LOCALAPPDATA%\TramesDev` | Trames Dev / `trames-dev` |
+
+普通桌面构建和安装默认 Dev，后续开发、CUDA/GPU/CLI/GUI 验收直接使用已安装 dev
+及其数据，不再创建第三套程序或临时 registry。`target/dev` 是构建产物，测试入口是
+已安装 dev。Stable 保留已验收的可用版本；只有明确升级时才使用
+`-Channel Stable -PromoteStable`。开始菜单和桌面均有独立快捷方式。
+安装器把 CLI 入口放入用户 PATH；已有终端需要重新打开。
 
 GPU SDK 构建见 [guest/README.md](guest/README.md)。设置中的 Vulkan 支持自动、启用和
 禁用；自动模式使用当前 guest libc 的已打包或已安装 ICD。首版 GPU 窗口每帧有一次
@@ -61,8 +74,7 @@ GPU 内部复制，生产路径不回读 GPU 像素。架构见 [Windows GPU](do
 ./target/release/trames.exe env stop alpine
 ```
 
-打开 WinUI 启动器后，可用“打开终端”和“运行应用…”运行已安装应用。默认数据保存在
-`%LOCALAPPDATA%\Trames`；可用绝对路径 `TRAMES_HOME` 选择独立目录。`env run` 提供
+打开 WinUI 启动器后，可用“打开终端”和“运行应用…”运行已安装应用。数据按安装通道自动选择上表目录。`TRAMES_HOME` 仍可显式指定目录；本项目开发和验收使用 dev 本身，不建立额外隔离目录。`env run` 提供
 前台原始字节管道和原生 Unicode 控制台。`env run NAME --pty -- COMMAND` 显式创建
 guest PTY，`--no-pty` 保留字节管道，默认自动检测原生控制台。`env exec` 和 `env shell` 支持常驻环境的标准输入与 guest PTY。`env put NAME HOST GUEST [--executable]` 在环境停止时导入新文件，
 拒绝覆盖现有文件。

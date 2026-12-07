@@ -2,6 +2,7 @@
 #![cfg_attr(windows, feature(windows_process_extensions_inherit_handles))]
 #![recursion_limit = "512"]
 mod args;
+mod channel;
 use args::HELP;
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -26,8 +27,10 @@ fn main() -> std::process::ExitCode {
             Ok(0)
         }
         [arg] if arg == "--version" || arg == "-V" => {
-            println!("trames-windows {}", env!("CARGO_PKG_VERSION"));
-            Ok(0)
+            channel::Channel::installed().map(|channel| {
+                println!("trames-windows {} ({})", env!("CARGO_PKG_VERSION"), channel.name());
+                0
+            }).map_err(|error| trames_whpx::Error(error.to_string()))
         }
         [arg] if arg == "doctor" => trames_whpx::probe().map(|report| {
             println!("{report}");

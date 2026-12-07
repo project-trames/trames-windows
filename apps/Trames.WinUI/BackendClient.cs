@@ -14,6 +14,8 @@ internal sealed class BackendClient
         var index = Array.IndexOf(args, "--backend");
         executable = index >= 0 && index + 1 < args.Length ? Path.GetFullPath(args[index + 1]) :
             Path.Combine(AppContext.BaseDirectory, "trames.exe");
+        if (AppChannel.Read(Path.GetDirectoryName(executable)!) != AppChannel.Name)
+            throw new IOException("启动器和后端必须属于同一版本通道。");
     }
     public async Task<string> RunAsync(IReadOnlyList<string> arguments, Action<string>? output = null,
         CancellationToken cancellation = default, string? input = null)

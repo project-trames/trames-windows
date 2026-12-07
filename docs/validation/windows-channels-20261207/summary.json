@@ -1,0 +1,63 @@
+{
+  "stable": {
+    "version": "trames-windows 0.1.0",
+    "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\stable",
+    "data": "C:\\Users\\a123e\\AppData\\Local\\Trames",
+    "sha256": {
+      "trames.exe": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+      "Trames.WinUI.exe": "2f2a7d7d331a48a49c13983165e52ae3d7899f6ae5fbeaace9acdf756da45621",
+      "Trames.WinUI.dll": "a590cd0fa66b5e24d7ec75b3bfade97a51b5e504d16bbcc07835a89fee7e7a77",
+      "trames_win_gpu.dll": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9"
+    }
+  },
+  "dev": {
+    "version": "trames-windows 0.1.0 (dev)",
+    "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev",
+    "data": "C:\\Users\\a123e\\AppData\\Local\\TramesDev",
+    "sha256": {
+      "trames.exe": "bd1eb5175d5779712007fa2bbcc11d42bcb050a26228fdd4bf0e3903ff519cc7",
+      "Trames.WinUI.exe": "8f8a93119eaa65cf6e76a4fdebd62f328b4691fcb00f140252c30ab0398eea85",
+      "Trames.WinUI.dll": "fbf5a1ee9462399fb67305dffee14f7601bf3eecf1afc610d3fdf0d096107644",
+      "trames_win_gpu.dll": "85402cf23b864ab59711cfcfc39430d75261d598ea43c6eb1288b62284f5f1d9"
+    }
+  },
+  "cli_checks": [
+    "default stable/dev data roots and dev version identity",
+    "separate stores and resident control endpoints",
+    "installed dev resident exec, Unicode and stop/restart persistence",
+    "stable application and environment settings preserved during dev mutation"
+  ],
+  "gui": {
+    "managers": [
+      {
+        "status": "1 个环境",
+        "channel": "Stable",
+        "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\stable\\Trames.WinUI.exe",
+        "session": 1,
+        "title": "Trames",
+        "pid": 10660
+      },
+      {
+        "status": "2 个环境",
+        "channel": "Dev",
+        "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
+        "session": 1,
+        "title": "Trames Dev",
+        "pid": 77508
+      }
+    ],
+    "wayland_close_exit": 0,
+    "wayland_visible": true,
+    "wayland_title": "Trames Wayland channel check",
+    "passed": true
+  },
+  "stable_revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c",
+  "dev_registry_migrated": true,
+  "former_active_cuda_registry_exists": false,
+  "third_registry_created": false,
+  "windows_unit_checks": 3,
+  "apple_unit_checks": 3,
+  "linux_cross_check": true,
+  "stable_guard": true,
+  "guest_cuda_supported": false
+}

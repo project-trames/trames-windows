@@ -55,3 +55,21 @@ AArch64 普通访存的要求，在本产品对应为遵循 x86_64 硬件实际�
   unless the owner explicitly asks to hold the push.
 - Preserve tested commit identities and paired runtime pins when integrating.
   Prefer fast-forward integration; do not rewrite published history for cleanup.
+
+## Windows stable / dev workflow
+
+Owner instruction (2026-12-07): maintain only stable and dev installations.
+- Stable: `%LOCALAPPDATA%\Programs\Trames\stable`; data `%LOCALAPPDATA%\Trames`.
+- Dev: `%LOCALAPPDATA%\Programs\Trames\dev`; data `%LOCALAPPDATA%\TramesDev`.
+- Unmarked new binaries default to dev, so ad-hoc builds do not open stable data.
+- Future implementation and acceptance run directly in installed dev. The owner
+  permits changing/rebuilding/resetting dev; do not repeatedly ask to protect it.
+- Do not create a third isolated deployment or a per-test TRAMES_HOME/registry
+  clone. Logs and build artifacts are fine; they are not extra run environments.
+- Build and install with `scripts/build-gui.ps1 -Release -Install` (Dev default).
+  Use `trames-dev` or the installed dev executable for CLI, CUDA, GPU and tests.
+- Stable updates require deliberate promotion; ordinary builds/installations
+  must never overwrite stable. Guest window titles/icons still come from Wayland.
+- Legacy CLI/gVisor/CTS harnesses that create private registry clones must be
+  adapted to use installed dev before running them again. Reuse existing dev
+  guests rather than copying another registry for each attempt or GPU.

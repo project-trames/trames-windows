@@ -13,14 +13,7 @@ use trames_distro::{
 use trames_vfs::{DiskOptions, Vfs};
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn root() -> Result<Registry> {
-    let path = match std::env::var_os("TRAMES_HOME") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(
-            std::env::var_os("LOCALAPPDATA")
-                .ok_or("LOCALAPPDATA is unavailable; set an absolute TRAMES_HOME")?,
-        )
-        .join("Trames"),
-    };
+    let path = super::channel::Channel::data_root()?;
     Registry::open(&path)
 }
 pub(super) fn selected(r: &Registry, name: &str) -> Result<PathBuf> {
@@ -45,7 +38,7 @@ fn snapshot(r: &Registry) -> Result<serde_json::Value> {
         }
     }
     Ok(
-        serde_json::json!({"version":1,"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","capabilities":[],"fields":super::manager::fields()}),
+        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","capabilities":[],"fields":super::manager::fields()}),
     )
 }
 fn catalog(distribution: &str) -> Result<(&'static str, &'static str)> {
