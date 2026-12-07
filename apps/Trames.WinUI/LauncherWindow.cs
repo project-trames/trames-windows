@@ -24,6 +24,9 @@ internal sealed class LauncherWindow : Window
 {
     private readonly BackendClient backend;
     private readonly ManagerPreferences preferences;
+    private readonly SingleInstance? singleInstance;
+    private readonly bool noTray;
+    private readonly TrayIcon? trayIcon;
     private readonly CancellationTokenSource lifetime = new();
     private readonly IntPtr hwnd;
 
@@ -84,6 +87,7 @@ internal sealed class LauncherWindow : Window
     private bool refreshing;
     private bool refreshAgain;
     private bool initialLoaded;
+    private bool autoStartDone;
     private bool closingConfirmed;
     private bool isClosed;
     private int applications;
@@ -92,9 +96,15 @@ internal sealed class LauncherWindow : Window
     private ScrollViewer? activeActivityScroll;
     private DateTimeOffset lastWatchRefresh = DateTimeOffset.MinValue;
 
-    public LauncherWindow(BackendClient backend)
+    public LauncherWindow(
+        BackendClient backend,
+        SingleInstance? singleInstance = null,
+        bool startInTray = false,
+        bool noTray = false)
     {
         this.backend = backend;
+        this.singleInstance = singleInstance;
+        this.noTray = noTray;
         preferences = ManagerPreferences.Load();
         S.Chinese = preferences.IsChinese;
         selectedKey = preferences.SelectedEnvironment;
@@ -104,6 +114,19 @@ internal sealed class LauncherWindow : Window
         ConfigureWindowChrome();
         BuildShellLayout();
         ApplyTheme();
+
+        if (!noTray)
+        {
+            try
+            {
+                trayIcon = new TrayIcon(AppChannel.Title, () => DispatcherQueue.TryEnqueue(ShowAndActivate), BuildTrayMenuModel);
+            }
+            catch (Exception ex)
+            {
+                TramesApplication.Log(ex);
+            }
+        }
+        singleInstance?.ListenForWakeup(() => DispatcherQueue.TryEnqueue(ShowAndActivate));
 
         Content = windowRoot;
 
@@ -119,9 +142,24 @@ internal sealed class LauncherWindow : Window
             {
                 initialLoaded = true;
                 await RefreshAsync();
+                await RunAutoStartEnvironmentsAsync();
                 await CaptureIfRequestedAsync();
             }
         };
+        if (startInTray)
+        {
+            // When launched hidden in tray (--tray), Loaded does not fire until first shown.
+            // Kick off initial refresh & configured autostart right away on the UI dispatcher.
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (!initialLoaded)
+                {
+                    initialLoaded = true;
+                    await RefreshAsync();
+                    await RunAutoStartEnvironmentsAsync();
+                }
+            });
+        }
         Activated += (_, e) =>
         {
             if (e.WindowActivationState != WindowActivationState.Deactivated && initialLoaded && !refreshing)
@@ -131,6 +169,7 @@ internal sealed class LauncherWindow : Window
         Closed += (_, _) =>
         {
             isClosed = true;
+            trayIcon?.Dispose();
             DisposeWatchers();
             lifetime.Cancel();
         };
@@ -703,7 +742,9 @@ internal sealed class LauncherWindow : Window
             errorMessage = ex.Message;
             TramesApplication.Log(ex);
             await RefreshAsync();
-            await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
+            if (windowRoot.XamlRoot is null) ShowAndActivate();
+            if (windowRoot.XamlRoot is not null)
+                await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
             return false;
         }
         finally
@@ -876,12 +917,12 @@ internal sealed class LauncherWindow : Window
         refreshButton.Content = refreshContent;
 
         var runningCount = rows.Count(r => r.Running);
-        backendStatusLabel.Text = errorMessage is not null
-            ? errorMessage
-            : S.EnvCountStatus(rows.Count, runningCount);
+        var countText = S.EnvCountStatus(rows.Count, runningCount);
+        backendStatusLabel.Text = errorMessage is not null ? errorMessage : countText;
         backendStatusLabel.Foreground = errorMessage is not null
             ? new SolidColorBrush(Ui.ErrorRed)
             : Ui.ThemeBrush("TextSecondary", windowRoot);
+        trayIcon?.UpdateTooltip($"{AppChannel.Title} — {countText}");
     }
 
     private void StyleNavButton(Button button, string glyph, string label, bool active)
@@ -1649,6 +1690,103 @@ internal sealed class LauncherWindow : Window
         }
         contentCanvas.Children.Add(Ui.Section(S.T("General"), Ui.CardGroup(generalRows, windowRoot), windowRoot));
 
+        // System tray & Windows startup
+        var closeToTrayToggle = new ToggleSwitch
+        {
+            IsOn = preferences.CloseToTray,
+            OnContent = S.T("Enabled"),
+            OffContent = S.T("Disabled"),
+            MinWidth = 0,
+        };
+        closeToTrayToggle.Toggled += (_, _) =>
+        {
+            if (rendering) return;
+            preferences.CloseToTray = closeToTrayToggle.IsOn;
+            preferences.Save();
+        };
+
+        var loginStartupToggle = new ToggleSwitch
+        {
+            IsOn = StartupRegistration.IsEnabled(),
+            OnContent = S.T("Enabled"),
+            OffContent = S.T("Disabled"),
+            MinWidth = 0,
+        };
+        loginStartupToggle.Toggled += async (_, _) =>
+        {
+            if (rendering) return;
+            try
+            {
+                StartupRegistration.SetEnabled(loginStartupToggle.IsOn);
+            }
+            catch (Exception ex)
+            {
+                TramesApplication.Log(ex);
+                await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
+                Render();
+            }
+        };
+
+        contentCanvas.Children.Add(Ui.Section(
+            S.T("System tray and startup"),
+            Ui.CardGroup([
+                Ui.SettingRow(
+                    S.T("Minimize to system tray on close"),
+                    S.T("Keep Trames running in the notification area when closing the window. Use the tray menu to quit."),
+                    closeToTrayToggle,
+                    windowRoot,
+                    "\uE8A7"),
+                Ui.SettingRow(
+                    S.T("Start Trames in tray at Windows login"),
+                    S.T("Automatically launch the Trames manager quietly in the system tray when you sign in to Windows."),
+                    loginStartupToggle,
+                    windowRoot,
+                    "\uE7E8"),
+            ], windowRoot),
+            windowRoot));
+
+        // Per-environment auto-start with Trames tray manager
+        var validEnvs = rows.Where(r => r.HasConfig && !string.IsNullOrEmpty(r.Uuid)).ToList();
+        if (validEnvs.Count > 0)
+        {
+            var autoRows = validEnvs.Select(env =>
+            {
+                var uuid = env.Uuid;
+                var toggle = new ToggleSwitch
+                {
+                    IsOn = preferences.AutoStartEnvironments.Contains(uuid, StringComparer.OrdinalIgnoreCase),
+                    OnContent = S.T("Enabled"),
+                    OffContent = S.T("Disabled"),
+                    MinWidth = 0,
+                };
+                toggle.Toggled += (_, _) =>
+                {
+                    if (rendering) return;
+                    if (toggle.IsOn)
+                    {
+                        if (!preferences.AutoStartEnvironments.Contains(uuid, StringComparer.OrdinalIgnoreCase))
+                            preferences.AutoStartEnvironments.Add(uuid);
+                    }
+                    else
+                    {
+                        preferences.AutoStartEnvironments.RemoveAll(id => string.Equals(id, uuid, StringComparison.OrdinalIgnoreCase));
+                    }
+                    preferences.Save();
+                };
+                return Ui.SettingRow(
+                    env.Name,
+                    S.T("Automatically start this environment when Trames manager launches."),
+                    toggle,
+                    windowRoot,
+                    "\uE756");
+            }).ToArray();
+
+            contentCanvas.Children.Add(Ui.Section(
+                S.T("Start environments automatically"),
+                Ui.CardGroup(autoRows, windowRoot),
+                windowRoot));
+        }
+
         // Configuration and Diagnostics
         var editGlobalBtn = new Button { Content = S.T("Open in Editor"), CornerRadius = new CornerRadius(6) };
         editGlobalBtn.IsEnabled = File.Exists(snapshot.GlobalPath);
@@ -1955,12 +2093,114 @@ internal sealed class LauncherWindow : Window
     }
 
     // -------------------------------------------------------------------------
-    // Close lifecycle (preserves presenter draining + draft guard)
+    // System Tray, Wakeup & Close Lifecycle
     // -------------------------------------------------------------------------
+
+    private void ShowAndActivate()
+    {
+        if (isClosed) return;
+        managerHidden = false;
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized)
+            presenter.Restore();
+        Activate();
+        SetForegroundWindow(hwnd);
+        if (initialLoaded && !refreshing) _ = RefreshAsync();
+    }
+
+    private TrayMenuModel BuildTrayMenuModel() =>
+        new()
+        {
+            Environments = rows.Where(r => r.HasConfig).ToList(),
+            OnOpenWindow = () => DispatcherQueue.TryEnqueue(ShowAndActivate),
+            OnNewEnvironment = () => DispatcherQueue.TryEnqueue(async () =>
+            {
+                ShowAndActivate();
+                await CreateEnvironmentAsync();
+            }),
+            OnOpenSettings = () => DispatcherQueue.TryEnqueue(() =>
+            {
+                page = "settings";
+                Render();
+                ShowAndActivate();
+            }),
+            OnQuit = () => DispatcherQueue.TryEnqueue(async () => await RequestQuitAsync()),
+            OnStartEnvironment = env => DispatcherQueue.TryEnqueue(async () => await StartEnvironmentAsync(env)),
+            OnStopEnvironment = env => DispatcherQueue.TryEnqueue(async () =>
+            {
+                await RunJobAsync(env.Key, env.Name, S.T("Stopping and saving…"), ["env", "stop", env.RawPath], switchToActivity: false);
+            }),
+            OnOpenTerminal = env => DispatcherQueue.TryEnqueue(() => OpenPreferredTerminal(env)),
+            OnRunApplication = env => DispatcherQueue.TryEnqueue(async () =>
+            {
+                selectedKey = env.Key;
+                page = "env";
+                Render();
+                ShowAndActivate();
+                await PromptAndRunAppAsync(env);
+            }),
+        };
+
+    private async Task RunAutoStartEnvironmentsAsync()
+    {
+        if (autoStartDone || preferences.AutoStartEnvironments.Count == 0) return;
+        autoStartDone = true;
+        var targets = rows
+            .Where(r => r.HasConfig && !r.Running &&
+                        preferences.AutoStartEnvironments.Contains(r.Uuid, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var env in targets)
+        {
+            await StartEnvironmentAsync(env);
+        }
+    }
+
+    private async Task RequestQuitAsync()
+    {
+        if (isClosed) return;
+
+        if (jobs.Values.Any(j => !j.IsQuiet && !j.IsComplete))
+        {
+            ShowAndActivate();
+            await ManagerDialogs.ShowMessageAsync(windowRoot, AppChannel.Title, S.T("A management task is still running. Wait for it to finish before closing."));
+            return;
+        }
+
+        if (drafts.Values.Any(d => d.HasChanges))
+        {
+            ShowAndActivate();
+            if (!await ManagerDialogs.ConfirmAsync(
+                windowRoot,
+                S.T("Discard unsaved drafts?"),
+                S.T("Environment configuration files have not been changed."),
+                S.T("Discard")))
+                return;
+        }
+
+        if (applications > 0)
+        {
+            trayIcon?.Dispose();
+            managerHidden = true;
+            AppWindow.Hide();
+            return;
+        }
+
+        closingConfirmed = true;
+        trayIcon?.Dispose();
+        Close();
+    }
 
     private async void OnWindowClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (closingConfirmed) return;
+
+        // Default resident tray mode: closing the window hides cleanly to the notification area.
+        if (!noTray && trayIcon is not null && preferences.CloseToTray)
+        {
+            e.Cancel = true;
+            AppWindow.Hide();
+            return;
+        }
 
         // Existing exec transports drain until their guest applications end.
         if (applications > 0)
@@ -1988,6 +2228,7 @@ internal sealed class LauncherWindow : Window
                 S.T("Discard")))
             {
                 closingConfirmed = true;
+                trayIcon?.Dispose();
                 Close();
             }
         }
@@ -2044,6 +2285,9 @@ internal sealed class LauncherWindow : Window
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);

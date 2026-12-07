@@ -268,6 +268,18 @@ internal static class S
         ["Show Configuration in Explorer"] = "在资源管理器中显示配置",
         ["Open Windows Terminal"] = "打开 Windows 终端",
         ["Open Wayland Terminal (foot)"] = "打开 Wayland 终端 (foot)",
+
+        // System tray & autostart
+        ["Open Trames"] = "打开 Trames",
+        ["Quit"] = "退出",
+        ["No environments yet"] = "尚未创建环境",
+        ["System tray and startup"] = "系统托盘与自启",
+        ["Minimize to system tray on close"] = "关闭窗口时最小化到系统托盘",
+        ["Keep Trames running in the notification area when closing the window. Use the tray menu to quit."] = "点击关闭按钮时隐藏到右下角托盘继续运行，通过托盘右键菜单可完全退出。",
+        ["Start Trames in tray at Windows login"] = "Windows 登录时在托盘启动 Trames",
+        ["Automatically launch the Trames manager quietly in the system tray when you sign in to Windows."] = "登录 Windows 后在右下角托盘静默启动管理器（仅当前用户，无需管理员权限）。",
+        ["Start environments automatically"] = "随管理器自动启动环境",
+        ["Automatically start this environment when Trames manager launches."] = "Trames 托盘管理器启动时自动启动此环境。",
     };
 
     internal static string T(string key) =>

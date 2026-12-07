@@ -25,6 +25,12 @@ internal sealed class ManagerPreferences
     [JsonPropertyName("selected_environment")]
     public string? SelectedEnvironment { get; set; }
 
+    [JsonPropertyName("close_to_tray")]
+    public bool CloseToTray { get; set; } = true;
+
+    [JsonPropertyName("autostart_environments")]
+    public List<string> AutoStartEnvironments { get; set; } = [];
+
     private static string PreferencesPath => Path.Combine(AppChannel.DataRoot, "manager-ui.json");
 
     public bool IsChinese =>
