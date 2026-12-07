@@ -1,0 +1,134 @@
+{
+  "files_verified": 1116,
+  "xml_rows_checked": 279,
+  "cases": 14606,
+  "default_counts": {
+    "passed": 14032,
+    "not_applicable_guest_abi": 4,
+    "skipped": 564,
+    "no_result": 1,
+    "failed": 3,
+    "timeout": 2
+  },
+  "compat_counts": {
+    "passed": 14038,
+    "not_applicable_guest_abi": 4,
+    "skipped": 558,
+    "no_result": 1,
+    "failed": 3,
+    "timeout": 2
+  },
+  "default_on_native_passed": {
+    "passed": 13745,
+    "not_applicable_guest_abi": 4,
+    "skipped": 15
+  },
+  "compat_on_native_passed": {
+    "passed": 13751,
+    "not_applicable_guest_abi": 4,
+    "skipped": 9
+  },
+  "previous_passes_preserved": 13971,
+  "previous_native_failed_passes_preserved": 66,
+  "runs": {
+    "gvisor-whpx-release-retry": {
+      "cases": 9,
+      "counts": {
+        "passed": 8,
+        "timeout": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20
+    },
+    "gvisor-whpx-eternal-release": {
+      "cases": 1,
+      "counts": {
+        "passed": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20
+    },
+    "gvisor-whpx-processvm-release": {
+      "cases": 1,
+      "counts": {
+        "passed": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20
+    },
+    "gvisor-repair-final-focused": {
+      "cases": 36,
+      "counts": {
+        "passed": 36
+      },
+      "runner_sha256": "90cc7483b1a7d9178156bafbfc98f4e747c9dd32188645144977b1fbcbf3badd",
+      "memory_mib": 4096,
+      "timeout": 20.0
+    },
+    "gvisor-repair-network-v4": {
+      "cases": 46,
+      "counts": {
+        "passed": 46
+      },
+      "runner_sha256": "90cc7483b1a7d9178156bafbfc98f4e747c9dd32188645144977b1fbcbf3badd",
+      "memory_mib": 4096,
+      "timeout": 30.0
+    },
+    "gvisor-repair-regression": {
+      "cases": 181,
+      "counts": {
+        "passed": 181
+      },
+      "runner_sha256": "90cc7483b1a7d9178156bafbfc98f4e747c9dd32188645144977b1fbcbf3badd",
+      "memory_mib": 4096,
+      "timeout": 60.0
+    },
+    "gvisor-repair-guards-v2": {
+      "cases": 6,
+      "counts": {
+        "passed": 6
+      },
+      "runner_sha256": "90cc7483b1a7d9178156bafbfc98f4e747c9dd32188645144977b1fbcbf3badd",
+      "memory_mib": 4096,
+      "timeout": 20
+    }
+  },
+  "cts": {
+    "NVIDIA": {
+      "cases": 1601,
+      "counts": {
+        "Pass": 1400,
+        "NotSupported": 201
+      }
+    },
+    "Intel": {
+      "cases": 1601,
+      "counts": {
+        "NotSupported": 462,
+        "Pass": 1125,
+        "Fail": 14
+      }
+    }
+  },
+  "intel_images": {
+    "cases": 14,
+    "images": 192,
+    "error_masks": 64,
+    "identical_png_sets": 13,
+    "identical_error_masks": 14
+  },
+  "deployed_gpu_info": {
+    "NVIDIA": {
+      "Pass": 22,
+      "NotSupported": 1
+    },
+    "Intel": {
+      "Pass": 22,
+      "NotSupported": 1
+    }
+  },
+  "native_cts_sources_verified": 17141
+}
