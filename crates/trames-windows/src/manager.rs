@@ -20,6 +20,7 @@ pub(super) fn fields() -> Value {
         {"path":"resources.memory_limit","title":"额外内存上限","kind":"optional"},
         {"path":"session.user","title":"登录用户","kind":"text"},
         {"path":"session.cwd","title":"工作目录","kind":"text"},
+        {"path":"components.vulkan","title":"Vulkan GPU","kind":"switch"},
         {"path":"display.windows","title":"应用窗口","kind":"bool"},
         {"path":"network.mode","title":"网络（host / none）","kind":"text"}
     ])

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/trames-whpx", "crates/trames-windows"]
+members = ["crates/trames-whpx", "crates/trames-windows", "crates/trames-win-gpu"]
 exclude = ["runtime"]
 
 [workspace.package]

@@ -6,3 +6,8 @@
 
 /tests/wayland-client/target/
 __pycache__/
+
+/guest/amd64/
+
+/guest/vulkan-build.json
+/guest/GPL-3.0.txt

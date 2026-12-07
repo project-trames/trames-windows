@@ -1,0 +1,123 @@
+{
+  "runtime": "cb53227e485302f510c217552559f0e20683fece",
+  "date": "2026-12-07",
+  "hardware": [
+    "NVIDIA GeForce RTX 4070 SUPER",
+    "Intel UHD Graphics 770"
+  ],
+  "compute": [
+    {
+      "mode": "coherent",
+      "code": 0,
+      "stdout": "coherent unmap/remap preserves CPU writes: ok\npipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncoherent persistent mappings without flush/invalidate preserve independent CPU input and GPU output ranges: ok\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: NVIDIA GeForce RTX 4070 SUPER (type=2)\n",
+      "seconds": 0.6295907000312582
+    },
+    {
+      "mode": "template",
+      "code": 0,
+      "stdout": "pipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\ndescriptor template copied padded buffer payload before destroy: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: NVIDIA GeForce RTX 4070 SUPER (type=2)\n",
+      "seconds": 0.36295170010998845
+    },
+    {
+      "mode": "batch",
+      "code": 0,
+      "stdout": "pipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\n72 descriptor updates across transport chunks: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: NVIDIA GeForce RTX 4070 SUPER (type=2)\n",
+      "seconds": 0.3703155000694096
+    },
+    {
+      "mode": "coherent",
+      "code": 0,
+      "stdout": "coherent unmap/remap preserves CPU writes: ok\npipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncoherent persistent mappings without flush/invalidate preserve independent CPU input and GPU output ranges: ok\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: Intel(R) UHD Graphics 770 (type=1)\n",
+      "seconds": 0.43384599999990314
+    },
+    {
+      "mode": "template",
+      "code": 0,
+      "stdout": "pipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\ndescriptor template copied padded buffer payload before destroy: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: Intel(R) UHD Graphics 770 (type=1)\n",
+      "seconds": 0.2798556999769062
+    },
+    {
+      "mode": "batch",
+      "code": 0,
+      "stdout": "pipeline compile with active peer: ok\nparallel pipeline callers preserve default/specialized outputs: ok\n72 descriptor updates across transport chunks: ok\ncompute round 1: 4096 uint32 values correct\ncompute round 2: 4096 uint32 values correct\ncompute round 3: 4096 uint32 values correct\ncompute semaphore chain 1: 4096 specialized uint32 values correct\ncompute semaphore chain 2: 4096 specialized uint32 values correct\nbinary semaphore reuse and empty submissions: ok\npartial mapping, offset flush/invalidate and remap persistence: ok\nunaligned map offset preserves Vulkan pointer alignment: ok\nvulkan-compute-ok\n",
+      "stderr": "Vulkan driver: Intel(R) UHD Graphics 770 (type=1)\n",
+      "seconds": 0.29361169994808733
+    }
+  ],
+  "gpu_captures": {
+    "nvidia_cube": {
+      "device": "NVIDIA GeForce RTX 4070 SUPER",
+      "device_type": 2,
+      "frame": 159,
+      "gpu_planes": 1,
+      "height": 480,
+      "surfaces": 1,
+      "vendor": 4318,
+      "width": 640
+    },
+    "intel_cube": {
+      "device": "Intel(R) UHD Graphics 770",
+      "device_type": 1,
+      "frame": 159,
+      "gpu_planes": 1,
+      "height": 480,
+      "surfaces": 1,
+      "vendor": 32902,
+      "width": 640
+    },
+    "mixed_opaque": {
+      "device": "NVIDIA GeForce RTX 4070 SUPER",
+      "device_type": 2,
+      "frame": 17,
+      "gpu_planes": 1,
+      "height": 480,
+      "surfaces": 2,
+      "vendor": 4318,
+      "width": 640
+    },
+    "shm_resize": {
+      "device": "NVIDIA GeForce RTX 4070 SUPER",
+      "device_type": 2,
+      "frame": 3,
+      "gpu_planes": 0,
+      "height": 729,
+      "surfaces": 2,
+      "vendor": 4318,
+      "width": 974
+    }
+  },
+  "input_hit_test": [
+    {
+      "width": 320,
+      "height": 240,
+      "root_hit": true,
+      "targets": [
+        "Grid",
+        "UserControl"
+      ]
+    }
+  ],
+  "wrong_gpu_object": "rejected before import; runtime pong and stop passed",
+  "whpx_hardware_tests": 20,
+  "mapping_domain_test": "passed on Apple host",
+  "empty_sdk": {
+    "default_without_sdk": "passed",
+    "explicit_gpu_without_sdk": "rejected-before-readiness",
+    "exit_code": 1,
+    "running": false
+  },
+  "configuration": "false revokes capability; true and auto reuse matching installed ICD; original auto revision restored",
+  "software_fallback": "forced missing host Vulkan loader; native SHM window/icon/resize/close passed",
+  "hashes": {
+    "trames.exe": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+    "trames_win_gpu.dll": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9",
+    "Trames.WinUI.dll": "a590cd0fa66b5e24d7ec75b3bfade97a51b5e504d16bbcc07835a89fee7e7a77",
+    "amd64/musl/libtrames_vulkan_icd.so": "babe21783c2a634697330a0f6fc6d7d75ac61d6d28994482c8d9144f3d378c4a",
+    "amd64/glibc/libtrames_vulkan_icd.so": "4389c7e298c6423c3f1508e85009b6b0044e0ef75ac92135e538765b63fd4b16"
+  }
+}

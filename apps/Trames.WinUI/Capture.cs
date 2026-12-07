@@ -7,6 +7,14 @@ using Windows.Storage;
 namespace Trames.WinUI;
 internal static class Capture
 {
+    internal static void Input(FrameworkElement element, ulong window)
+    {
+        var directory = Environment.GetEnvironmentVariable("TRAMES_GPU_CAPTURE_DIR");
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        var targets = Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(
+            new Windows.Foundation.Point(element.ActualWidth / 2, element.ActualHeight / 2), element).ToArray();
+        File.WriteAllText(Path.Combine(directory, $"input-{window}.json"), System.Text.Json.JsonSerializer.Serialize(new { width = element.ActualWidth, height = element.ActualHeight, root_hit = targets.Contains(element), targets = targets.Select(t => t.GetType().Name).ToArray() }));
+    }
     private static async Task PixelsAsync(string directory, string name, byte[] pixels, int width, int height)
     {
         Directory.CreateDirectory(directory);

@@ -26,6 +26,10 @@ enum Request {
     Subscribe {
         version: u32,
     },
+    ValidateGpu {
+        sequence: u64,
+        handles: Vec<usize>,
+    },
     Ack {
         sequence: u64,
         #[serde(default = "presented")]
@@ -74,6 +78,7 @@ struct Frame {
     window: WindowSnapshot,
     _icon: Option<Arc<WindowIcon>>,
     _files: Vec<RemoteFile>,
+    gpus: Vec<RemoteFile>,
 }
 struct Peer {
     socket: UnixStream,
@@ -287,6 +292,19 @@ impl Server {
                 Ok(())
             }
             Request::Subscribe { .. } => Err(io::ErrorKind::InvalidInput.into()),
+            Request::ValidateGpu { sequence, handles } => {
+                let frame = peer
+                    .pending
+                    .get(&sequence)
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                if handles.len() != frame.gpus.len() {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                for (gpu, received) in frame.gpus.iter().zip(handles) {
+                    gpu.validate_gpu(received)?;
+                }
+                peer.packet(json!({"kind":"gpu_validated", "sequence":sequence}))
+            }
             Request::Ack {
                 sequence,
                 presented,
@@ -414,7 +432,11 @@ impl Server {
                 continue;
             }
             let process = peer.process.as_ref().unwrap();
-            let held: usize = peer.pending.values().map(|frame| frame._files.len()).sum();
+            let held: usize = peer
+                .pending
+                .values()
+                .map(|frame| frame._files.len() + frame.gpus.len())
+                .sum();
             let mut files = Vec::new();
             let mut exports = BTreeMap::new();
             let mut image = |pixels: &trames_wayland::ShmBuffer| -> io::Result<Value> {
@@ -457,13 +479,37 @@ impl Server {
                 )
             };
             let mut scene = Vec::new();
+            let mut gpus = Vec::new();
+            let mut gpu_metadata = Vec::new();
+            let mut gpu_exports = BTreeMap::new();
             for surface in &window.scene {
-                let ImageBuffer::Shm(lease) = &surface.buffer else {
-                    return Err(io::Error::other(
-                        "native GPU scene is not available on Windows yet",
-                    ));
+                let (pixels, gpu) = match &surface.buffer {
+                    ImageBuffer::Shm(lease) => (Some(image(&lease.pixels)?), None),
+                    ImageBuffer::Gpu(frame) => {
+                        if !frame.ready()? {
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                        let native = frame.win32_image().ok_or(io::ErrorKind::Unsupported)?;
+                        let index = if let Some(index) = gpu_exports.get(&native.handle) {
+                            *index
+                        } else {
+                            if held + gpus.len() >= 4096 {
+                                return Err(io::ErrorKind::WouldBlock.into());
+                            }
+                            let index = gpus.len();
+                            let exported = process.export_gpu(native.handle)?;
+                            gpu_metadata.push(json!({"handle":exported.handle,"size":native.size,"memory_type":native.memory_type,
+                                "width":native.width,"height":native.height,"format":native.format,"usage":native.usage,"alpha":frame.has_alpha(),
+                                "device_uuid":native.device_uuid,"driver_uuid":native.driver_uuid,"luid":native.luid}));
+                            gpus.push(exported);
+                            gpu_exports.insert(native.handle, index);
+                            index
+                        };
+                        (None, Some(index))
+                    }
                 };
-                scene.push(json!({"surface":surface.surface,"pixels":image(&lease.pixels)?,"x":surface.x,"y":surface.y,"destination":[surface.destination.0,surface.destination.1],"source":surface.source,"transform":surface.transform}));
+                scene.push(json!({"surface":surface.surface,"pixels":pixels,"gpu":gpu,"x":surface.x,"y":surface.y,
+                    "destination":[surface.destination.0,surface.destination.1],"source":surface.source,"transform":surface.transform}));
             }
             let icon_image = icon
                 .as_ref()
@@ -474,9 +520,12 @@ impl Server {
                 })
                 .map(|buffer| image(&buffer.pixels))
                 .transpose()?;
+            if held + files.len() + gpus.len() > 4096 {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
             self.sequence = self.sequence.checked_add(1).ok_or(io::ErrorKind::Other)?;
             let handles: Vec<_> = files.iter().map(|file| json!({"handle":file.handle as u64,"volume":file.volume,"id":file.identity})).collect();
-            peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),"scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles}))?;
+            peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),"scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles,"gpus":gpu_metadata}))?;
             peer.sent.insert(window.id, stamp);
             peer.pending.insert(
                 self.sequence,
@@ -484,6 +533,7 @@ impl Server {
                     window,
                     _icon: icon,
                     _files: files,
+                    gpus,
                 },
             );
         }

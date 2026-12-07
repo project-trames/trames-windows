@@ -10,8 +10,11 @@ fork/COW、信号与 VFS 均由共享 Runtime 提供。
 每个环境有独立原生呈现进程，窗口标题直接采用 Wayland 标题，直接 SHM 图标转为 HICON。
 
 真机已通过 Alpine amd64、常驻重启/持久化、并发进程、包管理、foot 和 GTK 3 Demo
-原生窗口呈现/关闭。Windows 锁屏阻挡的 OS 键鼠注入与已通过的协议输入检查分别记录在验收文档。
-这仍是软件 SHM 桌面首版；GPU、音频、hostfs 授权和 systemd/Android 产品启动待接入，
+原生窗口呈现/关闭。RTX 4070 SUPER 与 Intel UHD 770 的 GPU 计算和窗口验收见
+[Windows GPU](docs/validation/win32-gpu-20261207.md)。Windows 锁屏阻挡的 OS 键鼠注入与已通过的协议输入检查分别记录在验收文档。
+现已接入 Windows 原生 Vulkan 计算、Wayland GPU 图像和 WinUI 窗口的 Vulkan 合成。
+GPU 与 SHM 平面可混合呈现，默认优先独显，并按设备身份匹配跨进程显存。
+音频、hostfs 授权和 systemd/Android 产品启动仍待接入，
 尚未达到 Mac 产品全部功能对等。架构见 [原生桌面](docs/architecture/native-desktop.md)。
 
 ## 构建与验证
@@ -43,6 +46,10 @@ WinUI 还需要 .NET 8 SDK。构建可直接运行的自包含桌面目录：
 ./scripts/build-gui.ps1 -Release
 ./target/desktop/Trames.WinUI.exe
 ```
+
+GPU SDK 构建见 [guest/README.md](guest/README.md)。设置中的 Vulkan 支持自动、启用和
+禁用；自动模式使用当前 guest libc 的已打包或已安装 ICD。首版 GPU 窗口每帧有一次
+GPU 内部复制，生产路径不回读 GPU 像素。架构见 [Windows GPU](docs/architecture/windows-gpu.md)。
 
 发行版和应用示例：
 

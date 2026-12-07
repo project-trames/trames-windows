@@ -163,6 +163,12 @@ internal sealed class LauncherWindow : Window
             field.TextChanged += (_, _) => { draft.Changes[path] = path == "resources.cpus" && int.TryParse(field.Text, out var count) ? count : path == "resources.memory_limit" && field.Text.Length == 0 ? null : field.Text; };
             panel.Children.Add(field);
         }
+        var vulkan = new ComboBox { Header = "Vulkan GPU", HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var label in new[] { "自动", "启用", "禁用" }) vulkan.Items.Add(label);
+        vulkan.SelectedIndex = Current("components.vulkan")?.ToString()?.ToLowerInvariant() switch { "true" => 1, "false" => 2, _ => 0 };
+        AutomationProperties.SetAutomationId(vulkan, "components.vulkan");
+        vulkan.SelectionChanged += (_, _) => { draft.Changes["components.vulkan"] = vulkan.SelectedIndex switch { 1 => (object)true, 2 => false, _ => "auto" }; };
+        panel.Children.Add(vulkan);
         var windows = new CheckBox { Content = "应用窗口", IsChecked = Current("display.windows")?.ToString()?.Equals("true", StringComparison.OrdinalIgnoreCase) == true };
         windows.Checked += (_, _) => draft.Changes["display.windows"] = true; windows.Unchecked += (_, _) => draft.Changes["display.windows"] = false; panel.Children.Add(windows);
         var result = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }; panel.Children.Add(result);

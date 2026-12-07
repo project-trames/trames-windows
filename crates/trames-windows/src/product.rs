@@ -201,7 +201,7 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
     {
         return Err("this Windows session currently requires Linux shell boot".into());
     }
-    config.components.vulkan.resolve(false)?;
+    config.components.vulkan.resolve(true)?;
     config.components.vaapi.resolve(false)?;
     config.components.thunking.resolve(false)?;
     if config.components.audio || config.components.audio_input || !config.mounts.is_empty() {
@@ -235,6 +235,48 @@ fn prepare(
         registry::effective(directory, &r.config()?.defaults, &mut vfs)?
     };
     validate(&config)?;
+    let bundle = std::env::var_os("TRAMES_GUEST_ASSETS")
+        .map(PathBuf::from)
+        .unwrap_or(
+            std::env::current_exe()?
+                .parent()
+                .ok_or("missing executable directory")?
+                .join("guest"),
+        );
+    let exists = |vfs: &mut Vfs, path: &[u8]| -> Result<bool> {
+        match vfs.stat_at(-100, path) {
+            Ok(_) => Ok(true),
+            Err(trames_vfs::Errno(2)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    };
+    let libc = match (
+        exists(&mut vfs, b"/lib/ld-musl-x86_64.so.1")?,
+        exists(&mut vfs, b"/lib64/ld-linux-x86-64.so.2")?,
+    ) {
+        (true, false) => Some("musl"),
+        (false, true) => Some("glibc"),
+        _ => None,
+    };
+    let bundled = libc.is_some_and(|libc| {
+        bundle
+            .join("amd64")
+            .join(libc)
+            .join("libtrames_vulkan_icd.so")
+            .is_file()
+    });
+    let installed = match vfs.stat_at(-100, b"/usr/lib/libtrames_vulkan_icd.so") {
+        Ok(_) => true,
+        Err(trames_vfs::Errno(2)) => false,
+        Err(e) => return Err(e.into()),
+    };
+    let vulkan = match &config.components.vulkan {
+        model::Switch::Auto(_) => config.components.vulkan.resolve(bundled || installed)?,
+        _ => config.components.vulkan.resolve(true)?,
+    };
+    if vulkan {
+        trames_distro::prepare_vulkan_icd(&bundle, &mut vfs)?;
+    }
     config.kernel.apply(&vfs)?;
     vfs.configure_network(match config.network.mode {
         model::NetworkMode::None => trames_vfs::NetworkMode::Off,
@@ -303,7 +345,10 @@ fn prepare(
             "MOZ_ENABLE_WAYLAND=1".into(),
         ]);
     }
-    let mut options = trames_session::RuntimeOptions::default();
+    let mut options = trames_session::RuntimeOptions {
+        vulkan_accelerator: vulkan,
+        ..Default::default()
+    };
     let memory = model::memory_mib(
         config
             .resources

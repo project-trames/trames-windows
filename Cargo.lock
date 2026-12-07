@@ -1163,6 +1163,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trames-win-gpu"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "serde",
+ "serde_json",
+ "trames-graphics",
+]
+
+[[package]]
 name = "trames-windows"
 version = "0.1.0"
 dependencies = [

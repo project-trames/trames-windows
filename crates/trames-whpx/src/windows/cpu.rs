@@ -124,7 +124,7 @@ impl Cpu {
 }
 impl trames_engine::Cpu<X86_64Abi> for Cpu {
     type Engine = Engine;
-    const NATIVE_POINTER_IMPORTS: bool = false;
+    const NATIVE_POINTER_IMPORTS: bool = true;
     const FEATURES: X86_64Features = X86_64Features;
     const FEATURE_NAMES: &'static str = "fpu tsc msr pae cx8 cmov mmx fxsr sse sse2 syscall nx lm";
     const EXACT_INSTRUCTIONS: bool = false;

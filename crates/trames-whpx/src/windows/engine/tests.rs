@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use trames_memory::{Memory, Permissions, parallel::Registry};
+use trames_memory::{parallel::Registry, Memory, Permissions};
 const CODE: u64 = 0x400000;
 const DATA: u64 = 0x1_0000_0000;
 fn memory(code: &[u8]) -> Memory {
@@ -336,7 +336,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
     let mapping = file.map(0, PAGE).unwrap();
     // The original SharedFile capability retains physical file geometry.
     let shared = unsafe { trames_memory::SharedMapping::from_shared_file(mapping) }
-    .with_external_revision(revision.clone());
+        .with_external_revision(revision.clone());
     let mut code = LOAD.to_vec();
     code.resize(16, 0x90);
     code.extend_from_slice(&[0x48, 0x89, 0x1f, 0x0f, 0x05]);
@@ -371,4 +371,77 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
         before,
         "withdrawn writable provider must not publish"
     );
+}
+
+#[test]
+fn retained_driver_pointer_imports_share_canonical_storage_and_revoke_aliases() {
+    use std::alloc::{alloc_zeroed, dealloc, Layout};
+    struct Owner(usize);
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            unsafe {
+                dealloc(
+                    self.0 as *mut u8,
+                    Layout::from_size_align(PAGE, PAGE).unwrap(),
+                )
+            };
+        }
+    }
+    let pointer = unsafe { alloc_zeroed(Layout::from_size_align(PAGE, PAGE).unwrap()) };
+    assert!(!pointer.is_null());
+    let owner = Arc::new(Owner(pointer as usize));
+    let mapping =
+        unsafe { trames_memory::SharedMapping::from_allocation(pointer, PAGE, owner.clone()) };
+    let mut memory = memory(LOAD);
+    memory
+        .import_mapping(DATA, PAGE as u64, mapping.clone())
+        .unwrap();
+    memory
+        .map(DATA + PAGE as u64, PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory
+        .import_mapping(DATA + PAGE as u64, PAGE as u64, mapping)
+        .unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut executor = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    unsafe { pointer.cast::<u64>().write(7) };
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 7);
+    state.regs.rip = CODE;
+    state.regs.rdi = DATA + PAGE as u64;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    let first = executor.pages[&DATA].owner.upgrade().unwrap();
+    let second = executor.pages[&(DATA + PAGE as u64)]
+        .owner
+        .upgrade()
+        .unwrap();
+    assert_eq!(first.physical_address(), second.physical_address());
+    first.begin_host_access();
+    state.regs.rip = CODE;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Yield { .. }
+    ));
+    let wait = executor.take_wait().unwrap();
+    assert!(!wait.ready());
+    unsafe { pointer.cast::<u64>().write(99) };
+    first.end_host_access();
+    assert!(wait.ready());
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 99);
 }

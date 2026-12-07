@@ -233,7 +233,17 @@ impl Partition {
             GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
         };
         let unsupported = || MemoryError::BackingIo(95);
-        if !mapping.file_geometry_owned() || !(mapping.pointer() as usize).is_multiple_of(PAGE) {
+        if !(mapping.pointer() as usize).is_multiple_of(PAGE) {
+            return Err(unsupported());
+        }
+        // Driver allocations have no file alias. Their stable virtual page is
+        // canonical while the retained mapping owns the original allocation.
+        // Keep file identities for independently mapped shared-file aliases.
+        if mapping.file_descriptor().is_none() {
+            let key = (u64::MAX, 0, mapping.pointer() as u64);
+            return self.import_key(mapping, key);
+        }
+        if !mapping.file_geometry_owned() {
             return Err(unsupported());
         }
         let fd = mapping.file_descriptor().ok_or_else(unsupported)?;
@@ -257,6 +267,13 @@ impl Partition {
             (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
             offset,
         );
+        self.import_key(mapping, key)
+    }
+    fn import_key(
+        self: &Arc<Self>,
+        mapping: SharedMapping,
+        key: (u64, u64, u64),
+    ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
         let storage = {
             let mut imports = self.storage.imports.lock().unwrap();
             if let Some(storage) = imports.get(&key).and_then(Weak::upgrade) {

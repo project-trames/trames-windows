@@ -12,19 +12,23 @@ namespace Trames.WinUI;
 internal sealed class GuestWindow : Window
 {
     private readonly Image image = new() { Stretch = Stretch.Fill };
-    private readonly UserControl input = new() { IsTabStop = true };
+    private readonly UserControl input = new() { IsTabStop = true, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) };
     private readonly Action<object> send;
     private readonly ulong id;
     private readonly Dictionary<ulong, EventHandler<object>> presentations = [];
     private NativeIcon? icon;
     private ScenePixels? iconIdentity;
+    private GpuRenderer? gpu;
     private WriteableBitmap? bitmap;
+    private bool software;
     private SceneFrame? last;
     private bool closed, guestClosing, resizing;
     private uint buttons;
     internal GuestWindow(ulong id, Action<object> send)
     {
-        this.id = id; this.send = send; input.Content = image; Content = input;
+        this.id = id; this.send = send;
+        var stage = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) };
+        stage.Children.Add(image); input.Content = stage; Content = input;
         input.PointerMoved += (_, e) => Pointer(e);
         input.PointerPressed += (_, e) => { input.Focus(FocusState.Pointer); input.CapturePointer(e.Pointer); Pointer(e); Buttons(e); e.Handled = true; };
         input.PointerReleased += (_, e) => { Pointer(e); Buttons(e); input.ReleasePointerCapture(e.Pointer); e.Handled = true; };
@@ -45,7 +49,7 @@ internal sealed class GuestWindow : Window
                 send(new { kind = "redraw", window = id });
             }
         };
-        Closed += (_, _) => { closed = true; RetirePresentations(); icon?.Dispose(); icon = null; if (!guestClosing) send(new { kind = "close", window = id }); };
+        Closed += (_, _) => { closed = true; if (gpu is not null) _ = gpu.CloseAsync(); RetirePresentations(); icon?.Dispose(); icon = null; if (!guestClosing) send(new { kind = "close", window = id }); };
     }
     private double Scale => input.XamlRoot?.RasterizationScale ?? Math.Max(1, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0);
     private bool Minimized => AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized;
@@ -65,7 +69,7 @@ internal sealed class GuestWindow : Window
         uint modifiers = (GetKeyState(0x10) < 0 ? 1u : 0) | ((GetKeyState(0x14) & 1) != 0 ? 2u : 0) | (GetKeyState(0x11) < 0 ? 4u : 0) | (GetKeyState(0x12) < 0 ? 8u : 0) | (GetKeyState(0x5b) < 0 || GetKeyState(0x5c) < 0 ? 64u : 0);
         send(new { kind = "key", window = id, key, pressed, modifiers });
     }
-    internal async Task ApplyAsync(SceneFrame frame)
+    internal async Task ApplyAsync(SceneFrame frame, GpuHandles gpuHandles)
     {
         if (frame.Window != id || frame.Bounds.Length != 4 || frame.Bounds[2] <= 0 || frame.Bounds[3] <= 0) throw new InvalidDataException("Invalid Wayland window geometry.");
         if (closed || Minimized) { Ack(frame.Sequence, false); return; }
@@ -82,11 +86,11 @@ internal sealed class GuestWindow : Window
         var width = Math.Max(1, (int)Math.Ceiling(frame.Bounds[2] * scale));
         var height = Math.Max(1, (int)Math.Ceiling(frame.Bounds[3] * scale));
         var updateIcon = first || frame.Icon?.Id != iconIdentity?.Id || frame.Icon?.Width != iconIdentity?.Width;
-        var rendered = await Task.Run(() => SceneRenderer.Compose(frame, width, height, scale, updateIcon));
+        var iconPixels = updateIcon ? await Task.Run(() => SceneRenderer.Icon(frame)) : null;
         if (closed || Minimized) { Ack(frame.Sequence, false); return; }
         if (updateIcon)
         {
-            NativeIcon? next = frame.Icon is { } value && rendered.Icon is not null ? NativeIcon.Create(value.Width, value.Height, rendered.Icon) : null;
+            NativeIcon? next = frame.Icon is { } value && iconPixels is not null ? NativeIcon.Create(value.Width, value.Height, iconPixels) : null;
             try
             {
                 if (next is null)
@@ -96,12 +100,30 @@ internal sealed class GuestWindow : Window
             catch { next?.Dispose(); throw; }
             icon?.Dispose(); icon = next; iconIdentity = frame.Icon;
         }
-        if (bitmap is null || bitmap.PixelWidth != width || bitmap.PixelHeight != height) { bitmap = new WriteableBitmap(width, height); image.Source = bitmap; }
-        using (var destination = bitmap.PixelBuffer.AsStream()) await destination.WriteAsync(rendered.Pixels);
-        bitmap.Invalidate();
-        await Capture.FrameAsync(rendered.Pixels, width, height, $"window-{id}", new { title = Title, app_id = frame.AppId, window = id, hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this).ToInt64(), width, height, bounds = frame.Bounds, sequence = frame.Sequence, surfaces = frame.Scene.Length, icon = frame.Icon?.Id });
+        var presented = true;
+        if (!software || frame.Scene.Any(s => s.Gpu is not null))
+        {
+            try
+            {
+                gpu ??= new GpuRenderer(WinRT.Interop.WindowNative.GetWindowHandle(this));
+                presented = await gpu.PresentAsync(frame, gpuHandles, Math.Max(1, AppWindow.ClientSize.Width), Math.Max(1, AppWindow.ClientSize.Height));
+                software = false;
+            }
+            catch (Exception error) when (frame.Scene.All(s => s.Gpu is null))
+            { TramesApplication.Log(error); if (gpu is not null) await gpu.CloseAsync(); gpu = null; software = true; }
+        }
+        if (closed || Minimized) { Ack(frame.Sequence, false); return; }
+        if (software)
+        {
+            var rendered = await Task.Run(() => SceneRenderer.Compose(frame, width, height, scale, false));
+            if (closed || Minimized) { Ack(frame.Sequence, false); return; }
+            if (bitmap is null || bitmap.PixelWidth != width || bitmap.PixelHeight != height) { bitmap = new WriteableBitmap(width, height); image.Source = bitmap; }
+            using (var destination = bitmap.PixelBuffer.AsStream()) await destination.WriteAsync(rendered.Pixels);
+            bitmap.Invalidate();
+        }
+        Capture.Input(input, id);
         EventHandler<object>? handler = null;
-        handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, !closed && !Minimized); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
+        handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, presented && !closed && !Minimized); if (!presented && !closed) send(new { kind = "redraw", window = id }); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
         presentations.Add(frame.Sequence, handler); CompositionTarget.Rendering += handler;
     }
     private void Ack(ulong sequence, bool presented) => send(new { kind = "ack", sequence, presented });

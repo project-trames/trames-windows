@@ -17,7 +17,7 @@ internal static class SceneRenderer
             foreach (var surface in frame.Scene)
             {
                 if (surface.Destination.Length != 2 || surface.Source.Length != 4 || surface.Destination[0] <= 0 || surface.Destination[1] <= 0 || surface.Transform > 7 || surface.Source.Any(value => !float.IsFinite(value))) throw new InvalidDataException("Invalid Wayland surface transform.");
-                var pixels = surface.Pixels; var source = (byte*)sources.Get(pixels).Address;
+                var pixels = surface.Pixels ?? throw new InvalidDataException("GPU frame needs native renderer."); var source = (byte*)sources.Get(pixels).Address;
                 var x0 = Math.Max(0, (int)Math.Floor((surface.X - (double)frame.Bounds[0]) * scale));
                 var y0 = Math.Max(0, (int)Math.Floor((surface.Y - (double)frame.Bounds[1]) * scale));
                 var x1 = Math.Min(width, (int)Math.Ceiling((surface.X - (double)frame.Bounds[0] + surface.Destination[0]) * scale));
@@ -44,8 +44,13 @@ internal static class SceneRenderer
                 }
             }
         }
+        return new(output, icon ? Icon(frame) : null);
+    }
+    internal static unsafe byte[]? Icon(SceneFrame frame)
+    {
+        using var sources = new FramePixels(frame);
         byte[]? iconPixels = null;
-        if (icon && frame.Icon is { } image)
+        if (frame.Icon is { } image)
         {
             if (image.Width != image.Height || image.Width > 4096) throw new InvalidDataException("Invalid Wayland icon size.");
             iconPixels = new byte[checked(image.Width * image.Height * 4)];
@@ -57,7 +62,7 @@ internal static class SceneRenderer
                     if (!image.Alpha) { var row = (uint*)(target + (long)y * image.Width * 4); for (var x = 0; x < image.Width; x++) row[x] |= 0xff000000; }
                 }
         }
-        return new(output, iconPixels);
+        return iconPixels;
     }
     private static uint Over(uint source, uint destination)
     {

@@ -30,6 +30,7 @@ internal sealed class SceneClient : IDisposable
     private async Task RunAsync(string path)
     {
         Task? writer = null;
+        var queued = new Queue<JsonDocument>();
         try
         {
             socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -42,12 +43,25 @@ internal sealed class SceneClient : IDisposable
             hello.Dispose();
             while (true)
             {
-                using var packet = await ReadAsync(stream);
+                using var packet = queued.Count > 0 ? queued.Dequeue() : await ReadAsync(stream);
                 var root = packet.RootElement;
                 switch (root.GetProperty("kind").GetString())
                 {
-                    case "frame":
+                    case "frame": {
                         var frame = root.Deserialize<SceneFrame>(json) ?? throw new InvalidDataException("Empty Wayland frame.");
+                        using var gpuHandles = new GpuHandles(frame.Gpus ?? []);
+                        if (gpuHandles.Values.Length > 0)
+                        {
+                            Send(new { kind = "validate_gpu", sequence = frame.Sequence, handles = gpuHandles.Handles });
+                            while (true)
+                            {
+                                var reply = await ReadAsync(stream).WaitAsync(TimeSpan.FromSeconds(15), lifetime.Token);
+                                if (reply.RootElement.GetProperty("kind").GetString() == "gpu_validated")
+                                { using (reply) if (reply.RootElement.GetProperty("sequence").GetUInt64() != frame.Sequence) throw new InvalidDataException("Mismatched GPU capability validation."); break; }
+                                if (queued.Count >= 256) { reply.Dispose(); throw new InvalidDataException("Too many queued GPU frames."); }
+                                queued.Enqueue(reply);
+                            }
+                        }
                         await OnUi(async () =>
                         {
                             if (closing.Contains(frame.Window)) { Send(new { kind = "ack", sequence = frame.Sequence, presented = false }); return; }
@@ -57,9 +71,10 @@ internal sealed class SceneClient : IDisposable
                                 windows.Add(frame.Window, window);
                                 window.Closed += (_, _) => { windows.Remove(frame.Window); closing.Add(frame.Window); };
                             }
-                            await window.ApplyAsync(frame);
+                            await window.ApplyAsync(frame, gpuHandles);
                         });
                         break;
+                    }
                     case "closed":
                         var id = root.GetProperty("window").GetUInt64();
                         await OnUi(() => { if (windows.Remove(id, out var window)) window.CloseFromGuest(); closing.Remove(id); return Task.CompletedTask; });
@@ -73,6 +88,7 @@ internal sealed class SceneClient : IDisposable
         finally
         {
             Dispose();
+            foreach (var packet in queued) packet.Dispose();
             if (writer is not null) { try { await writer; } catch (Exception) { } }
             await OnUi(() => { foreach (var window in windows.Values.ToArray()) window.CloseFromGuest(); windows.Clear(); return Task.CompletedTask; });
         }

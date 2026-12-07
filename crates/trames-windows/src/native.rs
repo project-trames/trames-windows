@@ -181,6 +181,7 @@ impl Process {
         }
         Ok(RemoteFile {
             process: self.clone(),
+            source_gpu: None,
             handle: target as usize,
             volume: identity.VolumeSerialNumber,
             identity: identity
@@ -191,12 +192,65 @@ impl Process {
                 .collect(),
         })
     }
+    /// The frame's native owner retains source until validation/ack/disconnect.
+    pub fn export_gpu(self: &Arc<Self>, source: usize) -> io::Result<RemoteFile> {
+        let mut target = std::ptr::null_mut();
+        if unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                source as _,
+                self.handle.as_raw_handle(),
+                &mut target,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(RemoteFile {
+            process: self.clone(),
+            source_gpu: Some(source),
+            handle: target as usize,
+            volume: 0,
+            identity: String::new(),
+        })
+    }
 }
 pub(super) struct RemoteFile {
+    source_gpu: Option<usize>,
     process: Arc<Process>,
     pub handle: usize,
     pub volume: u64,
     pub identity: String,
+}
+impl RemoteFile {
+    /// Verify the receiver's independent duplicate against the retained exact
+    /// kernel object before importing it. Recycled numeric slots fail closed.
+    pub fn validate_gpu(&self, received: usize) -> io::Result<()> {
+        let source = self.source_gpu.ok_or(io::ErrorKind::InvalidInput)?;
+        let mut local = std::ptr::null_mut();
+        if unsafe {
+            DuplicateHandle(
+                self.process.handle.as_raw_handle(),
+                received as _,
+                GetCurrentProcess(),
+                &mut local,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let local = unsafe { OwnedHandle::from_raw_handle(local) };
+        if unsafe { CompareObjectHandles(source as _, local.as_raw_handle()) } == 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
 }
 impl Drop for RemoteFile {
     fn drop(&mut self) {
