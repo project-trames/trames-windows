@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.Win32.SafeHandles;
 using System.Buffers.Binary;
 using System.ComponentModel;
@@ -17,6 +18,7 @@ internal sealed class SceneClient : IDisposable
     private readonly HashSet<ulong> closing = [];
     private static readonly JsonSerializerOptions json = new() { PropertyNameCaseInsensitive = true };
     private Socket? socket;
+    private DisplayAreaWatcher? displayWatcher;
     private bool disposed;
     internal Task Completion { get; }
     internal SceneClient(string path, DispatcherQueue dispatcher)
@@ -41,6 +43,25 @@ internal sealed class SceneClient : IDisposable
             var hello = await ReadAsync(stream);
             using var owner = NativePeer.Validate(socket, hello.RootElement);
             hello.Dispose();
+            Send(DisplayOutputs.BuildDesktopOutputsPacket());
+            await OnUi(() =>
+            {
+                try
+                {
+                    displayWatcher = DisplayArea.CreateWatcher();
+                    void OnDisplayChange()
+                    {
+                        Send(DisplayOutputs.BuildDesktopOutputsPacket());
+                        foreach (var w in windows.Values) w.ReportOutputs(force: true);
+                    }
+                    displayWatcher.Added += (_, _) => OnDisplayChange();
+                    displayWatcher.Removed += (_, _) => OnDisplayChange();
+                    displayWatcher.Updated += (_, _) => OnDisplayChange();
+                    displayWatcher.Start();
+                }
+                catch (Exception ex) { TramesApplication.Log(ex); }
+                return Task.CompletedTask;
+            });
             while (true)
             {
                 using var packet = queued.Count > 0 ? queued.Dequeue() : await ReadAsync(stream);
@@ -90,7 +111,14 @@ internal sealed class SceneClient : IDisposable
             Dispose();
             foreach (var packet in queued) packet.Dispose();
             if (writer is not null) { try { await writer; } catch (Exception) { } }
-            await OnUi(() => { foreach (var window in windows.Values.ToArray()) window.CloseFromGuest(); windows.Clear(); return Task.CompletedTask; });
+            await OnUi(() =>
+            {
+                try { displayWatcher?.Stop(); } catch { }
+                displayWatcher = null;
+                foreach (var window in windows.Values.ToArray()) window.CloseFromGuest();
+                windows.Clear();
+                return Task.CompletedTask;
+            });
         }
     }
     private Task OnUi(Func<Task> work)

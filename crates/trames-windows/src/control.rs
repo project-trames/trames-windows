@@ -15,9 +15,25 @@ use trames_platform::{
     fd::{AsRawFd, RawFd},
     local_net::{UnixListener, UnixStream},
 };
-use trames_wayland::{ImageBuffer, InputEvent, Server as Wayland, WindowIcon, WindowSnapshot};
+use trames_wayland::{
+    DesktopOutput, ImageBuffer, InputEvent, Server as Wayland, WindowIcon, WindowSnapshot,
+};
 const INPUT: usize = 65536;
 const OUTPUT: usize = 4 * 1024 * 1024;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutputInfo {
+    id: u64,
+    name: String,
+    description: String,
+    position: [i32; 2],
+    logical_size: [u32; 2],
+    pixel_size: [u32; 2],
+    physical_mm: [i32; 2],
+    scale_120: u32,
+    refresh_millihz: i32,
+    transform: u32,
+}
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
@@ -66,6 +82,18 @@ enum Request {
         window: u64,
         width: u32,
         height: u32,
+    },
+    DesktopOutputs {
+        outputs: Vec<OutputInfo>,
+    },
+    WindowOutputs {
+        window: u64,
+        outputs: Vec<u64>,
+        scale_120: u32,
+    },
+    OutputScale {
+        window: u64,
+        scale: i32,
     },
     Close {
         window: u64,
@@ -390,6 +418,35 @@ impl Server {
                         height,
                     } if width > 0 && height > 0 && width <= 8192 && height <= 8192 => {
                         server.resize(window, width, height)
+                    }
+                    Request::DesktopOutputs { outputs } if outputs.len() <= 32 => {
+                        let mapped = outputs
+                            .into_iter()
+                            .filter(|o| o.name.len() <= 128 && o.description.len() <= 256)
+                            .map(|o| DesktopOutput {
+                                id: o.id,
+                                name: o.name,
+                                description: o.description,
+                                position: (o.position[0], o.position[1]),
+                                logical_size: (o.logical_size[0], o.logical_size[1]),
+                                pixel_size: (o.pixel_size[0], o.pixel_size[1]),
+                                physical_mm: (o.physical_mm[0].max(0), o.physical_mm[1].max(0)),
+                                scale_120: o.scale_120,
+                                refresh_millihz: o.refresh_millihz.clamp(1_000, 1_000_000),
+                                transform: o.transform,
+                            })
+                            .collect();
+                        server.desktop_outputs(mapped)
+                    }
+                    Request::WindowOutputs {
+                        window,
+                        outputs,
+                        scale_120,
+                    } if outputs.len() <= 32 && (120..=480).contains(&scale_120) => {
+                        server.window_outputs(window, outputs, scale_120)
+                    }
+                    Request::OutputScale { window, scale } if (1..=4).contains(&scale) => {
+                        server.output_scale(window, scale)
                     }
                     Request::Close { window } => server.close(window),
                     _ => Err(io::ErrorKind::InvalidInput.into()),

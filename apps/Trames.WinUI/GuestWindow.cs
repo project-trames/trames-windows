@@ -24,6 +24,9 @@ internal sealed class GuestWindow : Window
     private SceneFrame? last;
     private bool closed, guestClosing, resizing;
     private uint buttons;
+    private ulong[]? lastOutputs;
+    private uint lastScale120;
+    private bool xamlRootHooked;
     internal GuestWindow(ulong id, Action<object> send)
     {
         this.id = id; this.send = send;
@@ -41,8 +44,10 @@ internal sealed class GuestWindow : Window
             if (closed || last is null) return;
             if (Minimized) { RetirePresentations(); return; }
             if (change.DidPresenterChange) send(new { kind = "redraw", window = id });
+            if (change.DidPositionChange) ReportOutputs();
             if (change.DidSizeChange && !resizing)
             {
+                ReportOutputs();
                 var width = Math.Max(1, (int)Math.Round(AppWindow.ClientSize.Width / Scale) - (last.Bounds[2] - last.Width));
                 var height = Math.Max(1, (int)Math.Round(AppWindow.ClientSize.Height / Scale) - (last.Bounds[3] - last.Height));
                 send(new { kind = "resize", window = id, width = Math.Min(width, 8192), height = Math.Min(height, 8192) });
@@ -81,6 +86,8 @@ internal sealed class GuestWindow : Window
             try { var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea; AppWindow.ResizeClient(new SizeInt32(Math.Min(work.Width, Math.Max(1, (int)Math.Ceiling(frame.Bounds[2] * Scale))), Math.Min(work.Height - 60, Math.Max(1, (int)Math.Ceiling(frame.Bounds[3] * Scale))))); }
             finally { resizing = false; }
             Activate();
+            HookXamlRoot();
+            ReportOutputs(force: true);
         }
         var scale = Scale;
         var width = Math.Max(1, (int)Math.Ceiling(frame.Bounds[2] * scale));
@@ -125,6 +132,28 @@ internal sealed class GuestWindow : Window
         EventHandler<object>? handler = null;
         handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, presented && !closed && !Minimized); if (!presented && !closed) send(new { kind = "redraw", window = id }); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
         presentations.Add(frame.Sequence, handler); CompositionTarget.Rendering += handler;
+    }
+    private void HookXamlRoot()
+    {
+        if (xamlRootHooked || input.XamlRoot is null) return;
+        xamlRootHooked = true;
+        input.XamlRoot.Changed += (_, _) =>
+        {
+            if (closed) return;
+            ReportOutputs();
+            send(new { kind = "redraw", window = id });
+        };
+    }
+    internal void ReportOutputs(bool force = false)
+    {
+        if (closed) return;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var (outputs, scale120) = DisplayOutputs.ForWindow(hwnd, Scale);
+        if (!force && lastScale120 == scale120 && lastOutputs is not null && lastOutputs.SequenceEqual(outputs))
+            return;
+        lastOutputs = outputs;
+        lastScale120 = scale120;
+        send(new { kind = "window_outputs", window = id, outputs, scale_120 = scale120 });
     }
     private void Ack(ulong sequence, bool presented) => send(new { kind = "ack", sequence, presented });
     private void RetirePresentations()
