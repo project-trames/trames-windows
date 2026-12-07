@@ -41,6 +41,7 @@ struct Storage {
     // A native unmap failure deliberately retains physical storage and GPA.
     backing: ManuallyDrop<Backing>,
     mapped: bool,
+    retired: std::sync::atomic::AtomicBool,
     import_key: OnceLock<(u64, u64, u64)>,
 }
 // SAFETY: stable retained private RAM/file mapping, shared per-physical-page
@@ -76,6 +77,7 @@ impl Storage {
             hosts: Mutex::new(Leases::default()),
             backing: ManuallyDrop::new(backing),
             mapped: false,
+            retired: std::sync::atomic::AtomicBool::new(false),
             import_key: OnceLock::new(),
         };
         storage.map()?;
@@ -95,7 +97,8 @@ impl Storage {
             Backing::Private(_) => true,
             Backing::Imported(mapping) => mapping.writable(),
         };
-        let flags = WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagExecute
+        let flags = WHvMapGpaRangeFlagRead
+            | WHvMapGpaRangeFlagExecute
             | if writable { WHvMapGpaRangeFlagWrite } else { 0 };
         check(
             unsafe {
@@ -128,7 +131,9 @@ impl Storage {
         hosts.count -= 1;
         hosts.generation = hosts.generation.wrapping_add(1);
         if hosts.count == 0 {
-            self.map().expect("cannot restore WHPX byte access");
+            if !self.retired.load(std::sync::atomic::Ordering::Relaxed) {
+                self.map().expect("cannot restore WHPX byte access");
+            }
             let waiters = std::mem::take(&mut hosts.waiters);
             drop(hosts);
             for wait in waiters {
@@ -151,8 +156,9 @@ impl Drop for Storage {
             }
         }
         let backing = unsafe { ManuallyDrop::take(&mut self.backing) };
-        let batch = self.mapped && matches!(&backing, Backing::Private(_));
-        if self.mapped
+        let mapped = self.mapped && !self.retired.load(std::sync::atomic::Ordering::Relaxed);
+        let batch = mapped && matches!(&backing, Backing::Private(_));
+        if mapped
             && !batch
             && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
                 < 0
@@ -222,6 +228,27 @@ unsafe impl HardwareStorage for Storage {
     }
     fn physical_address(&self) -> u64 {
         self.gpa
+    }
+    fn is_live(&self) -> bool {
+        !self.retired.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn relocatable(&self) -> bool {
+        matches!(&*self.backing, Backing::Private(_))
+    }
+    unsafe fn retire_for_relocation(&self) -> bool {
+        if !self.relocatable() {
+            return false;
+        }
+        let hosts = self.hosts.lock().unwrap();
+        assert!(
+            hosts.count != 0,
+            "private relocation requires an active native gate"
+        );
+        // begin() already revoked the original GPA. Its last host release must
+        // never remap it; the next original-mm mapping journal retires CPU PTEs.
+        self.retired
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        true
     }
     fn begin_host_access(&self) {
         self.begin();

@@ -445,3 +445,54 @@ fn retained_driver_pointer_imports_share_canonical_storage_and_revoke_aliases() 
     ));
     assert_eq!(state.regs.rbx, 99);
 }
+
+#[test]
+fn native_registered_private_page_retires_old_gpa_before_hardware_reentry() {
+    // mov rbx,[rdi]; add qword ptr [rdi],1; mov rax,39; syscall
+    let mut memory = memory(&[
+        0x48, 0x8b, 0x1f, 0x48, 0x83, 0x07, 0x01, 0x48, 0xc7, 0xc0, 39, 0, 0, 0, 0x0f, 0x05,
+    ]);
+    memory.write_array(DATA, 17u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    let mut executor = Executor::new().unwrap();
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 17);
+    let old = executor.pages[&DATA].owner.upgrade().unwrap();
+    drop(view);
+    memory.commit_parallel().unwrap();
+    let registered = memory.pin_native_rw(DATA, 4096).unwrap();
+    assert!(!old.is_live());
+    assert_eq!(unsafe { old.pointer().cast::<u64>().read_volatile() }, 18);
+    for value in [99u64, 123, 456] {
+        unsafe {
+            registered.pointer().cast::<u64>().write_volatile(value);
+        }
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        state.regs.rip = CODE;
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, value);
+        assert_eq!(
+            unsafe { registered.pointer().cast::<u64>().read_volatile() },
+            value + 1
+        );
+        assert_eq!(unsafe { old.pointer().cast::<u64>().read_volatile() }, 18);
+        assert_eq!(
+            executor.pages[&DATA].owner.upgrade().unwrap().pointer(),
+            registered.pointer()
+        );
+        drop(view);
+        memory.commit_parallel().unwrap();
+    }
+}
