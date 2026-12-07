@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Versioned native control and scene capabilities on the original host wait.
+use super::native::{Process, RemoteFile};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use trames_host::ipc::Watch;
+use trames_platform::{
+    fd::{AsRawFd, RawFd},
+    local_net::{UnixListener, UnixStream},
+};
+use trames_wayland::{ImageBuffer, InputEvent, Server as Wayland, WindowIcon, WindowSnapshot};
+const INPUT: usize = 65536;
+const OUTPUT: usize = 4 * 1024 * 1024;
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Ping,
+    Stop,
+    Subscribe {
+        version: u32,
+    },
+    Ack {
+        sequence: u64,
+        #[serde(default = "presented")]
+        presented: bool,
+    },
+    Redraw {
+        window: u64,
+    },
+    Focus {
+        window: Option<u64>,
+    },
+    Pointer {
+        window: u64,
+        x: f64,
+        y: f64,
+    },
+    Button {
+        window: u64,
+        button: u32,
+        pressed: bool,
+    },
+    Wheel {
+        window: u64,
+        horizontal: f64,
+        vertical: f64,
+    },
+    Key {
+        window: u64,
+        key: u32,
+        pressed: bool,
+        modifiers: u32,
+    },
+    Resize {
+        window: u64,
+        width: u32,
+        height: u32,
+    },
+    Close {
+        window: u64,
+    },
+}
+fn presented() -> bool {
+    true
+}
+struct Frame {
+    window: WindowSnapshot,
+    _icon: Option<Arc<WindowIcon>>,
+    _files: Vec<RemoteFile>,
+}
+struct Peer {
+    socket: UnixStream,
+    owner: Arc<Process>,
+    incoming: Vec<u8>,
+    outgoing: VecDeque<u8>,
+    process: Option<Arc<Process>>,
+    pending: BTreeMap<u64, Frame>,
+    sent: BTreeMap<u64, (u64, usize)>,
+}
+impl Peer {
+    fn packet(&mut self, value: Value) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&value)?;
+        if bytes.len() > OUTPUT || self.outgoing.len().saturating_add(bytes.len() + 4) > OUTPUT {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.outgoing.extend((bytes.len() as u32).to_le_bytes());
+        self.outgoing.extend(bytes);
+        Ok(())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        while !self.outgoing.is_empty() {
+            match self.socket.write(self.outgoing.as_slices().0) {
+                Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
+                Ok(n) => {
+                    self.outgoing.drain(..n);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+pub(super) struct Server {
+    listener: UnixListener,
+    path: PathBuf,
+    peers: Vec<Peer>,
+    wayland: Option<Wayland>,
+    sequence: u64,
+    presenter: Option<std::sync::Weak<Process>>,
+    reset_focus: bool,
+    wake: Option<Arc<trames_linux::HostWake>>,
+    pub stopped: bool,
+}
+impl Server {
+    pub fn bind(path: &Path, wayland: Option<Wayland>) -> io::Result<Self> {
+        if fs::symlink_metadata(path).is_ok() {
+            trames_platform::local_record::socket_key(path)?;
+            fs::remove_file(path)?;
+        }
+        let listener = UnixListener::bind(path)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            listener,
+            path: path.into(),
+            peers: Vec::new(),
+            wayland,
+            sequence: 0,
+            presenter: None,
+            reset_focus: false,
+            wake: None,
+            stopped: false,
+        })
+    }
+    pub fn bind_wake(&mut self, wake: Arc<trames_linux::HostWake>) {
+        self.wake = Some(wake);
+    }
+    fn notify(&self) {
+        if let Some(wake) = &self.wake {
+            wake.notify();
+        }
+    }
+    pub fn interest(&self, wait: &mut trames_linux::HostWait) -> io::Result<()> {
+        self.listener.interest(wait, true, false)?;
+        for peer in &self.peers {
+            peer.socket
+                .interest(wait, peer.incoming.len() < INPUT, !peer.outgoing.is_empty())?;
+        }
+        if let Some(server) = &self.wayland {
+            wait.retain([
+                server.subscribe(wait.signal()),
+                server.subscribe_commands(wait.signal()),
+            ]);
+        }
+        Ok(())
+    }
+    pub fn poll(&mut self) -> io::Result<()> {
+        if self.reset_focus {
+            if let Some(server) = &self.wayland {
+                match server.input(InputEvent::Focus { window: None }) {
+                    Ok(()) => self.reset_focus = false,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => return Err(error),
+                }
+            } else {
+                self.reset_focus = false;
+            }
+        }
+        match self.listener.accept() {
+            Ok((socket, _)) if self.peers.len() < 16 => {
+                socket.set_nonblocking(true)?;
+                let owner = match Process::peer(&socket, false) {
+                    Ok(owner) => owner,
+                    Err(_) => return Ok(()),
+                };
+                self.notify();
+                self.peers.push(Peer {
+                    socket,
+                    owner,
+                    incoming: Vec::new(),
+                    outgoing: VecDeque::new(),
+                    process: None,
+                    pending: BTreeMap::new(),
+                    sent: BTreeMap::new(),
+                });
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        for mut peer in std::mem::take(&mut self.peers) {
+            let empty = peer.outgoing.is_empty();
+            match self.progress(&mut peer) {
+                Ok(()) => {
+                    if empty && !peer.outgoing.is_empty() {
+                        self.notify();
+                    }
+                    self.peers.push(peer);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if empty && !peer.outgoing.is_empty() {
+                        self.notify();
+                    }
+                    self.peers.push(peer);
+                }
+                Err(_) => {
+                    if peer.process.is_some() {
+                        self.reset_focus = true;
+                        self.notify();
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn progress(&mut self, peer: &mut Peer) -> io::Result<()> {
+        peer.flush()?;
+        if peer.incoming.len() < INPUT {
+            let mut bytes = [0; 4096];
+            match peer.socket.read(&mut bytes) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(count) => peer.incoming.extend_from_slice(&bytes[..count]),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        while peer.incoming.len() >= 4 {
+            let size = u32::from_le_bytes(peer.incoming[..4].try_into().unwrap()) as usize;
+            if size > INPUT - 4 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if peer.incoming.len() < size + 4 {
+                break;
+            }
+            let request: Request = serde_json::from_slice(&peer.incoming[4..size + 4])?;
+            self.request(peer, request)?;
+            peer.incoming.drain(..size + 4);
+        }
+        if peer.process.is_some() {
+            self.scene(peer)?;
+        }
+        peer.flush()
+    }
+    fn request(&mut self, peer: &mut Peer, request: Request) -> io::Result<()> {
+        match request {
+            Request::Ping => {
+                let created = super::native::created(unsafe {
+                    windows_sys::Win32::System::Threading::GetCurrentProcess()
+                })?;
+                peer.packet(
+                    json!({"kind":"pong","version":1,"pid":std::process::id(),"created":created}),
+                )
+            }
+            Request::Stop => {
+                peer.packet(json!({"kind":"stopping"}))?;
+                self.stopped = true;
+                Ok(())
+            }
+            Request::Subscribe { version: 1 } if peer.process.is_none() => {
+                if self
+                    .presenter
+                    .as_ref()
+                    .and_then(std::sync::Weak::upgrade)
+                    .is_some()
+                {
+                    return Err(io::Error::other("a presenter is already attached"));
+                }
+                let process = peer.owner.presenter()?;
+                let created = super::native::created(unsafe {
+                    windows_sys::Win32::System::Threading::GetCurrentProcess()
+                })?;
+                peer.packet(json!({"kind":"hello","version":1,"pid":std::process::id(),"created":created,"receiver":process.pid,"receiver_created":process.created}))?;
+                self.presenter = Some(Arc::downgrade(&process));
+                peer.process = Some(process);
+                Ok(())
+            }
+            Request::Subscribe { .. } => Err(io::ErrorKind::InvalidInput.into()),
+            Request::Ack {
+                sequence,
+                presented,
+            } => {
+                let Some(frame) = peer.pending.get(&sequence) else {
+                    return Ok(());
+                };
+                if presented {
+                    if let Some(server) = &self.wayland {
+                        server.presented(frame.window.id, frame.window.revision, 0)?;
+                    }
+                }
+                peer.pending.remove(&sequence);
+                Ok(())
+            }
+            request => {
+                if peer.process.is_none() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                if self.reset_focus {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                let server = self.wayland.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+                match request {
+                    Request::Redraw { window } => {
+                        peer.sent.remove(&window);
+                        Ok(())
+                    }
+                    Request::Focus { window } => server.input(InputEvent::Focus { window }),
+                    Request::Pointer { window, x, y } => server.input(InputEvent::Pointer {
+                        window,
+                        x,
+                        y,
+                        time: 0,
+                    }),
+                    Request::Button {
+                        window,
+                        button,
+                        pressed,
+                    } => {
+                        server.input(InputEvent::Focus {
+                            window: Some(window),
+                        })?;
+                        server.input(InputEvent::Button {
+                            button,
+                            pressed,
+                            time: 0,
+                        })
+                    }
+                    Request::Wheel {
+                        window,
+                        horizontal,
+                        vertical,
+                    } => {
+                        server.input(InputEvent::Focus {
+                            window: Some(window),
+                        })?;
+                        server.input(InputEvent::Scroll {
+                            horizontal,
+                            vertical,
+                            time: 0,
+                        })
+                    }
+                    Request::Key {
+                        window,
+                        key,
+                        pressed,
+                        modifiers,
+                    } => {
+                        server.input(InputEvent::Focus {
+                            window: Some(window),
+                        })?;
+                        server.input(InputEvent::Key {
+                            key,
+                            pressed,
+                            modifiers,
+                            time: 0,
+                        })
+                    }
+                    Request::Resize {
+                        window,
+                        width,
+                        height,
+                    } if width > 0 && height > 0 && width <= 8192 && height <= 8192 => {
+                        server.resize(window, width, height)
+                    }
+                    Request::Close { window } => server.close(window),
+                    _ => Err(io::ErrorKind::InvalidInput.into()),
+                }
+            }
+        }
+    }
+    fn scene(&mut self, peer: &mut Peer) -> io::Result<()> {
+        let Some(server) = &self.wayland else {
+            return Ok(());
+        };
+        let snapshot = server.snapshot();
+        let live: BTreeSet<_> = snapshot.windows.iter().map(|window| window.id).collect();
+        let closed: Vec<_> = peer
+            .sent
+            .keys()
+            .filter(|window| !live.contains(window))
+            .copied()
+            .collect();
+        for window in closed {
+            peer.packet(json!({"kind":"closed","window":window}))?;
+            peer.sent.remove(&window);
+        }
+        for window in snapshot.windows {
+            let icon = snapshot.window_icons.get(&window.id).cloned();
+            let stamp = (
+                window.revision,
+                icon.as_ref().map_or(0, |icon| Arc::as_ptr(icon) as usize),
+            );
+            if peer.sent.get(&window.id) == Some(&stamp)
+                || peer
+                    .pending
+                    .values()
+                    .filter(|frame| frame.window.id == window.id)
+                    .count()
+                    >= 2
+                || peer.pending.len() >= 256
+                || peer.outgoing.len() > OUTPUT / 2
+            {
+                continue;
+            }
+            let process = peer.process.as_ref().unwrap();
+            let held: usize = peer.pending.values().map(|frame| frame._files.len()).sum();
+            let mut files = Vec::new();
+            let mut exports = BTreeMap::new();
+            let mut image = |pixels: &trames_wayland::ShmBuffer| -> io::Result<Value> {
+                let (file, offset) = pixels
+                    .mapping
+                    .file_alias()
+                    .ok_or(io::ErrorKind::Unsupported)?;
+                let RawFd::File(key) = file.as_raw_fd() else {
+                    return Err(io::ErrorKind::InvalidData.into());
+                };
+                let index = match exports.get(&key) {
+                    Some(index) => *index,
+                    None => {
+                        if held + files.len() >= 4096 {
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                        let index = files.len();
+                        files.push(process.export(file)?);
+                        exports.insert(key, index);
+                        index
+                    }
+                };
+                let size = u64::from(pixels.stride)
+                    .checked_mul(u64::from(pixels.height.saturating_sub(1)))
+                    .and_then(|prefix| prefix.checked_add(u64::from(pixels.width) * 4))
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                if pixels.width == 0
+                    || pixels.height == 0
+                    || pixels.width > 8192
+                    || pixels.height > 8192
+                    || pixels.stride
+                        < u32::checked_mul(pixels.width, 4).ok_or(io::ErrorKind::InvalidData)?
+                    || size > 256 * 1024 * 1024
+                    || size > pixels.mapping.len() as u64
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                Ok(
+                    json!({"id":pixels.id,"file":index,"offset":offset,"length":size,"width":pixels.width,"height":pixels.height,"stride":pixels.stride,"alpha":pixels.alpha}),
+                )
+            };
+            let mut scene = Vec::new();
+            for surface in &window.scene {
+                let ImageBuffer::Shm(lease) = &surface.buffer else {
+                    return Err(io::Error::other(
+                        "native GPU scene is not available on Windows yet",
+                    ));
+                };
+                scene.push(json!({"surface":surface.surface,"pixels":image(&lease.pixels)?,"x":surface.x,"y":surface.y,"destination":[surface.destination.0,surface.destination.1],"source":surface.source,"transform":surface.transform}));
+            }
+            let icon_image = icon
+                .as_ref()
+                .and_then(|icon| {
+                    icon.buffers
+                        .iter()
+                        .min_by_key(|buffer| buffer.pixels.width.abs_diff(64))
+                })
+                .map(|buffer| image(&buffer.pixels))
+                .transpose()?;
+            self.sequence = self.sequence.checked_add(1).ok_or(io::ErrorKind::Other)?;
+            let handles: Vec<_> = files.iter().map(|file| json!({"handle":file.handle as u64,"volume":file.volume,"id":file.identity})).collect();
+            peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),"scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles}))?;
+            peer.sent.insert(window.id, stamp);
+            peer.pending.insert(
+                self.sequence,
+                Frame {
+                    window,
+                    _icon: icon,
+                    _files: files,
+                },
+            );
+        }
+        Ok(())
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+pub(super) fn send(socket: &mut UnixStream, value: Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&value)?;
+    if bytes.len() > INPUT - 4 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    socket.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    socket.write_all(&bytes)
+}

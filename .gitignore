@@ -1,2 +1,8 @@
 /target/
 *.log
+
+/apps/**/bin/
+/apps/**/obj/
+
+/tests/wayland-client/target/
+__pycache__/

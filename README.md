@@ -4,10 +4,15 @@ Windows/amd64 宿主，使用 Windows Hypervisor Platform（WHPX）直接执行�
 Linux amd64 指令。`trames-whpx::Cpu` 已接入原有 Runtime：ELF、Linux ABI、调度、
 fork/COW、信号与 VFS 均由共享 Runtime 提供。
 
-真机已通过完整 ELF Session 的单核/四核验收及 16 项 WHPX 测试。
-命令行已开放 `doctor`、`smoke` 与 `run <amd64-elf> [args...]`，支持原始字节
-管道和原生 Unicode 控制台，交互输入沿用 Runtime 的 Linux PTY。发行版生命周期
-和 WinUI 3 启动器仍在接入，尚未完成普通 Linux 应用与原生窗口的产品验收。
+已接入原有 Runtime 的完整 Session 路径和原生 Win32 文件、网络、IPC、共享内存与
+执行等待。命令行提供 ELF 执行及发行版创建、前台运行、常驻启动、命令执行、停止、
+冷配置预览/保存。WinUI 3 启动器提供环境列表、创建、启动/停止、设置、终端和应用入口。
+每个环境有独立原生呈现进程，窗口标题直接采用 Wayland 标题，直接 SHM 图标转为 HICON。
+
+真机已通过 Alpine amd64、常驻重启/持久化、并发进程、包管理、foot 和 GTK 3 Demo
+原生窗口呈现/关闭。Windows 锁屏阻挡的 OS 键鼠注入与已通过的协议输入检查分别记录在验收文档。
+这仍是软件 SHM 桌面首版；GPU、音频、hostfs 授权和 systemd/Android 产品启动待接入，
+尚未达到 Mac 产品全部功能对等。架构见 [原生桌面](docs/architecture/native-desktop.md)。
 
 ## 构建与验证
 
@@ -32,6 +37,29 @@ rustup toolchain install nightly-2026-10-16 --profile minimal --component rustfm
 ./scripts/validate-cli.ps1
 ```
 
+WinUI 还需要 .NET 8 SDK。构建可直接运行的自包含桌面目录：
+
+```powershell
+./scripts/build-gui.ps1 -Release
+./target/desktop/Trames.WinUI.exe
+```
+
+发行版和应用示例：
+
+```powershell
+./target/release/trames.exe env create alpine --distro alpine
+./target/release/trames.exe env start alpine
+./target/release/trames.exe env exec alpine -- /bin/sh -c 'apk update && apk add foot font-dejavu gtk+3.0-demo'
+./target/release/trames.exe env exec alpine -- /usr/bin/gtk3-demo
+./target/release/trames.exe env stop alpine
+```
+
+打开 WinUI 启动器后，可用“打开终端”和“运行应用…”运行已安装应用。默认数据保存在
+`%LOCALAPPDATA%\Trames`；可用绝对路径 `TRAMES_HOME` 选择独立目录。`env run` 提供
+前台原始字节管道和原生 Unicode 控制台。`env exec` 当前发送 stdin EOF，交互通过 guest
+Wayland 终端/PTY。`env put NAME HOST GUEST [--executable]` 在环境停止时导入新文件，
+拒绝覆盖现有文件。
+
 WHP DLL 从系统目录按需加载；help/version 不会初始化 hypervisor。验收脚本保留
 stdout、stderr、退出状态、耗时和二进制 SHA-256，每个命令有 30 秒超时。
 
@@ -41,13 +69,15 @@ stdout、stderr、退出状态、耗时和二进制 SHA-256，每个命令有 30
   HardwareStorage 的 GPA 映射、完整上下文、checkpoint 收敛和原生取消。
 - `runtime/crates/trames-x86_64`：共享 monitor、页表和 checkpoint 契约。
 - `runtime`：原有 Linux 内核、Memory、共享资源、网络、Wayland 与 Session。
-- `crates/trames-windows`：命令行；发行版生命周期和 GUI 正在接入。
+- `crates/trames-windows`：原生产品生命周期、控制台、内存压力、配置与呈现能力传输。
+- `apps/Trames.WinUI`：原生环境管理器、每环境呈现进程和 Wayland 场景/输入适配。
 
 原有 guest 页保持 canonical ownership；宿主借用只撤销对应物理页的硬件别名，
 同一原生文件的别名共享原有资源门。生产路径不增加协调线程或轮询总线。
 基础上下文支持 FS/GS、x87 与 SSE2；当前不广告 AVX/XSAVE/AMX/CET。
 
-证据：[完整 Runtime Session](docs/validation/whpx-runtime-session-20261207.md)、
+证据：[原生桌面验收](docs/validation/win32-desktop-20261207.md)、
+[完整 Runtime Session](docs/validation/whpx-runtime-session-20261207.md)、
 [多核 partition](docs/validation/whpx-shared-partition-20261207.md)、
 [最初硬件验收](docs/validation/whpx-amd64-20261206.md)。
 Apple/Linux 构建检查不能代替 WHPX 真机验收。项目按 GPL-3.0-or-later 发布；

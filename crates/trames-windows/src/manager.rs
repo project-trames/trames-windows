@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Cold configuration editing using the original manifest codec and validator.
+use super::product::{validate, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+use trames_distro::{
+    environment::Manifest,
+    registry::{self, Registry},
+};
+pub(super) fn fields() -> Value {
+    json!([
+        {"path":"resources.cpus","title":"CPU 核心","kind":"cpu"},
+        {"path":"resources.memory","title":"内存","kind":"text"},
+        {"path":"resources.memory_limit","title":"额外内存上限","kind":"optional"},
+        {"path":"session.user","title":"登录用户","kind":"text"},
+        {"path":"session.cwd","title":"工作目录","kind":"text"},
+        {"path":"display.windows","title":"应用窗口","kind":"bool"},
+        {"path":"network.mode","title":"网络（host / none）","kind":"text"}
+    ])
+}
+pub(super) fn revision(directory: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    for file in ["instance.toml", "env.toml", "effective.toml"] {
+        hash.update(file.as_bytes());
+        match fs::read(directory.join(file)) {
+            Ok(bytes) => {
+                hash.update([1]);
+                hash.update(bytes)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => hash.update([0]),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    version: u32,
+    revision: String,
+    changes: BTreeMap<String, Value>,
+}
+fn prepare(directory: &Path, patch: Patch) -> Result<(Manifest, Value)> {
+    if patch.version != 1 {
+        return Err("unsupported manager protocol version".into());
+    }
+    if revision(directory)? != patch.revision {
+        return Err("配置已被其他操作修改；请刷新后重试，当前草稿已保留。".into());
+    }
+    let before = registry::load(directory)?;
+    let mut after = before.clone();
+    let mut changes = Vec::new();
+    let descriptors = fields();
+    for (path, value) in patch.changes {
+        if !descriptors
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field["path"] == path)
+        {
+            return Err(format!("unsupported manager field: {path}").into());
+        }
+        let original = serde_json::to_value(&before)?;
+        let old = path
+            .split('.')
+            .try_fold(&original, |v, key| v.get(key))
+            .cloned()
+            .unwrap_or(Value::Null);
+        registry::set(&mut after, &path, &serde_json::to_string(&value)?)?;
+        if old != value {
+            changes.push(json!({"path":path,"before":old,"after":value}))
+        }
+    }
+    validate(&after)?;
+    let reply =
+        json!({"version":1,"toml":trames_distro::environment::encode(&after)?,"changes":changes});
+    Ok((after, reply))
+}
+pub(super) fn edit(r: &Registry, name: &str, save: bool) -> Result<Value> {
+    let mut bytes = Vec::new();
+    io::stdin().take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("manager request exceeds 1 MiB".into());
+    }
+    let patch: Patch = serde_json::from_slice(&bytes)?;
+    let directory = super::product::selected(r, name)?;
+    let _metadata = r.metadata_lock()?;
+    let (config, mut reply) = prepare(&directory, patch)?;
+    if save {
+        r.save(&directory, &config)?;
+        reply["revision"] = revision(&directory)?.into();
+        reply["config"] = serde_json::to_value(config)?;
+    }
+    Ok(reply)
+}

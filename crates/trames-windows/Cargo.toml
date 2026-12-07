@@ -21,4 +21,13 @@ trames-session = { path = "../../runtime/crates/trames-session", features = ["gu
 trames-linux = { path = "../../runtime/crates/trames-linux", features = ["guest-amd64"] }
 trames-vfs = { path = "../../runtime/crates/trames-vfs", features = ["guest-amd64"] }
 trames-shared = { path = "../../runtime/crates/trames-shared" }
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_Security"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_Networking_WinSock"] }
+
+trames-distro = { path = "../../runtime/crates/trames-distro", features = ["guest-amd64"] }
+trames-platform = { path = "../../runtime/crates/trames-platform" }
+trames-host = { path = "../../runtime/crates/trames-host", features = ["guest-amd64"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+trames-memory = { path = "../../runtime/crates/trames-memory" }
+trames-wayland = { path = "../../runtime/crates/trames-wayland" }
+sha2 = "=0.10.9"
