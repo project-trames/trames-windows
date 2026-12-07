@@ -128,3 +128,5 @@ trames env config set alpine resources.cpus 4
 `env config set` 接受 JSON 值或普通字符串；使用 `--revision HASH` 防止覆盖其他编辑者
 的修改。预览、验证、原子保存与 WinUI 共用同一实现；修改在下次启动环境时生效。
 `trames env --help`、`trames env exec --help` 和 `trames env config --help` 可离线查看。
+
+CLI 收尾与系统控制台验收：[验证记录](docs/validation/win32-cli-completion-20261207.md)。

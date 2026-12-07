@@ -1,0 +1,32 @@
+{
+  "files_verified": 73,
+  "sources": {
+    "runtime": "79496c843bc279fd50df5a52170110bc2288e5ed",
+    "windows": "4d8c876d07d720c661cc71fb084bad4411bc5b6e"
+  },
+  "cli_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+  "final_cli_check_markers": 20,
+  "native_console_assertions": 5,
+  "original_regressions": [
+    "manager",
+    "resident"
+  ],
+  "gpu_info": {
+    "NVIDIA": {
+      "Pass": 22,
+      "NotSupported": 1
+    },
+    "Intel": {
+      "Pass": 22,
+      "NotSupported": 1
+    }
+  },
+  "regular_environments": [
+    {
+      "running": false,
+      "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c",
+      "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd",
+      "name": "alpine-native"
+    }
+  ]
+}

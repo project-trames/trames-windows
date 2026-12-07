@@ -1,0 +1,137 @@
+{
+  "scope": "Public configuration and existing Runtime terminal/exec transport; no additional terminal emulator",
+  "sources": {
+    "runtime": {
+      "old": "ad1db1ef609c8519a052445c56f884537621cb8f",
+      "revision": "79496c843bc279fd50df5a52170110bc2288e5ed",
+      "sha256": {
+        "crates/trames-host/src/exec.rs": "7525d6930d28760b891cdbc5fd8d2e5b4ebbb2041e3681f889aeaf2f415050dc",
+        "crates/trames-platform/src/windows/local_net.rs": "f91d55d546add0776541cdb7f5fc159036c406033bbb989f83adf567f4b1f62f",
+        "docs/validation/exec-early-exit-20261207.md": "d8a9867472533e5e1d4f2300811723a86b1ed82bb06c850f05f2227c22c36b34"
+      }
+    },
+    "windows": {
+      "old": "b5ed8fa0e16a8e2322ad6157683410c1eaed683a",
+      "revision": "4d8c876d07d720c661cc71fb084bad4411bc5b6e",
+      "sha256": {
+        "README.md": "b106fe1650a5e9ba6177f3575096f2168f0e26253707adfbc1d764a3752606c3",
+        "crates/trames-windows/src/args.rs": "b2c84ccc70ea43dc082087e17edf41ecb088630148f6fd027bb52d26bdb5c4db",
+        "crates/trames-windows/src/console/mod.rs": "4839ce9ec4d2997e259a3ef70921f55a809e54b85036336a8265ef7966fd2a12",
+        "crates/trames-windows/src/exec.rs": "670c45805eaeb5e0704c87c5d736b37ab537881c62620ab8382b63ca7c74adfc",
+        "crates/trames-windows/src/main.rs": "bb673b179a69c8bb15e385a556ebac28143843d1b9a305022c07429d7ee94279",
+        "crates/trames-windows/src/manager.rs": "4d87ac99558ae2bf3df7190640176b2602e4ab527e206d872ab898043b83021c",
+        "crates/trames-windows/src/product.rs": "dff47ab83649cd79d4d943743b6a4b46ba586ffd495c0d78a5bb3cdfa6d6f0eb",
+        "crates/trames-windows/tests/cli.rs": "95760f2d926f104c6a3882d8df27ef42308e10bc221e80a46f4593fb0df200a9",
+        "runtime-version.json": "fee3fd91e3e6e3274e52a980686c82fd25ffb8a35cfcfe90e6b51afeaecf1458",
+        "tests/cli_console.py": "5ccf3d8a71a04be43604d7af46d290e5ab3843d64bdb7d8df94f3cd4851355b5",
+        "tests/cli_finish.py": "64f2f63650ea71aa5ccbbdb388f11404194f772f45f80d510d563efb3b4b048e"
+      }
+    }
+  },
+  "audit": {
+    "files_verified": 73,
+    "sources": {
+      "runtime": "79496c843bc279fd50df5a52170110bc2288e5ed",
+      "windows": "4d8c876d07d720c661cc71fb084bad4411bc5b6e"
+    },
+    "cli_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+    "final_cli_check_markers": 20,
+    "native_console_assertions": 5,
+    "original_regressions": [
+      "manager",
+      "resident"
+    ],
+    "gpu_info": {
+      "NVIDIA": {
+        "Pass": 22,
+        "NotSupported": 1
+      },
+      "Intel": {
+        "Pass": 22,
+        "NotSupported": 1
+      }
+    },
+    "regular_environments": [
+      {
+        "running": false,
+        "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c",
+        "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd",
+        "name": "alpine-native"
+      }
+    ]
+  },
+  "final": {
+    "runner_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+    "checks": 20,
+    "checks_passed": [
+      "create custom rootfs",
+      "public config preview/save/types/immutable fields/stale revision",
+      "resident start",
+      "separate Unicode stdout/stderr and exit status",
+      "1 MiB binary stdin including NUL/Ctrl+C and EOF",
+      "exit cancels pending stdin read without pipe EOF",
+      "early exit preserves status with queued stdin",
+      "literal argv/environment and guest cwd",
+      "ENOENT maps to shell status 127",
+      "explicit existing guest PTY",
+      "shell stdin/EOF and exit 23",
+      "three concurrent exec sessions",
+      "automatic guest PTY receives native viewport",
+      "native Unicode key records reach guest shell",
+      "native viewport resize reaches existing guest PTY/SIGWINCH",
+      "native Ctrl+C reaches guest foreground process",
+      "native console modes restored after pending input cancellation",
+      "owned Windows system console acceptance",
+      "cold config save while resident runs",
+      "stop/sync/restart persistence"
+    ],
+    "native_console": {
+      "passed": [
+        "automatic guest PTY receives native viewport",
+        "native Unicode key records reach guest shell",
+        "native viewport resize reaches existing guest PTY/SIGWINCH",
+        "native Ctrl+C reaches guest foreground process",
+        "native console modes restored after pending input cancellation"
+      ]
+    },
+    "original_regressions": [
+      "manager",
+      "resident"
+    ],
+    "complete": true
+  },
+  "deployment": {
+    "updated_utc": "2026-12-07T12:08:55.434033+00:00",
+    "product": "4d8c876d07d720c661cc71fb084bad4411bc5b6e",
+    "runtime": "79496c843bc279fd50df5a52170110bc2288e5ed",
+    "frontend": "81b982ebc9b3f3ed7c22bdbe23601ea322f68b14",
+    "cli_sha256": "637ed1021e125b0480a4525b2f7e7f19e056eba8f276c0ac0868bd260f13d886",
+    "old_cli_sha256": "90cc7483b1a7d9178156bafbfc98f4e747c9dd32188645144977b1fbcbf3badd",
+    "icd_sha256": {
+      "amd64/musl/libtrames_vulkan_icd.so": "6e9a6f56f603e7872fea171d04266bf85ed4b34b06eebb4ef9ef3a112f505b06",
+      "amd64/glibc/libtrames_vulkan_icd.so": "37076372631e4a39d0494d77710dae47f0ddf89e18c6ab380eefcefc4b60b29c"
+    },
+    "preserved_baseline": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\compat-binaries\\cli-finish-20261207",
+    "--version": "trames-windows 0.1.0",
+    "doctor": "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile",
+    "regular_environments": [
+      {
+        "running": false,
+        "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c",
+        "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd",
+        "name": "alpine-native"
+      }
+    ],
+    "trames_win_gpu.dll": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9",
+    "Trames.WinUI.dll": "a590cd0fa66b5e24d7ec75b3bfade97a51b5e504d16bbcc07835a89fee7e7a77",
+    "deployed_shell_smoke": {
+      "exit": 37,
+      "stdout": "deployed-stdin\n",
+      "private_registry": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\cli-finish-final\\registry"
+    }
+  },
+  "archive": {
+    "sha256": "dd78f8a400e633494ff792b034511acd7cda9a3d55a42e458b00b6e1d1d48034",
+    "bytes": 69787
+  }
+}
