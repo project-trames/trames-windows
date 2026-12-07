@@ -87,5 +87,7 @@ stdout、stderr、退出状态、耗时和二进制 SHA-256，每个命令有 30
 [完整 Runtime Session](docs/validation/whpx-runtime-session-20261207.md)、
 [多核 partition](docs/validation/whpx-shared-partition-20261207.md)、
 [最初硬件验收](docs/validation/whpx-amd64-20261206.md)。
+[gVisor 与双显卡 Vulkan CTS](docs/validation/win32-gvisor-vulkan-cts-20261207.md)
+记录固定选择、未通过项、原始 XML/QPA 和 WHPX 对齐修复。
 Apple/Linux 构建检查不能代替 WHPX 真机验收。项目按 GPL-3.0-or-later 发布；
 原生契约参见 Microsoft [WHP 文档](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/hypervisor-platform)。

@@ -32,6 +32,9 @@ completed results only when executable/rootfs/test hashes and execution settings
 match; it copies their original XML/logs and records their provenance. `--resume`
 requires an identical plan. Neither option turns a missing result into a pass.
 The original 1,800-second allowance for `MmapEternalTest.PageTableLeak` is retained.
+`--memory-mib` records an explicit guest budget. `ReadvTestNoFixture.TruncatedAtMax`
+allocates over 2 GiB and requires a larger fixture; retain its original result
+when retrying with, for example, `--memory-mib 4096 --timeout 120`.
 
 Compare complete selections with Runtime's original `tests/gvisor/compare.py`.
 Native failures/skips are outside the Linux-passing denominator. A matching ELF

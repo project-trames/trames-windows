@@ -27,10 +27,13 @@ def main():
     parser.add_argument('--suites')
     parser.add_argument('--case-filter', help='Colon-separated original case-name patterns')
     parser.add_argument('--timeout', type=float, default=20)
+    parser.add_argument('--memory-mib', type=int, default=2048)
     parser.add_argument('--chunk-size', type=int, default=50)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--reuse', type=Path, help='Reuse completed matching input/fixture results from a prior run')
     args = parser.parse_args()
+    if args.memory_mib < 64 or args.timeout <= 0 or args.chunk_size < 1:
+        parser.error('positive timeout/chunk size and at least 64 MiB guest memory required')
     if os.name != 'nt' or platform.machine().lower() not in ('amd64', 'x86_64'):
         parser.error('requires native AMD64 Windows')
     for name in ('exe', 'inputs', 'rootfs', 'output'):
@@ -58,7 +61,7 @@ def main():
     logs.mkdir(exist_ok=args.resume)
     plan = dict(platform='whpx', runner_sha256=digest(args.exe),
                 harness_sha256=digest(Path(__file__)), rootfs_sha256=digest(args.rootfs),
-                upstream=integrity['upstream'], suites=suites, cpus=4, memory_mib=2048,
+                upstream=integrity['upstream'], suites=suites, cpus=4, memory_mib=args.memory_mib,
                 chunk_size=args.chunk_size, timeout=args.timeout, test_on_gvisor=False,
                 isolation='fresh private registry; guest netns loopback only; host interop denied',
                 fixture_limits=['host_pty has no redirected native PTY fixture',
@@ -107,7 +110,7 @@ def main():
         seed.mkdir()
         capabilities = ('clipboard', 'files', 'host_cli', 'host_exec', 'host_ui', 'mounts', 'ports')
         config = ('version=1\ndefault_environment="gvisor"\n'
-                  '[defaults.resources]\ncpus=4\nmemory="2048MiB"\n'
+                  f'[defaults.resources]\ncpus=4\nmemory="{args.memory_mib}MiB"\n'
                   '[defaults.components]\nvulkan=false\n'
                   '[defaults.display]\nwindows=false\n')
         for capability in capabilities:

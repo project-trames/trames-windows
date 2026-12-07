@@ -1,0 +1,1670 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-07",
+  "status": "complete_with_nonpassing_results",
+  "code_fix": "f4bb7e04ce7fe8c8e53f39dbd00be68223ad4601",
+  "runtime_pin": "cb53227e485302f510c217552559f0e20683fece",
+  "evidence": {
+    "file": "win32-gvisor-vulkan-cts-20261207/evidence.tgz",
+    "sha256": "0cef3f0a65c936d6568eb4286a81d1c24958fef3fcb31d6f2eeb73a832baea1b",
+    "bytes": 2097021,
+    "verified_files": 3298
+  },
+  "gvisor": {
+    "cases": 14606,
+    "counts": {
+      "passed": 13971,
+      "not_applicable_guest_abi": 4,
+      "skipped": 610,
+      "timeout": 13,
+      "failed": 7,
+      "no_result": 1
+    },
+    "xml_supported_cases": 14592,
+    "reused_cases": 1048,
+    "groups": 260,
+    "runner_sha256": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+    "native_passing_nonpasses": [
+      {
+        "suite": "32bit",
+        "case": "Syscall32Bit.Int80",
+        "status": "not_applicable_guest_abi",
+        "messages": [
+          "LP64 guest; upstream 32BIT:FALSE branch has no assertion"
+        ]
+      },
+      {
+        "suite": "32bit",
+        "case": "Syscall32Bit.Sysenter",
+        "status": "not_applicable_guest_abi",
+        "messages": [
+          "LP64 guest; upstream 32BIT:FALSE branch has no assertion"
+        ]
+      },
+      {
+        "suite": "32bit",
+        "case": "Syscall32Bit.Syscall",
+        "status": "not_applicable_guest_abi",
+        "messages": [
+          "LP64 guest; upstream 32BIT:FALSE branch has no assertion"
+        ]
+      },
+      {
+        "suite": "32bit",
+        "case": "Call32Bit.Disallowed",
+        "status": "not_applicable_guest_abi",
+        "messages": [
+          "LP64 guest; upstream 32BIT:FALSE branch has no assertion"
+        ]
+      },
+      {
+        "suite": "exceptions",
+        "case": "ExceptionTest.AlignmentCheck",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/exceptions.cc:340\nPlatformSupportAlignmentCheck() != PlatformSupport::Allowed\n"
+        ]
+      },
+      {
+        "suite": "mmap_eternal",
+        "case": "MmapEternalTest.PageTableLeak",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "readv",
+        "case": "ReadvTestNoFixture.TruncatedAtMax",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "socket_netlink_netfilter",
+        "case": "NetlinkNetfilterTest.DestroyNonexistentTable",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_netlink_netfilter.cc:923\nversion.major < 6 || (version.major == 6 && version.minor < 5)\n"
+        ]
+      },
+      {
+        "suite": "socket_netlink_netfilter",
+        "case": "NetlinkNetfilterTest.DestroyNonexistentChain",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_netlink_netfilter.cc:3127\nversion.major < 6 || (version.major == 6 && version.minor < 5)\n"
+        ]
+      },
+      {
+        "suite": "time",
+        "case": "TimeTest.VsyscallTime_Succeeds",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/time.cc:44\n!ASSERT_NO_ERRNO_AND_VALUE(IsVsyscallEnabled())\n"
+        ]
+      },
+      {
+        "suite": "time",
+        "case": "TimeTest.VsyscallGettimeofday_Succeeds",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/time.cc:81\n!ASSERT_NO_ERRNO_AND_VALUE(IsVsyscallEnabled())\n"
+        ]
+      },
+      {
+        "suite": "time",
+        "case": "TimeTest.VsyscallGettimeofday_InvalidAddressSIGSEGV",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/time.cc:103\n!ASSERT_NO_ERRNO_AND_VALUE(IsVsyscallEnabled())\n"
+        ]
+      },
+      {
+        "suite": "uidgid",
+        "case": "UidGidRootTest.SetresuidNoopKeepsFilesystemIDs",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/uidgid.cc:550\nversion.major < 6 || (version.major == 6 && version.minor < 3)\n"
+        ]
+      },
+      {
+        "suite": "process_vm_read_write",
+        "case": "ProcessVMTests/ProcessVMTest.TestWritevSubProcess/LargeBuffer",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "host_pty",
+        "case": "HostPtyTest.Termios2",
+        "status": "failed",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/host_pty.cc:68\nExpected: (fd_str) != (nullptr), actual: NULL vs (nullptr)\nTEST_HOST_PTY_FD environment variable not set\n"
+        ]
+      },
+      {
+        "suite": "host_pty",
+        "case": "HostPtyTest.SigwinchOnWindowSizeChange",
+        "status": "failed",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/host_pty.cc:103\nExpected: (fd_str) != (nullptr), actual: NULL vs (nullptr)\nTEST_HOST_PTY_FD environment variable not set\n"
+        ]
+      },
+      {
+        "suite": "socket_bind_to_device_distribution",
+        "case": "BindToDeviceTest/BindToDeviceDistributionTest.Tcp/0",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "exec_binary",
+        "case": "ElfTest.ProcessVMReadExecuteOnlyBinary",
+        "status": "failed",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/exec_binary.cc:1483\nExpected equality of these values:\n  read_after_exec(readable.path())\n    Which is: -22\n  8\n"
+        ]
+      },
+      {
+        "suite": "seccomp",
+        "case": "SeccompTest.SeccompAppliesToVsyscall",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/seccomp.cc:330\n!ASSERT_NO_ERRNO_AND_VALUE(IsVsyscallEnabled())\n"
+        ]
+      },
+      {
+        "suite": "seccomp",
+        "case": "SeccompTest.RetKillVsyscallCausesDeathBySIGSYS",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/seccomp.cc:361\n!ASSERT_NO_ERRNO_AND_VALUE(IsVsyscallEnabled())\n"
+        ]
+      },
+      {
+        "suite": "socket_data_transfer_stress",
+        "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/0",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "socket_data_transfer_stress",
+        "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/1",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "socket_data_transfer_stress",
+        "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/2",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "socket_ipv6_udp_unbound_external_networking",
+        "case": "IPv6UDPUnboundSockets/IPv6UDPUnboundExternalNetworkingSocketTest.AddV4MembershipToV6Socket/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv6_udp_unbound_external_networking.cc:81\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv6_udp_unbound_external_networking",
+        "case": "IPv6UDPUnboundSockets/IPv6UDPUnboundExternalNetworkingSocketTest.AddV4MembershipToV6Socket/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv6_udp_unbound_external_networking.cc:81\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv6_udp_unbound_external_networking",
+        "case": "IPv6UDPUnboundSockets/IPv6UDPUnboundExternalNetworkingSocketTest.TestIPv6MulticastIf/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv6_udp_unbound_external_networking.cc:81\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv6_udp_unbound_external_networking",
+        "case": "IPv6UDPUnboundSockets/IPv6UDPUnboundExternalNetworkingSocketTest.TestIPv6MulticastIf/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv6_udp_unbound_external_networking.cc:81\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "vdso",
+        "case": "VvarTest.WriteVvar",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/vdso.cc:41\nit == maps.end()\n"
+        ]
+      },
+      {
+        "suite": "fallocate",
+        "case": "AllocateTest.FallocateKeepSize",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/fallocate.cc:143\nFALLOC_FL_KEEP_SIZE not supported by underlying filesystem\n"
+        ]
+      },
+      {
+        "suite": "proc",
+        "case": "ProcPidStatTest.ReapedTaskNeverReportsPIDZero",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "proc",
+        "case": "ProcTask.ProcRootNeverListsZeroTID",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "rseq",
+        "case": "RseqTest.MembarrierResetsCpuIdStart",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/rseq.cc:204\n(cmds & MEMBARRIER_CMD_PRIVATE_EXPEDITED_RSEQ) == 0\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastReceivedOnExpectedPort/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastReceivedOnExpectedPort/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastReceivedOnExpectedAddresses/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastReceivedOnExpectedAddresses/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastSendRecvOnSocketBoundToBroadcast/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastSendRecvOnSocketBoundToBroadcast/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastSendRecvOnSocketBoundToAny/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.UDPBroadcastSendRecvOnSocketBoundToAny/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendBroadcast/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendBroadcast/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendUnicastOnUnbound/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendUnicastOnUnbound/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelfNoGroup/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelfNoGroup/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelf/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelf/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelfLoopOff/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSelfLoopOff/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastNoGroup/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastNoGroup/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticast/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticast/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSenderNoLoop/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastSenderNoLoop/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastReceiverNoLoop/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastReceiverNoLoop/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToAny/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToAny/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToMulticastAddress/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToMulticastAddress/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToAnyAndMulticastAddress/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.TestSendMulticastToTwoBoundToAnyAndMulticastAddress/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackFromAddr/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackFromAddr/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackIfNicAndAddr/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackIfNicAndAddr/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackBindToOneIfSetMcastIfToAnother/0",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_ipv4_udp_unbound_external_networking",
+        "case": "IPv4UDPUnboundSockets/IPv4UDPUnboundExternalNetworkingSocketTest.IpMulticastLoopbackBindToOneIfSetMcastIfToAnother/1",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/socket_ipv4_udp_unbound_external_networking.cc:84\n eth_if_.has_value()=false lo_if_.has_value()=true\n"
+        ]
+      },
+      {
+        "suite": "socket_unix_pair",
+        "case": "UnixSocketPeerCredRaceTest.SendCredsRacesWithPeerReap",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "processes",
+        "case": "Processes.ThousandsOfThreads",
+        "status": "timeout",
+        "messages": []
+      },
+      {
+        "suite": "posix_acl",
+        "case": "All/PosixACLTest.SetACLEmpty/Tmpfs",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/posix_acl.cc:974\nversion.major < 6 || (version.major == 6 && version.minor < 2)\n"
+        ]
+      },
+      {
+        "suite": "posix_acl",
+        "case": "All/PosixACLTest.SetACLEmpty/OverlayUpper",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/posix_acl.cc:974\nversion.major < 6 || (version.major == 6 && version.minor < 2)\n"
+        ]
+      },
+      {
+        "suite": "posix_acl",
+        "case": "All/PosixACLTest.SetACLEmpty/OverlayLower",
+        "status": "skipped",
+        "messages": [
+          "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/posix_acl.cc:974\nversion.major < 6 || (version.major == 6 && version.minor < 2)\n"
+        ]
+      }
+    ]
+  },
+  "native_reference": {
+    "schema_version": 1,
+    "cases": 14606,
+    "native_counts": {
+      "passed": 13764,
+      "failed": 75,
+      "skipped": 761,
+      "no_result": 2,
+      "timeout": 4
+    },
+    "trames_counts": {
+      "passed": 13971,
+      "not_applicable_guest_abi": 4,
+      "skipped": 610,
+      "timeout": 13,
+      "failed": 7,
+      "no_result": 1
+    },
+    "native_passed_cases": 13764,
+    "outcomes_on_native_passed": {
+      "passed": 13689,
+      "not_applicable_guest_abi": 4,
+      "skipped": 57,
+      "timeout": 11,
+      "failed": 3
+    },
+    "strict_pass_fraction": 0.9945510026155188
+  },
+  "native_reference_limits": [
+    "Historical native peer-fixture hash absent",
+    "Windows harness has no redirected native PTY",
+    "External UDP interface fixtures absent",
+    "LP64 guest 32-bit no-op guards classified ABI N/A"
+  ],
+  "release_rechecks": {
+    "gvisor-whpx-alignment": {
+      "cases": 38,
+      "counts": {
+        "passed": 37,
+        "skipped": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20,
+      "rows": [
+        {
+          "case": "ClockNanosleepProcessTest.SleepFiveSeconds",
+          "status": "passed",
+          "messages": [],
+          "seconds": 5.078,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.InvalidValues/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.InvalidValues/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.SleepOneSecond/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 1.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.SleepOneSecond/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 1.001,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.InterruptedNanosleep/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 1.001,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.InterruptedNanosleep/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 1.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.UninterruptedNanosleep/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.01,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.UninterruptedNanosleep/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.01,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.SleepUntil/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/WallClockNanosleepTest.SleepUntil/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.0,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/RelativeNanosleepTest.SleepsRequestedDurationAcrossSave/CLOCK_REALTIME",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.001,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/RelativeNanosleepTest.SleepsRequestedDurationAcrossSave/CLOCK_MONOTONIC",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.001,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "Sleepers/RelativeNanosleepTest.SleepsRequestedDurationAcrossSave/CLOCK_BOOTTIME",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.001,
+          "suite": "clock_nanosleep",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "ExceptionTest.Halt",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.011,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.DivideByZero",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.007,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.X87DivideByZeroMasked",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.X87DivideByZeroUnmasked",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.005,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.X87StatusClobber",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.006,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.SSEDivideByZeroMasked",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.SSEDivideByZeroUnmasked",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.005,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.SSEStatusClobber",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.IOAccessFault",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.036,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.Alignment",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.AlignmentHalt",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.005,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.AlignmentCheck",
+          "status": "skipped",
+          "messages": [
+            "/Users/main/dev/trames/target/amd64-research/gvisor-amd64/source/test/syscalls/linux/exceptions.cc:340\nPlatformSupportAlignmentCheck() != PlatformSupport::Allowed\n"
+          ],
+          "seconds": 0.0,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.Int3Normal",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.005,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ExceptionTest.Int3Compact",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.005,
+          "suite": "exceptions",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "FPSigTest.Fork",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.004,
+          "suite": "fpsig_fork",
+          "code": 0,
+          "log_stem": "chunk-000002"
+        },
+        {
+          "case": "FPSigTest.ForkWithZeroMxcsr",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.004,
+          "suite": "fpsig_fork",
+          "code": 0,
+          "log_stem": "chunk-000002"
+        },
+        {
+          "case": "FPSigTest.StateInFrame",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.001,
+          "suite": "fpsig_mut",
+          "code": 0,
+          "log_stem": "chunk-000003"
+        },
+        {
+          "case": "FPSigTest.NestedSignals",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.0,
+          "suite": "fpsig_nested",
+          "code": 0,
+          "log_stem": "chunk-000004"
+        },
+        {
+          "case": "FPStateTest.PreservedAcrossStops",
+          "status": "passed",
+          "messages": [],
+          "seconds": 3.049,
+          "suite": "fpstate_stop",
+          "code": 0,
+          "log_stem": "chunk-000005"
+        },
+        {
+          "case": "SigIretTest.CheckRcxR11",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.506,
+          "suite": "sigreturn",
+          "code": 0,
+          "log_stem": "chunk-000006"
+        },
+        {
+          "case": "SigIretTest.BadHandler",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.004,
+          "suite": "sigreturn",
+          "code": 0,
+          "log_stem": "chunk-000006"
+        },
+        {
+          "case": "SysretTest.JustDetach",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.006,
+          "suite": "sysret",
+          "code": 0,
+          "log_stem": "chunk-000007"
+        },
+        {
+          "case": "SysretTest.BadRip",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.007,
+          "suite": "sysret",
+          "code": 0,
+          "log_stem": "chunk-000007"
+        },
+        {
+          "case": "SysretTest.BadRsp",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.006,
+          "suite": "sysret",
+          "code": 0,
+          "log_stem": "chunk-000007"
+        }
+      ]
+    },
+    "gvisor-whpx-eternal-release": {
+      "cases": 1,
+      "counts": {
+        "passed": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20,
+      "rows": [
+        {
+          "case": "MmapEternalTest.PageTableLeak",
+          "status": "passed",
+          "messages": [],
+          "seconds": 346.266,
+          "suite": "mmap_eternal",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        }
+      ]
+    },
+    "gvisor-whpx-release-retry": {
+      "cases": 9,
+      "counts": {
+        "passed": 8,
+        "timeout": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20,
+      "rows": [
+        {
+          "case": "ElfTest.ProcessVMReadExecuteOnlyBinary",
+          "status": "passed",
+          "messages": [],
+          "seconds": 0.018,
+          "suite": "exec_binary",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        },
+        {
+          "case": "ProcPidStatTest.ReapedTaskNeverReportsPIDZero",
+          "status": "passed",
+          "messages": [],
+          "seconds": 8.075,
+          "suite": "proc",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "ProcTask.ProcRootNeverListsZeroTID",
+          "status": "passed",
+          "messages": [],
+          "seconds": 6.906,
+          "suite": "proc",
+          "code": 0,
+          "log_stem": "chunk-000001"
+        },
+        {
+          "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 8.695,
+          "suite": "socket_data_transfer_stress",
+          "code": 0,
+          "log_stem": "chunk-000002"
+        },
+        {
+          "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/1",
+          "status": "passed",
+          "messages": [],
+          "seconds": 11.271,
+          "suite": "socket_data_transfer_stress",
+          "code": 0,
+          "log_stem": "chunk-000002"
+        },
+        {
+          "case": "AllConnectedSockets/DataTransferStressTest.BigDataTransfer/2",
+          "status": "passed",
+          "messages": [],
+          "seconds": 11.202,
+          "suite": "socket_data_transfer_stress",
+          "code": 0,
+          "log_stem": "chunk-000002"
+        },
+        {
+          "case": "BindToDeviceTest/BindToDeviceDistributionTest.Tcp/0",
+          "status": "passed",
+          "messages": [],
+          "seconds": 2.277,
+          "suite": "socket_bind_to_device_distribution",
+          "code": 0,
+          "log_stem": "chunk-000003"
+        },
+        {
+          "suite": "socket_unix_pair",
+          "case": "UnixSocketPeerCredRaceTest.SendCredsRacesWithPeerReap",
+          "status": "timeout",
+          "messages": [],
+          "code": 1,
+          "seconds": 20.469643599935807,
+          "log_stem": "chunk-000004"
+        },
+        {
+          "case": "Processes.ThousandsOfThreads",
+          "status": "passed",
+          "messages": [],
+          "seconds": 19.016,
+          "suite": "processes",
+          "code": 0,
+          "log_stem": "chunk-000005"
+        }
+      ]
+    },
+    "gvisor-whpx-readv-release": {
+      "cases": 1,
+      "counts": {
+        "timeout": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 4096,
+      "timeout": 120.0,
+      "rows": [
+        {
+          "suite": "readv",
+          "case": "ReadvTestNoFixture.TruncatedAtMax",
+          "status": "timeout",
+          "messages": [],
+          "code": 1,
+          "seconds": 121.33095630002208,
+          "log_stem": "chunk-000000"
+        }
+      ]
+    },
+    "gvisor-whpx-processvm-release": {
+      "cases": 1,
+      "counts": {
+        "passed": 1
+      },
+      "runner_sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "memory_mib": 2048,
+      "timeout": 20,
+      "rows": [
+        {
+          "case": "ProcessVMTests/ProcessVMTest.TestWritevSubProcess/LargeBuffer",
+          "status": "passed",
+          "messages": [],
+          "seconds": 17.3,
+          "suite": "process_vm_read_write",
+          "code": 0,
+          "log_stem": "chunk-000000"
+        }
+      ]
+    }
+  },
+  "cts": {
+    "NVIDIA": {
+      "cases": 1601,
+      "counts": {
+        "Pass": 1380,
+        "NotSupported": 201,
+        "ResourceError": 17,
+        "Timeout": 1,
+        "Fail": 2
+      },
+      "qpa_supported_cases": 1601,
+      "runner_sha256": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+      "cts_binary_sha256": "5c1b468821a69dbb172043189553aaf7f77e2618e331a5e9e3ffdb50a1242f9c",
+      "nonpassing": [
+        {
+          "case": "dEQP-VK.synchronization.basic.binary_semaphore.chain",
+          "status": "ResourceError",
+          "message": "vk.createFence(device, &fci, nullptr, &fence): VK_ERROR_OUT_OF_HOST_MEMORY at vktSynchronizationBasicSemaphoreTests.cpp:269"
+        },
+        {
+          "case": "dEQP-VK.multiview.dynamic_rendering.index.vertex_shader.no_queries.8_1_1_8",
+          "status": "Timeout",
+          "message": "CTS terminated the active case"
+        },
+        {
+          "case": "dEQP-VK.api.command_buffers.pool_reset_reuse",
+          "status": "Fail",
+          "message": "vk.resetCommandPool(vkDevice, *cmdPool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT): VK_ERROR_UNKNOWN at vktApiCommandBuffersTests.cpp:546"
+        },
+        {
+          "case": "dEQP-VK.api.command_buffers.recording_to_invalid",
+          "status": "Fail",
+          "message": "vk.resetCommandBuffer(*cmdBuffer, 0u): VK_ERROR_UNKNOWN at vktApiCommandBuffersTests.cpp:4492"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.buffer_view_storage_r8g8b8a8_unorm",
+          "status": "ResourceError",
+          "message": "vk.createBufferView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:284"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.buffer_view_uniform_r8g8b8a8_unorm",
+          "status": "ResourceError",
+          "message": "vk.createBufferView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:284"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.command_buffer_primary",
+          "status": "ResourceError",
+          "message": "vk.allocateCommandBuffers(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:104"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.command_buffer_secondary",
+          "status": "ResourceError",
+          "message": "vk.allocateCommandBuffers(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:104"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.compute_pipeline",
+          "status": "ResourceError",
+          "message": "vk.createComputePipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:46"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.descriptor_set",
+          "status": "ResourceError",
+          "message": "vk.allocateDescriptorSets(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:128"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.framebuffer",
+          "status": "ResourceError",
+          "message": "vk.createFramebuffer(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:382"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.graphics_pipeline",
+          "status": "ResourceError",
+          "message": "result: VK_ERROR_OUT_OF_HOST_MEMORY at vktApiObjectManagementTests.cpp:1991"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_1d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_1d_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_2d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_2d_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_3d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_cube",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_cube_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.pipeline_layout_single",
+          "status": "ResourceError",
+          "message": "vk.createPipelineLayout(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:487"
+        }
+      ]
+    },
+    "Intel": {
+      "cases": 1601,
+      "counts": {
+        "Pass": 1104,
+        "NotSupported": 462,
+        "ResourceError": 17,
+        "Fail": 18
+      },
+      "qpa_supported_cases": 1601,
+      "runner_sha256": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+      "cts_binary_sha256": "5c1b468821a69dbb172043189553aaf7f77e2618e331a5e9e3ffdb50a1242f9c",
+      "nonpassing": [
+        {
+          "case": "dEQP-VK.synchronization.basic.binary_semaphore.chain",
+          "status": "ResourceError",
+          "message": "vk.createFence(device, &fci, nullptr, &fence): VK_ERROR_OUT_OF_HOST_MEMORY at vktSynchronizationBasicSemaphoreTests.cpp:269"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.15",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.15_15_15_15",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.1_2_4_8",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.1_2_4_8_16_32",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.5_10_5_10",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.8",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.8_1_1_8",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.multisample_resolve.no_queries.max_multi_view_view_count",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.15",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.15_15_15_15",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.1_2_4_8_16_32",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.5_10_5_10",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.8",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.8_1_1_8",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.multiview.renderpass2.multisample_resolve.no_queries.max_multi_view_view_count",
+          "status": "Fail",
+          "message": "Fail"
+        },
+        {
+          "case": "dEQP-VK.api.command_buffers.many_indirect_draws_on_secondary",
+          "status": "Fail",
+          "message": "Unexpected color in result buffer; check log for details"
+        },
+        {
+          "case": "dEQP-VK.api.command_buffers.pool_reset_reuse",
+          "status": "Fail",
+          "message": "vk.resetCommandPool(vkDevice, *cmdPool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT): VK_ERROR_UNKNOWN at vktApiCommandBuffersTests.cpp:546"
+        },
+        {
+          "case": "dEQP-VK.api.command_buffers.recording_to_invalid",
+          "status": "Fail",
+          "message": "vk.resetCommandBuffer(*cmdBuffer, 0u): VK_ERROR_UNKNOWN at vktApiCommandBuffersTests.cpp:4492"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.buffer_view_storage_r8g8b8a8_unorm",
+          "status": "ResourceError",
+          "message": "vk.createBufferView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:284"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.buffer_view_uniform_r8g8b8a8_unorm",
+          "status": "ResourceError",
+          "message": "vk.createBufferView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:284"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.command_buffer_primary",
+          "status": "ResourceError",
+          "message": "vk.allocateCommandBuffers(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:104"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.command_buffer_secondary",
+          "status": "ResourceError",
+          "message": "vk.allocateCommandBuffers(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:104"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.compute_pipeline",
+          "status": "ResourceError",
+          "message": "vk.createComputePipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:46"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.descriptor_set",
+          "status": "ResourceError",
+          "message": "vk.allocateDescriptorSets(device, pAllocateInfo, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtil.cpp:128"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.framebuffer",
+          "status": "ResourceError",
+          "message": "vk.createFramebuffer(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:382"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.graphics_pipeline",
+          "status": "ResourceError",
+          "message": "result: VK_ERROR_OUT_OF_HOST_MEMORY at vktApiObjectManagementTests.cpp:1991"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_1d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_1d_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_2d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_2d_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_3d",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_cube",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.image_view_cube_arr",
+          "status": "ResourceError",
+          "message": "vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:424"
+        },
+        {
+          "case": "dEQP-VK.api.object_management.max_concurrent.pipeline_layout_single",
+          "status": "ResourceError",
+          "message": "vk.createPipelineLayout(device, pCreateInfo, pAllocator, &object): VK_ERROR_OUT_OF_HOST_MEMORY at vkRefUtilImpl.inl:487"
+        }
+      ]
+    }
+  },
+  "postfix_vulkan_info": {
+    "runner_sha256": "7b01c96cbebd4752c101c970e613929e25c12cc488d22750cde2d56f554406b9",
+    "exit": 0,
+    "counts": {
+      "Pass": 22,
+      "NotSupported": 1
+    },
+    "cases": [
+      {
+        "case": "dEQP-VK.info.build",
+        "status": "Pass",
+        "message": "Not validated"
+      },
+      {
+        "case": "dEQP-VK.info.device",
+        "status": "Pass",
+        "message": "Not validated"
+      },
+      {
+        "case": "dEQP-VK.info.device_extension_dependencies",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.device_extension_supported",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.device_extensions",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.device_features",
+        "status": "Pass",
+        "message": "Query succeeded"
+      },
+      {
+        "case": "dEQP-VK.info.device_group_peer_memory_features",
+        "status": "NotSupported",
+        "message": "Need a device group with at least 2 physical devices at vktApiFeatureInfo.cpp:3509"
+      },
+      {
+        "case": "dEQP-VK.info.device_layers",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.device_mandatory_features",
+        "status": "Pass",
+        "message": "Passed"
+      },
+      {
+        "case": "dEQP-VK.info.device_memory_budget",
+        "status": "Pass",
+        "message": "Querying memory budget properties succeeded"
+      },
+      {
+        "case": "dEQP-VK.info.device_memory_budget_multi_instance",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.device_memory_properties",
+        "status": "Pass",
+        "message": "Querying memory properties succeeded"
+      },
+      {
+        "case": "dEQP-VK.info.device_no_khx_extensions",
+        "status": "Pass",
+        "message": "No extensions begining with \"VK_KHX\""
+      },
+      {
+        "case": "dEQP-VK.info.device_properties",
+        "status": "Pass",
+        "message": "DeviceProperites query succeeded"
+      },
+      {
+        "case": "dEQP-VK.info.device_queue_family_properties",
+        "status": "Pass",
+        "message": "Querying queue properties succeeded"
+      },
+      {
+        "case": "dEQP-VK.info.instance_extension_dependencies",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.instance_extension_device_functions",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.instance_extensions",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.instance_layers",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.memory_limits",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.physical_device_groups",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.physical_devices",
+        "status": "Pass",
+        "message": "Pass"
+      },
+      {
+        "case": "dEQP-VK.info.platform",
+        "status": "Pass",
+        "message": "Not validated"
+      }
+    ]
+  },
+  "deployment": {
+    "source_commit": "f4bb7e04ce7fe8c8e53f39dbd00be68223ad4601",
+    "updated_utc": "2026-12-07T08:07:27.102479+00:00",
+    "old_cli_sha256": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+    "cli_sha256": "7b01c96cbebd4752c101c970e613929e25c12cc488d22750cde2d56f554406b9",
+    "preserved_baseline": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\compat-binaries\\trames-baseline-debug.exe",
+    "--version": "trames-windows 0.1.0",
+    "doctor": "Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile",
+    "environments": [
+      {
+        "name": "alpine-native",
+        "running": false,
+        "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c"
+      }
+    ]
+  },
+  "binaries": {
+    "target/desktop/trames.exe": {
+      "sha256": "7b01c96cbebd4752c101c970e613929e25c12cc488d22750cde2d56f554406b9",
+      "bytes": 70482432
+    },
+    "target/compat-binaries/trames-baseline-debug.exe": {
+      "sha256": "e9f9521d7ad582acfab66d188217d10b36c46b9b361a45c13afba2b172dc7dbd",
+      "bytes": 70482432
+    },
+    "runtime/target/release/trames.exe": {
+      "sha256": "17c96541c3d5d426cc5dfa134281b9c8086790d638edb9e468e82dd8dcd11dd8",
+      "bytes": 34978304
+    },
+    "runtime/target/debug/trames.exe": {
+      "sha256": "7b01c96cbebd4752c101c970e613929e25c12cc488d22750cde2d56f554406b9",
+      "bytes": 70482432
+    },
+    "target/desktop/trames_win_gpu.dll": {
+      "sha256": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9",
+      "bytes": 1182208
+    },
+    "target/desktop/Trames.WinUI.dll": {
+      "sha256": "a590cd0fa66b5e24d7ec75b3bfade97a51b5e504d16bbcc07835a89fee7e7a77",
+      "bytes": 293376
+    },
+    "target/desktop/guest/amd64/glibc/libtrames_vulkan_icd.so": {
+      "sha256": "4389c7e298c6423c3f1508e85009b6b0044e0ef75ac92135e538765b63fd4b16",
+      "bytes": 213728
+    }
+  },
+  "source_files": {
+    "crates/trames-whpx/src/windows/api.rs": "75b1ab8e2193f891a31f6d142df113ba1c134005c42b05b81b025aba38689bbd",
+    "crates/trames-whpx/src/windows/mod.rs": "78371ac9c3add42dea48d1fb4319533fd2dc8a9a2c6962451812e00f47525e24"
+  },
+  "builder_verification": {
+    "architecture": "amd64",
+    "scope": "Linux CTS diagnostic; WSI/video not built",
+    "configure": [
+      "/Users/main/dev/trames/target/amd64-research/gvisor-tools/bin/cmake",
+      "-S",
+      "/Users/main/dev/trames/target/local-ci/io/cts-20261112/VK-GL-CTS-vulkan-cts-1.4.7.0",
+      "-B",
+      "/Users/main/dev/trames/target/windows-compat-20261207/cts-build",
+      "-G",
+      "Ninja",
+      "-DCMAKE_TOOLCHAIN_FILE=/Users/main/dev/trames/target/windows-compat-20261207/toolchain.cmake",
+      "-DCMAKE_MAKE_PROGRAM=/Users/main/dev/trames/target/amd64-research/gvisor-tools/bin/ninja",
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_FLAGS_RELEASE=-O1 -DNDEBUG -g0",
+      "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG -g0",
+      "-DDE_PTR_SIZE=8",
+      "-DDE_CPU=DE_CPU_X86_64",
+      "-DDEQP_TARGET=default",
+      "-DDEQP_USE_HEADLESS=ON",
+      "-DDEQP_DISABLE_VK_VIDEO_TESTS=ON",
+      "-DDEQP_SUPPORT_DRM=OFF",
+      "-DCMAKE_DISABLE_FIND_PACKAGE_X11=TRUE",
+      "-DCMAKE_DISABLE_FIND_PACKAGE_XCB=TRUE",
+      "-DCMAKE_DISABLE_FIND_PACKAGE_Wayland=TRUE"
+    ],
+    "compile": [
+      "/Users/main/dev/trames/target/amd64-research/gvisor-tools/bin/ninja",
+      "-C",
+      "/Users/main/dev/trames/target/windows-compat-20261207/cts-build",
+      "-j6",
+      "deqp-vk"
+    ],
+    "binary_sha256": "f6b4b0c02510163537926e05e6a60034ce0fc8affbf6bfd7464ecd3b4cff11b6",
+    "source_cmake_sha256": "61207b1996e55d64b75b52b9cab856cafada98feb4c84994dd4d78264e6b5e01"
+  }
+}
