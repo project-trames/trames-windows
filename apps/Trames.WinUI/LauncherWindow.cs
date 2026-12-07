@@ -88,7 +88,8 @@ internal sealed class LauncherWindow : Window
     private bool isClosed;
     private int applications;
     private bool managerHidden;
-    private TextBox? activeActivityLog;
+    private TextBlock? activeActivityLog;
+    private ScrollViewer? activeActivityScroll;
     private DateTimeOffset lastWatchRefresh = DateTimeOffset.MinValue;
 
     public LauncherWindow(BackendClient backend)
@@ -543,7 +544,7 @@ internal sealed class LauncherWindow : Window
         DispatcherQueue.TryEnqueue(async () =>
         {
             // Do not clobber active text editing in Configuration
-            if (FocusManager.GetFocusedElement(windowRoot.XamlRoot) is TextBox focused && focused != activeActivityLog)
+            if (FocusManager.GetFocusedElement(windowRoot.XamlRoot) is TextBox)
                 return;
             await RefreshAsync();
         });
@@ -676,7 +677,9 @@ internal sealed class LauncherWindow : Window
                 {
                     if (activeActivityLog is not null && selectedKey == ownerKey && selectedTab == 4)
                     {
+                        activeActivityLog.Foreground = Ui.ThemeBrush("TextPrimary", windowRoot);
                         activeActivityLog.Text = job.Output;
+                        activeActivityScroll?.ChangeView(null, activeActivityScroll.ScrollableHeight, null);
                     }
                 });
             }, lifetime.Token, input: input, streamStderr: true);
@@ -699,11 +702,14 @@ internal sealed class LauncherWindow : Window
             job.IsComplete = true;
             errorMessage = ex.Message;
             TramesApplication.Log(ex);
+            await RefreshAsync();
+            await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
             return false;
         }
         finally
         {
-            await RefreshAsync();
+            if (job.ExitCode == 0 || job.ExitCode == -1)
+                await RefreshAsync();
         }
     }
 
@@ -715,6 +721,7 @@ internal sealed class LauncherWindow : Window
     {
         rendering = true;
         activeActivityLog = null;
+        activeActivityScroll = null;
         try
         {
             RenderSidebar();
@@ -1458,13 +1465,14 @@ internal sealed class LauncherWindow : Window
 
         contentCanvas.Children.Add(headerRow);
 
-        var logViewer = Ui.MonospaceViewer(
+        var (logViewer, logScroll, logBlock) = Ui.MonospaceScrollViewer(
             job?.Output ?? "",
             windowRoot,
-            minHeight: 300,
-            maxHeight: 420,
+            height: 360,
+            wrap: true,
             placeholder: S.T("Task output is streamed here while the operation runs."));
-        activeActivityLog = logViewer.Child as TextBox;
+        activeActivityLog = logBlock;
+        activeActivityScroll = logScroll;
         contentCanvas.Children.Add(logViewer);
 
         if (job is not null && job.IsComplete && job.ExitCode != 0 && job.IsCreateTask)

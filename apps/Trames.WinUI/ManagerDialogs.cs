@@ -73,9 +73,11 @@ internal static class ManagerDialogs
     public static async Task ShowTomlPreviewAsync(FrameworkElement owner, string envName, string toml)
     {
         var dialog = MakeDialog(owner, $"{envName} · {S.T("Effective TOML preview")}");
-        var body = new StackPanel { Spacing = 12, MinWidth = 540 };
+        dialog.Resources["ContentDialogMaxWidth"] = 780.0;
+        var body = new StackPanel { Spacing = 12, Width = 680 };
         body.Children.Add(Ui.Label(S.T("Uses the same configuration model as the CLI. Host grants are stored separately."), 12.5, secondary: true, scope: owner));
-        body.Children.Add(Ui.MonospaceViewer(toml, owner, minHeight: 280, maxHeight: 400));
+        var (viewer, _, _) = Ui.MonospaceScrollViewer(toml, owner, height: 420, wrap: false);
+        body.Children.Add(viewer);
         dialog.Content = body;
         dialog.PrimaryButtonText = S.T("Copy TOML");
         dialog.CloseButtonText = S.T("Close");
@@ -253,8 +255,10 @@ internal static class ManagerDialogs
     public static async Task ShowDiagnosticsAsync(FrameworkElement owner, string report)
     {
         var dialog = MakeDialog(owner, S.T("Diagnostics Report"));
-        var body = new StackPanel { Spacing = 12, MinWidth = 540 };
-        body.Children.Add(Ui.MonospaceViewer(report, owner, minHeight: 260, maxHeight: 400));
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        var body = new StackPanel { Spacing = 12, Width = 640 };
+        var (viewer, _, _) = Ui.MonospaceScrollViewer(report, owner, height: 380, wrap: true);
+        body.Children.Add(viewer);
         dialog.Content = body;
         dialog.PrimaryButtonText = S.T("Copy Report");
         dialog.CloseButtonText = S.T("Close");

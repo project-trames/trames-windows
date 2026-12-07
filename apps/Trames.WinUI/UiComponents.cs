@@ -421,34 +421,46 @@ internal static class Ui
         return combo;
     }
 
-    public static Border MonospaceViewer(string text, FrameworkElement? scope, double minHeight = 220, double maxHeight = 420, string? placeholder = null)
+    public static (Border Container, ScrollViewer Scroll, TextBlock Text) MonospaceScrollViewer(
+        string text,
+        FrameworkElement? scope,
+        double height = 380,
+        bool wrap = false,
+        string? placeholder = null)
     {
-        var box = new TextBox
+        var isEmpty = string.IsNullOrEmpty(text);
+        var block = new TextBlock
         {
-            Text = text,
-            PlaceholderText = placeholder ?? "",
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
+            Text = isEmpty && !string.IsNullOrEmpty(placeholder) ? placeholder : text,
+            Foreground = ThemeBrush(isEmpty && !string.IsNullOrEmpty(placeholder) ? "TextTertiary" : "TextPrimary", scope),
+            IsTextSelectionEnabled = true,
+            TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
             FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
             FontSize = 12.5,
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
+            LineHeight = 19,
             Padding = new Thickness(14, 12, 14, 12),
-            MinHeight = minHeight,
-            MaxHeight = maxHeight,
         };
-        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
-        ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Auto);
 
-        return new Border
+        var scroll = new ScrollViewer
+        {
+            Content = block,
+            Height = height,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
+            HorizontalScrollBarVisibility = wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollMode = wrap ? ScrollMode.Disabled : ScrollMode.Auto,
+        };
+
+        var border = new Border
         {
             Background = ThemeBrush("LogBackground", scope),
             BorderBrush = ThemeBrush("CardBorder", scope),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Child = box,
+            Child = scroll,
         };
+
+        return (border, scroll, block);
     }
 
     public static string GlyphForField(string path) =>
