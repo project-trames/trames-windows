@@ -91,6 +91,12 @@ impl Storage {
         Ok(storage)
     }
     fn map(&self) -> Result<()> {
+        let writable = match &*self.backing {
+            Backing::Private(_) => true,
+            Backing::Imported(mapping) => mapping.writable(),
+        };
+        let flags = WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagExecute
+            | if writable { WHvMapGpaRangeFlagWrite } else { 0 };
         check(
             unsafe {
                 (self.partition.api.map)(
@@ -98,7 +104,7 @@ impl Storage {
                     self.pointer as *const _,
                     self.gpa,
                     PAGE as u64,
-                    WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute,
+                    flags,
                 )
             },
             "WHvMapGpaRange(canonical)",
