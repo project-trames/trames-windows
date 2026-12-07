@@ -57,12 +57,16 @@ struct Stream {
     state: Mutex<State>,
     cancellation: Cancellation,
     readiness: Arc<Readiness>,
-    executor: Arc<OnceLock<Weak<dyn FileExecutor>>>,
+    executor: Arc<OnceLock<Executor>>,
+}
+enum Executor {
+    Runtime(Weak<dyn FileExecutor>),
+    Native,
 }
 struct Console {
     streams: [Arc<Stream>; 3],
     readiness: Arc<Readiness>,
-    executor: Arc<OnceLock<Weak<dyn FileExecutor>>>,
+    executor: Arc<OnceLock<Executor>>,
 }
 struct Mode {
     file: Arc<File>,
@@ -266,6 +270,23 @@ impl Output {
             _modes: modes,
         })
     }
+    pub(super) fn client() -> io::Result<Self> {
+        let output = Self::new()?;
+        assert!(output.console.executor.set(Executor::Native).is_ok());
+        Ok(output)
+    }
+    pub(super) fn close_client(&mut self) -> io::Result<()> {
+        self.abort_host();
+        let mut wait = trames_linux::HostWait::new()?;
+        loop {
+            wait.begin();
+            self.host_interest(&mut wait)?;
+            if !self.console.external() {
+                return Ok(());
+            }
+            wait.wait()?;
+        }
+    }
     pub(super) fn is_terminal(&self) -> bool {
         self.terminal
     }
@@ -309,8 +330,15 @@ enum Packet {
 }
 impl Stream {
     fn kick(self: &Arc<Self>) {
-        let Some(executor) = self.executor.get().and_then(Weak::upgrade) else {
+        let Some(executor) = self.executor.get() else {
             return;
+        };
+        let runtime = match executor {
+            Executor::Runtime(source) => match source.upgrade() {
+                Some(source) => Some(source),
+                None => return,
+            },
+            Executor::Native => None,
         };
         let chunk = {
             let mut state = self.state.lock().unwrap();
@@ -341,14 +369,21 @@ impl Stream {
             state.running = true;
             chunk
         };
-        executor.submit_host(
-            Box::new(Job {
-                stream: self.clone(),
-                chunk,
-                completed: false,
-            }),
-            None,
-        );
+        let job = Box::new(Job {
+            stream: self.clone(),
+            chunk,
+            completed: false,
+        });
+        if let Some(executor) = runtime {
+            executor.submit_host(job, None);
+        } else {
+            let job = Box::into_raw(job);
+            if unsafe { TrySubmitThreadpoolCallback(Some(client_io), job.cast(), std::ptr::null()) }
+                == 0
+            {
+                unsafe { Box::from_raw(job) }.fail();
+            }
+        }
     }
     fn close(&self) {
         {
@@ -528,6 +563,17 @@ impl Stream {
         }
     }
 }
+// Standalone exec has no guest executor: use the Windows native I/O workers,
+// with the same bounded queues, readiness and exact-operation cancellation.
+unsafe extern "system" fn client_io(
+    instance: PTP_CALLBACK_INSTANCE,
+    context: *mut std::ffi::c_void,
+) {
+    unsafe {
+        CallbackMayRunLong(instance);
+    }
+    unsafe { Box::from_raw(context.cast::<Job>()) }.run(None);
+}
 struct Job {
     stream: Arc<Stream>,
     chunk: Vec<u8>,
@@ -661,7 +707,10 @@ impl GuestOutput for Output {
         _: Arc<trames_linux::FileLayouts>,
     ) {
         assert!(
-            self.console.executor.set(Arc::downgrade(&executor)).is_ok(),
+            self.console
+                .executor
+                .set(Executor::Runtime(Arc::downgrade(&executor)))
+                .is_ok(),
             "one original I/O pool per console"
         );
     }

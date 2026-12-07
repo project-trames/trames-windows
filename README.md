@@ -64,8 +64,7 @@ GPU 内部复制，生产路径不回读 GPU 像素。架构见 [Windows GPU](do
 打开 WinUI 启动器后，可用“打开终端”和“运行应用…”运行已安装应用。默认数据保存在
 `%LOCALAPPDATA%\Trames`；可用绝对路径 `TRAMES_HOME` 选择独立目录。`env run` 提供
 前台原始字节管道和原生 Unicode 控制台。`env run NAME --pty -- COMMAND` 显式创建
-guest PTY，`--no-pty` 保留字节管道，默认自动检测原生控制台。`env exec` 当前发送 stdin EOF，交互通过 guest
-Wayland 终端/PTY。`env put NAME HOST GUEST [--executable]` 在环境停止时导入新文件，
+guest PTY，`--no-pty` 保留字节管道，默认自动检测原生控制台。`env exec` 和 `env shell` 支持常驻环境的标准输入与 guest PTY。`env put NAME HOST GUEST [--executable]` 在环境停止时导入新文件，
 拒绝覆盖现有文件。
 
 WHP DLL 从系统目录按需加载；help/version 不会初始化 hypervisor。验收脚本保留
@@ -106,3 +105,26 @@ Windows 的 readv 大缓冲区和 5,000 次 fork/reap 竞态分别保留 600 秒
 写入每次计划。PTY 套件继承 guest PTY 的 fd 3；外部 UDP 套件仅在私有 guest 网络
 命名空间创建 bridge eth0（192.0.2.1/24、2001:db8::1/64），不代表宿主网络透传。
 `--test-on-gvisor` 使用上游已有兼容模式，单独记录，不替换默认模式结果。
+
+## 命令行终端与配置
+
+常驻环境可以直接在 Windows Terminal 或系统控制台使用；交互输入、Ctrl+C 与尺寸变化
+通过原有 Runtime 协议送到 guest PTY。CLI 复用原有控制台适配，不包含新的终端模拟器。
+重定向时默认使用独立的二进制 stdin/stdout/stderr；命令结束会取消仍在等待的输入操作。
+
+```powershell
+trames env start alpine
+trames env shell alpine
+trames env exec alpine --pty -- /bin/sh
+trames env exec alpine --no-pty --cwd /tmp --env MESSAGE=hello -- /bin/sh -c 'printf "%s\n" "$MESSAGE"'
+trames env config fields
+trames env config get alpine
+trames env config get alpine resources.cpus
+trames env config set alpine resources.cpus 4 --preview
+trames env config set alpine resources.cpus 4
+```
+
+`env exec` 未指定命令时也打开 `/bin/sh -l`。`--user` 选择 guest 用户，`--env` 可重复。
+`env config set` 接受 JSON 值或普通字符串；使用 `--revision HASH` 防止覆盖其他编辑者
+的修改。预览、验证、原子保存与 WinUI 共用同一实现；修改在下次启动环境时生效。
+`trames env --help`、`trames env exec --help` 和 `trames env config --help` 可离线查看。

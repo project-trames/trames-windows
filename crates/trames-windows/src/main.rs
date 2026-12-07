@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg_attr(windows, feature(windows_process_extensions_inherit_handles))]
 #![recursion_limit = "512"]
-const HELP: &str = "Trames for Windows (amd64 WHPX)\n\nUsage: trames <command>\n\nCommands:\n  doctor       Check native Windows/amd64 and WHPX availability\n  smoke        Run Runtime monitor, syscall, SIMD/TLS and page-fault checks\n  run <elf>    Run an amd64 Linux ELF\n  env          Create, start, stop, run, exec, list or import files into environments\n  --version    Show version\n  --help       Show help\n\n";
+mod args;
+use args::HELP;
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args::preflight(&args) {
+        Ok(Some(help)) => {
+            print!("{help}");
+            return std::process::ExitCode::SUCCESS;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("trames: {error}");
+            return std::process::ExitCode::from(2);
+        }
+    }
     let result = match args.as_slice() {
         [] => {
             print!("{HELP}");
@@ -85,3 +97,6 @@ mod services;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod manager;
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod exec;

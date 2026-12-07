@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Argument validation and help have no registry, device or Runtime side effects.
+use std::ffi::OsString;
+pub const HELP: &str = "Trames for Windows (amd64 WHPX)\n\nUsage: trames <command>\n\nCommands:\n  doctor       Check native Windows/amd64 and WHPX availability\n  smoke        Check Runtime monitor, syscall, SIMD/TLS and page faults\n  run ELF [ARG...]  Run an amd64 Linux ELF\n  env          Manage Linux environments (trames env --help)\n  --version    Show version\n  --help       Show help\n";
+pub const ENV_HELP: &str = "Usage: trames env <command>\n\n  list                             List environments as JSON\n  create NAME [--distro alpine|debian] [--archive FILE]\n              [--rootfs FILE [--sha256 HASH]]\n  run NAME [--pty|--no-pty] [-- COMMAND [ARG...]]\n  start NAME                       Start a resident environment\n  stop NAME                        Stop and sync an environment\n  exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n  shell NAME [OPTIONS]             Open a shell in a running environment\n  put NAME HOST GUEST [--executable]  Import a new file while stopped\n  config                           Show or update cold configuration\n\nUse trames env exec --help or trames env config --help for details.\n";
+pub const EXEC_HELP: &str = "Usage: trames env exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n       trames env shell NAME [OPTIONS]\n\n  -t, --pty       Request the existing guest PTY\n  -T, --no-pty    Use separate binary stdin/stdout/stderr pipes\n  --user USER    Guest user (defaults to environment login)\n  --cwd PATH     Absolute guest working directory\n  --env KEY=VALUE Add a guest environment variable; repeatable\n\nDefault: PTY on a native console, byte pipes when redirected.\nNo COMMAND opens /bin/sh -l. Start the environment first.\nCtrl+C and resize use the existing Runtime protocol; closing the connection\nterminates that command, leaving the resident environment running.\n";
+pub const CONFIG_HELP: &str = "Usage: trames env config <command>\n\n  fields                       List editable fields and types as JSON\n  get NAME [KEY]               Show configuration and revision, or one value\n  set NAME KEY VALUE [--preview] [--revision HASH]\n\nValues accept JSON (2, true, null, \"auto\") or plain strings (4GiB, root).\n--preview validates and prints changes without saving.\n--revision rejects an update if another editor changed the configuration.\nChanges apply on the next start; running guests keep their current settings.\n";
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Exec {
+    pub tty: Option<bool>,
+    pub user: Option<String>,
+    pub cwd: Option<String>,
+    pub environment: Vec<String>,
+    pub argv: Vec<String>,
+}
+impl Exec {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut result = Self::default();
+        let mut at = 0;
+        while at < args.len() {
+            let flag = args[at].as_str();
+            match flag {
+                "--" => {
+                    at += 1;
+                    break;
+                }
+                "--pty" | "-t" | "--no-pty" | "-T" => {
+                    if result.tty.is_some() {
+                        return Err("choose --pty or --no-pty once".into());
+                    }
+                    result.tty = Some(matches!(flag, "--pty" | "-t"));
+                }
+                "--user" | "--cwd" | "--env" => {
+                    at += 1;
+                    let value = args
+                        .get(at)
+                        .ok_or_else(|| format!("{flag} requires a value"))?;
+                    if value.is_empty() || value.contains('\0') {
+                        return Err(format!("invalid {flag} value"));
+                    }
+                    match flag {
+                        "--user" => {
+                            if result.user.replace(value.clone()).is_some() {
+                                return Err("--user repeated".into());
+                            }
+                        }
+                        "--cwd" => {
+                            if !value.starts_with('/') {
+                                return Err("--cwd must be an absolute guest path".into());
+                            }
+                            if result.cwd.replace(value.clone()).is_some() {
+                                return Err("--cwd repeated".into());
+                            }
+                        }
+                        _ => {
+                            let (key, _) =
+                                value.split_once('=').ok_or("--env requires KEY=VALUE")?;
+                            if key.is_empty()
+                                || !key.bytes().enumerate().all(|(i, b)| {
+                                    b == b'_'
+                                        || b.is_ascii_alphabetic()
+                                        || (i > 0 && b.is_ascii_digit())
+                                })
+                            {
+                                return Err("invalid environment variable name".into());
+                            }
+                            result.environment.push(value.clone());
+                        }
+                    }
+                }
+                _ if flag.starts_with('-') => {
+                    return Err(format!(
+                        "unknown exec option {flag}; put guest arguments after --"
+                    ));
+                }
+                _ => break,
+            }
+            at += 1;
+        }
+        result.argv = args[at..].to_vec();
+        if result.argv.iter().any(|s| s.contains('\0')) {
+            return Err("guest arguments contain NUL".into());
+        }
+        if result.argv.is_empty() {
+            result.argv = vec!["/bin/sh".into(), "-l".into()];
+        }
+        Ok(result)
+    }
+}
+pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
+    let args = args
+        .iter()
+        .map(|s| s.to_str().ok_or("arguments must be Unicode"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let help = |s: &str| s == "--help" || s == "-h";
+    match args.as_slice() {
+        [] => Ok(Some(HELP)),
+        [flag] if help(flag) => Ok(Some(HELP)),
+        ["--version" | "-V" | "doctor" | "smoke"] => Ok(None),
+        ["run", flag] if help(flag) => Ok(Some("Usage: trames run ELF [ARG...]\n")),
+        ["run", _, ..] => Ok(None),
+        ["env"] => Ok(Some(ENV_HELP)),
+        ["env", flag] if help(flag) => Ok(Some(ENV_HELP)),
+        ["env", "config"] => Ok(Some(CONFIG_HELP)),
+        ["env", "config", flag] if help(flag) => Ok(Some(CONFIG_HELP)),
+        ["env", command, flag] if help(flag) => Ok(Some(if matches!(*command, "exec" | "shell") {
+            EXEC_HELP
+        } else {
+            ENV_HELP
+        })),
+        ["env", "config", _, flag] if help(flag) => Ok(Some(CONFIG_HELP)),
+        ["env", "list"]
+        | ["env", "start" | "stop", _]
+        | ["env", "put", _, _, _]
+        | ["env", "put", _, _, _, "--executable"] => Ok(None),
+        ["env", "create", _, rest @ ..] => {
+            if !rest.len().is_multiple_of(2)
+                || rest
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|p| !matches!(p[0], "--distro" | "--archive" | "--rootfs" | "--sha256"))
+            {
+                return Err("invalid create options; use trames env create --help".into());
+            }
+            Ok(None)
+        }
+        ["env", "run", _, ..] => Ok(None),
+        ["env", "exec" | "shell", _, rest @ ..] => {
+            Exec::parse(&rest.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
+            Ok(None)
+        }
+        ["env", "config", "fields"]
+        | ["env", "config", "get", _]
+        | ["env", "config", "get", _, _] => Ok(None),
+        ["env", "config", "set", _, _, _, rest @ ..] => {
+            let mut at = 0;
+            let (mut preview, mut revision) = (false, false);
+            while at < rest.len() {
+                match rest[at] {
+                    "--preview" if !preview => preview = true,
+                    "--revision" if !revision && at + 1 < rest.len() => {
+                        revision = true;
+                        at += 1;
+                    }
+                    _ => return Err("invalid config options; use trames env config --help".into()),
+                }
+                at += 1;
+            }
+            Ok(None)
+        }
+        ["_manager", "snapshot"]
+        | ["_manager", "save" | "validate", _]
+        | ["env", "_boot", _, _] => Ok(None),
+        _ => Err("invalid command or arguments; use trames --help or trames env --help".into()),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guest_arguments_after_separator_remain_literal() {
+        let args = [
+            "--no-pty",
+            "--env",
+            "X=a=b",
+            "--",
+            "/bin/printf",
+            "--help",
+            "$HOME",
+            "a b",
+            "中🚀",
+        ]
+        .map(str::to_owned);
+        let parsed = Exec::parse(&args).unwrap();
+        assert_eq!(parsed.tty, Some(false));
+        assert_eq!(parsed.environment, ["X=a=b"]);
+        assert_eq!(parsed.argv, args[4..]);
+    }
+    #[test]
+    fn command_help_and_syntax_do_not_need_a_registry() {
+        for args in [
+            vec!["env"],
+            vec!["env", "exec", "--help"],
+            vec!["env", "config", "--help"],
+            vec!["env", "config", "set", "--help"],
+        ] {
+            assert!(
+                preflight(&args.into_iter().map(OsString::from).collect::<Vec<_>>())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        for args in [
+            vec!["env", "stop"],
+            vec!["env", "exec", "x", "--cwd", "relative"],
+            vec!["env", "create", "x", "--distro"],
+            vec!["env", "exec", "x", "-t", "-T"],
+        ] {
+            assert!(preflight(&args.into_iter().map(OsString::from).collect::<Vec<_>>()).is_err());
+        }
+    }
+}

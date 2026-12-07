@@ -603,72 +603,30 @@ fn stop(r: &Registry, name: &str) -> Result<()> {
 }
 fn exec(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     super::native::publish_identity()?;
-    use std::io::{Read, Write};
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
-    let owner: Owner = serde_json::from_slice(&fs::read(directory.join("owner.json"))?)?;
     if !r.running(&identity.uuid)? {
         return Err("start the environment first".into());
     }
-    let arguments = arguments.strip_prefix(&["--".into()]).unwrap_or(arguments);
-    if arguments.is_empty() {
-        return Err("guest command is empty".into());
-    }
+    let owner: Owner = serde_json::from_slice(&fs::read(directory.join("owner.json"))?)?;
+    let options = super::args::Exec::parse(arguments)?;
     let request = trames_host::exec::Request {
-        argv: arguments.to_vec(),
-        user: Some(owner.user),
-        cwd: (!owner.cwd.is_empty()).then_some(owner.cwd),
+        argv: options.argv,
+        user: options.user.or(Some(owner.user)),
+        cwd: options
+            .cwd
+            .or_else(|| (!owner.cwd.is_empty()).then_some(owner.cwd)),
+        environment: options.environment,
         ..Default::default()
     };
-    let mut socket = trames_platform::local_net::UnixStream::connect(trames_host::exec::path(
+    let socket = trames_platform::local_net::UnixStream::connect(trames_host::exec::path(
         &r.socket(&identity.uuid)?,
     ))?;
     let process = super::native::Process::peer(&socket, false)?;
     if owner.version != 1 || owner.pid != process.pid || owner.created != process.created {
         return Err("environment process identity changed; refresh and retry".into());
     }
-    let bytes = serde_json::to_vec(&request)?;
-    if bytes.len() > trames_host::exec::LIMIT {
-        return Err("exec request exceeds 64 KiB".into());
-    }
-    socket.write_all(trames_host::exec::MAGIC)?;
-    socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
-    socket.write_all(&bytes)?;
-    socket.write_all(&[1, 0, 0, 0, 0])?; // explicit input EOF; interactive windows use guest PTYs
-    loop {
-        let mut header = [0; 5];
-        socket.read_exact(&mut header)?;
-        let size = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
-        if size > trames_host::exec::LIMIT {
-            return Err("invalid exec response length".into());
-        }
-        let mut bytes = vec![0; size];
-        socket.read_exact(&mut bytes)?;
-        match header[0] {
-            1 => {
-                std::io::stdout().write_all(&bytes)?;
-                std::io::stdout().flush()?;
-            }
-            2 | 4 => {
-                std::io::stderr().write_all(&bytes)?;
-                std::io::stderr().flush()?;
-            }
-            3 if size == 4 => {
-                let code = i32::from_be_bytes(bytes.try_into().unwrap());
-                return Ok(exec_status(code));
-            }
-            _ => return Err("invalid exec response kind".into()),
-        }
-    }
-}
-fn exec_status(status: i32) -> u8 {
-    if status < 0 {
-        1
-    } else if status & 0x7f == 0 {
-        (status >> 8) as u8
-    } else {
-        128u8.saturating_add((status & 0x7f) as u8)
-    }
+    super::exec::run(socket, request, options.tty).map_err(Into::into)
 }
 fn put(r: &Registry, name: &str, host: &str, guest: &str, executable: bool) -> Result<()> {
     if !guest.starts_with('/') || guest.as_bytes().contains(&0) {
@@ -696,6 +654,9 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let r = root()?;
     match args.as_slice() {
+        [command, rest @ ..] if !manager && command == "config" => {
+            println!("{}", super::manager::cli(&r, rest)?);
+        }
         [command] if (manager && command == "snapshot") || (!manager && command == "list") => {
             println!("{}", serde_json::to_string(&snapshot(&r)?)?)
         }
@@ -707,7 +668,9 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         [command, name] if !manager && command == "start" => start(&r, name)?,
         [command, name] if !manager && command == "stop" => stop(&r, name)?,
         [command, name, event] if !manager && command == "_boot" => return boot(&r, name, event),
-        [command, name, rest @ ..] if !manager && command == "exec" => return exec(&r, name, rest),
+        [command, name, rest @ ..] if !manager && (command == "exec" || command == "shell") => {
+            return exec(&r, name, rest);
+        }
         [command, name, host, guest] if !manager && command == "put" => {
             put(&r, name, host, guest, false)?
         }
@@ -722,21 +685,4 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         ),
     }
     Ok(0)
-}
-
-#[cfg(test)]
-mod status_tests {
-    #[test]
-    fn original_host_wait_status_becomes_command_exit_code() {
-        for (status, expected) in [
-            (0, 0),
-            (37 << 8, 37),
-            (255 << 8, 255),
-            (15, 143),
-            (11 | 128, 139),
-            (-2, 1),
-        ] {
-            assert_eq!(super::exec_status(status), expected);
-        }
-    }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Cold configuration editing using the original manifest codec and validator.
-use super::product::{validate, Result};
-use serde_json::{json, Value};
+use super::product::{Result, validate};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -92,11 +92,65 @@ pub(super) fn edit(r: &Registry, name: &str, save: bool) -> Result<Value> {
     let patch: Patch = serde_json::from_slice(&bytes)?;
     let directory = super::product::selected(r, name)?;
     let _metadata = r.metadata_lock()?;
-    let (config, mut reply) = prepare(&directory, patch)?;
+    apply(r, &directory, patch, save)
+}
+fn apply(r: &Registry, directory: &Path, patch: Patch, save: bool) -> Result<Value> {
+    let (config, mut reply) = prepare(directory, patch)?;
     if save {
-        r.save(&directory, &config)?;
-        reply["revision"] = revision(&directory)?.into();
+        r.save(directory, &config)?;
+        reply["revision"] = revision(directory)?.into();
         reply["config"] = serde_json::to_value(config)?;
     }
     Ok(reply)
+}
+
+/// Public CLI uses the same field set, manifest validator and atomic save as WinUI.
+pub(super) fn cli(r: &Registry, args: &[String]) -> Result<Value> {
+    match args {
+        [command] if command == "fields" => Ok(fields()),
+        [command, name, rest @ ..] if command == "get" && rest.len() <= 1 => {
+            let directory = super::product::selected(r, name)?;
+            let _metadata = r.metadata_lock()?;
+            let config = serde_json::to_value(registry::load(&directory)?)?;
+            if let Some(key) = rest.first() {
+                key.split('.')
+                    .try_fold(&config, |v, key| v.get(key))
+                    .cloned()
+                    .ok_or_else(|| format!("unknown configuration field: {key}").into())
+            } else {
+                Ok(json!({"revision":revision(&directory)?,"config":config}))
+            }
+        }
+        [command, name, key, value, rest @ ..] if command == "set" => {
+            let directory = super::product::selected(r, name)?;
+            let _metadata = r.metadata_lock()?;
+            let mut expected = revision(&directory)?;
+            let mut preview = false;
+            let mut at = 0;
+            while at < rest.len() {
+                match rest[at].as_str() {
+                    "--preview" => preview = true,
+                    "--revision" if at + 1 < rest.len() => {
+                        at += 1;
+                        expected = rest[at].clone();
+                    }
+                    _ => return Err("invalid config options; use trames env config --help".into()),
+                }
+                at += 1;
+            }
+            let value =
+                serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.clone()));
+            let patch = Patch {
+                version: 1,
+                revision: expected,
+                changes: BTreeMap::from([(key.clone(), value)]),
+            };
+            let mut reply = apply(r, &directory, patch, !preview)?;
+            reply["saved"] = (!preview).into();
+            let identity = registry::instance(&directory)?;
+            reply["applies_on_restart"] = r.running(&identity.uuid)?.into();
+            Ok(reply)
+        }
+        _ => Err("invalid config arguments; use trames env config --help".into()),
+    }
 }
