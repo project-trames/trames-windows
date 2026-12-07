@@ -277,6 +277,11 @@ fn prepare(
     if vulkan {
         trames_distro::prepare_vulkan_icd(&bundle, &mut vfs)?;
     }
+    if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
+        let backend =
+            trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
+        vfs.enable_dxg(backend)?;
+    }
     config.kernel.apply(&vfs)?;
     vfs.configure_network(match config.network.mode {
         model::NetworkMode::None => trames_vfs::NetworkMode::Off,

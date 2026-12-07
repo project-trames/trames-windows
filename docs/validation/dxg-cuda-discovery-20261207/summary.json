@@ -1,0 +1,45 @@
+{
+  "guest_cuda_supported": false,
+  "cuda_init": 801,
+  "blocking_query": {
+    "type": 0,
+    "bytes": 50600,
+    "meaning": "unimplemented vendor-private KMT query; no vendor-driver fault claimed"
+  },
+  "native_guest_discovery_equal": true,
+  "adapters": [
+    {
+      "luid_low": 102193,
+      "luid_high": 0,
+      "flags": 8995,
+      "driver_version": 3000,
+      "vendor": 32902,
+      "device": 18048
+    },
+    {
+      "luid_low": 96816,
+      "luid_high": 0,
+      "flags": 795,
+      "driver_version": 3200,
+      "vendor": 4318,
+      "device": 10115
+    },
+    {
+      "luid_low": 102125,
+      "luid_high": 0,
+      "flags": 261,
+      "driver_version": 3200,
+      "vendor": 5140,
+      "device": 140
+    }
+  ],
+  "runtime_base": "79496c843bc279fd50df5a52170110bc2288e5ed",
+  "candidate_sha256": "8a5818d30ea764f1c44a153662f87d3aa5854f13bbcb05c56d2a65950d118e7a",
+  "windows_tests": 3,
+  "apple_tests": 3,
+  "windows_clippy": true,
+  "apple_clippy": true,
+  "linux_cross_check": true,
+  "installed_cli_unchanged": true,
+  "user_environment_revision_unchanged": true
+}
