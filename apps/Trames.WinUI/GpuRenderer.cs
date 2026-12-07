@@ -33,12 +33,14 @@ internal sealed class GpuRenderer : IDisposable
         child = CreateWindowExW(0x08000020, "STATIC", null, 0x56000000, 0, 0, 1, 1, parent, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
         if (child == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
         SetWindowLongPtrW(child, -4, Marshal.GetFunctionPointerForDelegate(procedure));
+        SetWindowPos(child, IntPtr.Zero, 0, 0, 0, 0, 0x0013);
         try { renderer = trames_gpu_create(child, GetWindowLongPtrW(child, -6)); }
         catch { DestroyWindow(child); child = IntPtr.Zero; throw; }
     }
     internal Task<bool> PresentAsync(SceneFrame frame, GpuHandles handles, int width, int height)
     {
-        SetWindowPos(child, IntPtr.Zero, 0, 0, width, height, 0x0014);
+        // Keep the hit-test-transparent Vulkan child above DesktopChildSiteBridge (HWND_TOP, SWP_NOACTIVATE).
+        SetWindowPos(child, IntPtr.Zero, 0, 0, width, height, 0x0010);
         var result = Task.Run(() =>
         {
             using var pixels = new FramePixels(frame);
