@@ -63,7 +63,8 @@ GPU 内部复制，生产路径不回读 GPU 像素。架构见 [Windows GPU](do
 
 打开 WinUI 启动器后，可用“打开终端”和“运行应用…”运行已安装应用。默认数据保存在
 `%LOCALAPPDATA%\Trames`；可用绝对路径 `TRAMES_HOME` 选择独立目录。`env run` 提供
-前台原始字节管道和原生 Unicode 控制台。`env exec` 当前发送 stdin EOF，交互通过 guest
+前台原始字节管道和原生 Unicode 控制台。`env run NAME --pty -- COMMAND` 显式创建
+guest PTY，`--no-pty` 保留字节管道，默认自动检测原生控制台。`env exec` 当前发送 stdin EOF，交互通过 guest
 Wayland 终端/PTY。`env put NAME HOST GUEST [--executable]` 在环境停止时导入新文件，
 拒绝覆盖现有文件。
 
@@ -91,3 +92,16 @@ stdout、stderr、退出状态、耗时和二进制 SHA-256，每个命令有 30
 记录固定选择、未通过项、原始 XML/QPA 和 WHPX 对齐修复。
 Apple/Linux 构建检查不能代替 WHPX 真机验收。项目按 GPL-3.0-or-later 发布；
 原生契约参见 Microsoft [WHP 文档](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/hypervisor-platform)。
+
+
+WHPX 私有 RAM 以 1 MiB 区域预留宿主地址，仍逐 4 KiB 提交、计费和处理字节借用。
+最多 63 个已无人持有的私有页可等待下一批相邻 GPA 解除映射；解除成功后才释放宿主
+内存并复用 GPA。文件/GPU 导入映射即时释放，避免小页延迟保留整个驱动分配。
+共享 Runtime 在原有匿名页分片锁外按 guest 地址释放回收对象，保留 View 与 COW 的
+生命周期规则。
+
+`tests/windows_gvisor.py` 默认使用 4 GiB，以容纳原始超过 2 GiB 的 readv vector。
+Windows 的 readv 大缓冲区和 5,000 次 fork/reap 竞态分别保留 600 秒、60 秒等待时限，
+写入每次计划。PTY 套件继承 guest PTY 的 fd 3；外部 UDP 套件仅在私有 guest 网络
+命名空间创建 bridge eth0（192.0.2.1/24、2001:db8::1/64），不代表宿主网络透传。
+`--test-on-gvisor` 使用上游已有兼容模式，单独记录，不替换默认模式结果。

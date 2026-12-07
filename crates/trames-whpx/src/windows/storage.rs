@@ -7,12 +7,14 @@ use trames_memory::{HardwareStorage, HardwareWait, MemoryError, SharedMapping};
 use trames_platform::fd::{AsRawFd, RawFd};
 const PAGE: usize = 4096;
 const FIRST_GPA: u64 = 0x4000_0000;
+mod private;
 #[derive(Default)]
 struct Addresses {
     next: u64,
     free: Vec<u64>,
     live: usize,
     owners: BTreeMap<u64, Weak<Storage>>,
+    retired: BTreeMap<u64, Backing>,
 }
 #[derive(Default)]
 struct Leases {
@@ -24,18 +26,13 @@ struct Leases {
 pub(super) struct Pool {
     addresses: Mutex<Addresses>,
     imports: Mutex<BTreeMap<(u64, u64, u64), Weak<Storage>>>,
+    private: private::Allocator,
 }
 enum Backing {
-    Private(NonNull<u8>),
+    Private(private::Page),
     Imported(SharedMapping),
 }
-impl Drop for Backing {
-    fn drop(&mut self) {
-        if let Self::Private(pointer) = self {
-            unsafe { VirtualFree(pointer.as_ptr().cast(), 0, MEM_RELEASE) };
-        }
-    }
-}
+
 struct Storage {
     partition: Arc<Partition>,
     pointer: usize,
@@ -54,7 +51,7 @@ unsafe impl Sync for Storage {}
 impl Storage {
     fn new(partition: &Arc<Partition>, backing: Backing) -> Result<Arc<Self>> {
         let pointer = match &backing {
-            Backing::Private(pointer) => pointer.as_ptr() as usize,
+            Backing::Private(page) => page.pointer() as usize,
             Backing::Imported(mapping) => mapping.pointer() as usize,
         };
         let gpa = {
@@ -136,13 +133,8 @@ impl Storage {
 }
 impl Drop for Storage {
     fn drop(&mut self) {
-        if self.mapped
-            && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
-                < 0
-        {
-            return;
-        }
-        // Never hold cache/allocation locks across original owner destruction.
+        // Detach public lookup before retirement. Existing host borrows retain
+        // Storage, and Runtime's joined mapping transition retires CPU aliases.
         if let Some(key) = self.import_key.get().copied() {
             let mut imports = self.partition.storage.imports.lock().unwrap();
             if imports
@@ -152,11 +144,68 @@ impl Drop for Storage {
                 imports.remove(&key);
             }
         }
-        unsafe { ManuallyDrop::drop(&mut self.backing) };
-        let mut addresses = self.partition.storage.addresses.lock().unwrap();
-        addresses.owners.remove(&self.gpa);
-        addresses.free.push(self.gpa);
-        addresses.live -= 1;
+        let backing = unsafe { ManuallyDrop::take(&mut self.backing) };
+        let batch = self.mapped && matches!(&backing, Backing::Private(_));
+        if self.mapped
+            && !batch
+            && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
+                < 0
+        {
+            std::mem::forget(backing);
+            return;
+        }
+        let retired = {
+            let mut addresses = self.partition.storage.addresses.lock().unwrap();
+            addresses.owners.remove(&self.gpa);
+            addresses.live -= 1;
+            if batch {
+                addresses.retired.insert(self.gpa, backing);
+                // Only private 4KiB owners batch. Imported views may retain a
+                // much larger driver allocation and must retire immediately.
+                // Keep at most 63 unowned pages until the next retirement or
+                // partition destruction. Never free/reuse GPA/backing early.
+                (addresses.retired.len() >= 64).then(|| std::mem::take(&mut addresses.retired))
+            } else {
+                addresses.free.push(self.gpa);
+                drop(addresses);
+                drop(backing);
+                None
+            }
+        };
+        if let Some(retired) = retired {
+            self.partition.retire_pages(retired);
+        }
+    }
+}
+impl Partition {
+    fn retire_pages(&self, retired: BTreeMap<u64, Backing>) {
+        let mut pages = retired.into_iter().peekable();
+        let mut free = Vec::new();
+        while let Some(first) = pages.next() {
+            let base = first.0;
+            let mut run = vec![first];
+            while pages
+                .peek()
+                .is_some_and(|(gpa, _)| *gpa == base + (run.len() * PAGE) as u64)
+            {
+                run.push(pages.next().unwrap());
+            }
+            // The SDK permits one range to revoke adjacent mappings. Byte
+            // gates still revoke/restore one live page; only dead owners batch.
+            let ok = unsafe { (self.api.unmap)(self.handle, base, (run.len() * PAGE) as u64) } >= 0;
+            for (gpa, backing) in run {
+                if ok {
+                    free.push(gpa);
+                    // Never hold allocation/cache locks during owner teardown.
+                    drop(backing);
+                } else {
+                    // As on the original single-page path, failed revocation
+                    // must retain bytes and GPA rather than expose freed RAM.
+                    std::mem::forget(backing);
+                }
+            }
+        }
+        self.storage.addresses.lock().unwrap().free.extend(free);
     }
 }
 // SAFETY: each export retains its exact original pointer and the shared native
@@ -203,25 +252,15 @@ impl Partition {
         self: &Arc<Self>,
         bytes: Option<&[u8]>,
     ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
-        let pointer = NonNull::new(
-            unsafe {
-                VirtualAlloc(
-                    std::ptr::null(),
-                    PAGE,
-                    MEM_RESERVE | MEM_COMMIT,
-                    PAGE_READWRITE,
-                )
-            }
-            .cast::<u8>(),
-        )
-        .ok_or(MemoryError::BackingIo(12))?;
+        let page = self.storage.private.allocate()?;
+        let pointer = page.pointer();
         if let Some(bytes) = bytes {
             assert_eq!(bytes.len(), PAGE);
             unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.as_ptr(), PAGE);
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, PAGE);
             }
         }
-        Storage::new(self, Backing::Private(pointer))
+        Storage::new(self, Backing::Private(page))
             .map(|s| s as Arc<dyn HardwareStorage>)
             .map_err(|_| MemoryError::BackingIo(12))
     }
@@ -334,6 +373,38 @@ impl Partition {
 mod tests {
     use super::*;
     use trames_platform::fd::AsFd;
+    #[test]
+    fn imported_owner_retires_without_waiting_for_a_private_page_batch() {
+        struct Owner(NonNull<u8>);
+        unsafe impl Send for Owner {}
+        unsafe impl Sync for Owner {}
+        impl Drop for Owner {
+            fn drop(&mut self) {
+                unsafe { VirtualFree(self.0.as_ptr().cast(), 0, MEM_RELEASE) };
+            }
+        }
+        let pointer = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                PAGE,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        let owner = Arc::new(Owner(NonNull::new(pointer.cast()).unwrap()));
+        let weak = Arc::downgrade(&owner);
+        let mapping =
+            unsafe { SharedMapping::from_allocation(owner.0.as_ptr(), PAGE, owner.clone()) };
+        let vm = Partition::shared().unwrap();
+        let imported = vm.import(mapping).unwrap();
+        drop(owner);
+        assert!(weak.upgrade().is_some());
+        drop(imported);
+        assert!(
+            weak.upgrade().is_none(),
+            "native GPU/file owner must not await unrelated page retirement"
+        );
+    }
     #[test]
     fn independent_physical_borrows_complete_only_their_own_waiters() {
         let vm = Partition::shared().unwrap();

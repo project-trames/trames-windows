@@ -449,6 +449,11 @@ fn complete<I: trames_linux::GuestOutput>(
     }
 }
 fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
+    let (terminal, arguments) = match arguments.split_first() {
+        Some((flag, rest)) if flag == "--pty" => (Some(true), rest),
+        Some((flag, rest)) if flag == "--no-pty" => (Some(false), rest),
+        _ => (None, arguments),
+    };
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _owner = r.owner_lock(&identity.uuid)?;
@@ -459,7 +464,7 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     let exec = trames_host::exec::Server::bind(&socket, prepared.environment)?;
     let _record = record(&directory, &control_path, &prepared.config)?;
     let inner = super::console::Output::new()?;
-    if inner.is_terminal() {
+    if terminal.unwrap_or_else(|| inner.is_terminal()) {
         prepared.runtime.enable_terminal(Default::default())?;
     }
     let mut output = super::memory::Output::new(

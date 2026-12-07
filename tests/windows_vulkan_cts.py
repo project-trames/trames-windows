@@ -46,6 +46,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=600)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--seed', type=Path, help='Completed private import from a prior matching output')
+    parser.add_argument('--upgrade-seed-icd', action='store_true', help='Clone prior rootfs and verify installation of a changed bundled ICD')
     parser.add_argument('--cts-binary', type=Path, help='Replace the CTS executable from a matching private build')
     args = parser.parse_args()
     for name in ('exe', 'rootfs', 'caselist', 'assets', 'output'):
@@ -61,6 +62,10 @@ def main():
                 caselist_sha256=sha(args.caselist), harness_sha256=sha(Path(__file__)),
                 icd_sha256=sha(args.assets / 'amd64/glibc/libtrames_vulkan_icd.so'))
     plan['cts_binary_sha256'] = sha(args.cts_binary) if args.cts_binary else None
+    if args.seed:
+        seed_plan = json.loads((args.seed / 'plan.json').read_text())
+        plan['seed'] = dict(path=str(args.seed.resolve()), plan_sha256=sha(args.seed/'plan.json'),
+                            icd_sha256=seed_plan['icd_sha256'], upgrade_icd=args.upgrade_seed_icd)
     if args.resume and json.loads((args.output / 'plan.json').read_text()) != plan:
         raise ValueError('resume inputs differ')
     (args.output / 'plan.json').write_text(json.dumps(plan, indent=2))
@@ -76,8 +81,10 @@ def main():
     if not registry.exists():
         if args.seed:
             seed_plan = json.loads((args.seed / 'plan.json').read_text())
-            for key in ('rootfs_sha256', 'icd_sha256'):
-                if seed_plan[key] != plan[key]: raise ValueError('seed input differs: ' + key)
+            if seed_plan['rootfs_sha256'] != plan['rootfs_sha256']:
+                raise ValueError('seed rootfs differs')
+            if seed_plan['icd_sha256'] != plan['icd_sha256'] and not args.upgrade_seed_icd:
+                raise ValueError('seed ICD differs; explicit --upgrade-seed-icd required')
             seed_env = dict(env, TRAMES_HOME=str((args.seed / 'registry').resolve()))
             snapshot = subprocess.run([str(args.exe), 'env', 'list'], env=seed_env,
                                       capture_output=True, check=True, timeout=30)
@@ -99,6 +106,9 @@ def main():
         (registry / 'config.toml').write_text(config)
         p = call(['env', 'create', 'cts', '--rootfs', str(args.rootfs)], timeout=900)
         (args.output / 'create.log').write_bytes(p.stdout + p.stderr)
+    installed = call(['env', 'run', 'cts', '--', '/bin/cat', '/usr/lib/libtrames_vulkan_icd.so'])
+    if hashlib.sha256(installed.stdout).hexdigest() != plan['icd_sha256']:
+        raise ValueError('installed guest ICD does not match the requested bundle')
     report = json.loads((args.output / 'results.json').read_text()) if args.resume else dict(
         cases=[], attempts=[], infrastructure_error=None)
     guest_binary = '/opt/cts/deqp-vk'
@@ -106,8 +116,16 @@ def main():
         guest_binary += '-' + plan['cts_binary_sha256'][:12]
         marker = args.output / 'deployed-cts.json'
         if not marker.exists():
-            call(['env', 'put', 'cts', str(args.cts_binary.resolve()), guest_binary, '--executable'], timeout=300)
-            marker.write_text(json.dumps({'guest': guest_binary, 'sha256': plan['cts_binary_sha256']}))
+            existing = call(['env', 'run', 'cts', '--', '/usr/bin/sha256sum', guest_binary],
+                            check=False, timeout=180)
+            reused = existing.returncode == 0
+            if not reused:
+                call(['env', 'put', 'cts', str(args.cts_binary.resolve()), guest_binary, '--executable'], timeout=300)
+                existing = call(['env', 'run', 'cts', '--', '/usr/bin/sha256sum', guest_binary], timeout=180)
+            if existing.stdout.decode('ascii').split()[0] != plan['cts_binary_sha256']:
+                raise ValueError('installed guest CTS ELF hash mismatch')
+            marker.write_text(json.dumps({'guest': guest_binary, 'sha256': plan['cts_binary_sha256'],
+                                          'reused_seed_binary': reused}))
     done = {r['case'] for r in report['cases']}
     pending = [c for c in cases if c not in done]
     prefix = hashlib.sha256(str(args.output).encode()).hexdigest()[:12]

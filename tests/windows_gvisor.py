@@ -27,9 +27,10 @@ def main():
     parser.add_argument('--suites')
     parser.add_argument('--case-filter', help='Colon-separated original case-name patterns')
     parser.add_argument('--timeout', type=float, default=20)
-    parser.add_argument('--memory-mib', type=int, default=2048)
+    parser.add_argument('--memory-mib', type=int, default=4096)
     parser.add_argument('--chunk-size', type=int, default=50)
     parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--test-on-gvisor', action='store_true', help='Use upstream TEST_ON_GVISOR mode; recorded separately')
     parser.add_argument('--reuse', type=Path, help='Reuse completed matching input/fixture results from a prior run')
     args = parser.parse_args()
     if args.memory_mib < 64 or args.timeout <= 0 or args.chunk_size < 1:
@@ -42,7 +43,7 @@ def main():
     from chunks import Progress, xml_rows
     from integrity import audit
     from run import (SINGLE_CASE_SUITES, TRACEE_WAIT, UPSTREAM_WAIT_TIMEOUTS,
-                     classify, guest_binary, guest_wrapper, save, suite_flags)
+                     classify, guest_binary, guest_terminal, guest_wrapper, save, suite_flags)
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     inventory = json.loads((args.inputs / 'inventory.json').read_text())
     integrity = audit(args.inputs / 'bin', inventory)
@@ -59,13 +60,17 @@ def main():
     args.output.mkdir(parents=True, exist_ok=args.resume)
     logs = args.output / 'logs'
     logs.mkdir(exist_ok=args.resume)
+    windows_waits = {'readv': {'ReadvTestNoFixture.TruncatedAtMax': 600},
+                     'socket_unix_pair': {'UnixSocketPeerCredRaceTest.SendCredsRacesWithPeerReap': 60}}
     plan = dict(platform='whpx', runner_sha256=digest(args.exe),
                 harness_sha256=digest(Path(__file__)), rootfs_sha256=digest(args.rootfs),
                 upstream=integrity['upstream'], suites=suites, cpus=4, memory_mib=args.memory_mib,
-                chunk_size=args.chunk_size, timeout=args.timeout, test_on_gvisor=False,
-                isolation='fresh private registry; guest netns loopback only; host interop denied',
-                fixture_limits=['host_pty has no redirected native PTY fixture',
-                                'external UDP interface fixtures are not provisioned'],
+                chunk_size=args.chunk_size, timeout=args.timeout, test_on_gvisor=args.test_on_gvisor,
+                windows_wait_timeouts=windows_waits,
+                isolation='fresh private registry; private guest netns; host interop denied',
+                network_fixture='external UDP suites: guest-only bridge eth0, 192.0.2.1/24 and 2001:db8::1/64, default routes via eth0',
+                host_pty_fixture='explicit guest PTY over original Windows I/O handles; inherited fd 3',
+                fixture_limits=['no host POSIX PTY passthrough or external network peer implied'],
                 original_harness_sha256={p.name: digest(p) for p in
                     (args.inputs / 'harness').glob('*.py')})
     if args.resume and json.loads((args.output / 'plan.json').read_text()) != plan:
@@ -75,8 +80,9 @@ def main():
     rows = json.loads((args.output / 'results.json').read_text()) if args.resume else []
     if args.reuse and not args.resume:
         previous = json.loads((args.reuse / 'plan.json').read_text())
-        for field in ('runner_sha256', 'rootfs_sha256', 'original_harness_sha256',
-                      'isolation', 'cpus', 'memory_mib', 'timeout', 'chunk_size', 'test_on_gvisor'):
+        for field in ('runner_sha256', 'rootfs_sha256', 'harness_sha256', 'original_harness_sha256',
+                      'isolation', 'cpus', 'memory_mib', 'timeout', 'chunk_size', 'test_on_gvisor',
+                      'windows_wait_timeouts', 'network_fixture', 'host_pty_fixture'):
             if previous[field] != plan[field]: raise ValueError('reuse differs: ' + field)
         identities = {s['name']: s['sha256'] for s in previous['suites']}
         if any(identities.get(s['name']) != s['sha256'] for s in suites): raise ValueError('reuse binaries differ')
@@ -130,7 +136,8 @@ def main():
              complete=len(rows) == sum(len(s['cases']) for s in suites)))
 
     def allowance(suite, case):
-        return max(args.timeout, UPSTREAM_WAIT_TIMEOUTS.get(suite, {}).get(case, 0))
+        return max(args.timeout, UPSTREAM_WAIT_TIMEOUTS.get(suite, {}).get(case, 0),
+                   windows_waits.get(suite, {}).get(case, 0))
 
     def attempt(suite, cases):
         nonlocal serial
@@ -148,8 +155,16 @@ def main():
         shutil.copytree(suite_seed, work)
         wrapper = ('ip link set lo up; export GVISOR_PLATFORM_SUPPORT='
                    '32BIT:FALSE,ALIGNMENT_CHECK:FALSE,INT3:TRUE,VSYSCALL:FALSE,MULTIPROCESS:TRUE; '
-                   + guest_wrapper(suite, pid2=True, mount_fusectl=True))
-        argv = ['env', 'run', 'gvisor', '--', '/usr/bin/unshare', '-n', '/bin/sh', '-ec',
+                   + guest_wrapper(suite, pid2=True, test_on_gvisor=args.test_on_gvisor, mount_fusectl=True))
+        if suite in ('socket_ipv4_udp_unbound_external_networking',
+                     'socket_ipv6_udp_unbound_external_networking'):
+            wrapper = ('ip link add eth0 type bridge; '
+                       'ip addr add 192.0.2.1/24 brd + dev eth0; '
+                       'ip -6 addr add 2001:db8::1/64 dev eth0; '
+                       'ip link set eth0 up; ip route add default dev eth0; '
+                       'ip -6 route add default dev eth0; ' + wrapper)
+        terminal, wrapper = guest_terminal(suite, wrapper)
+        argv = ['env', 'run', 'gvisor', terminal, '--', '/usr/bin/unshare', '-n', '/bin/sh', '-ec',
                 wrapper, 'trames-gvisor', '/tmp/gvisor', *guest_binary(suite), *suite_flags(suite),
                 '--gtest_color=no', '--gtest_filter=' + ':'.join(cases),
                 '--gtest_output=xml:/tmp/gvisor/result.xml']

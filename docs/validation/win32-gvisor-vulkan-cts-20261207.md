@@ -95,8 +95,9 @@ NVIDIA 两个 Fail 均位于命令缓冲区重置：
 `VK_ERROR_OUT_OF_HOST_MEMORY`。超时为 multiview dynamic rendering 的
 `index.vertex_shader.no_queries.8_1_1_8`，由原始 CTS watchdog 终止。
 
-Intel 也有上述两个命令缓冲区重置失败，另外 16 个 Fail 均属于 multiview
-multisample-resolve（普通 render pass 与 renderpass2）；具体 case 名保存在 JSON
+Intel 也有上述两个命令缓冲区重置失败；另外 16 个 Fail 包括 15 个 multiview
+multisample-resolve（普通 render pass 与 renderpass2）和一个
+`api.command_buffers.many_indirect_draws_on_secondary`。具体 case 名保存在 JSON
 与原始 QPA。两块 GPU 的 17 个资源错误名称一致，集中在 semaphore chain 与
 max-concurrent 对象管理。修复后的 Debug 部署候选另跑 NVIDIA info 23 项：
 22 Pass、1 NotSupported。
