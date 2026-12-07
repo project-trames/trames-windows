@@ -30,6 +30,8 @@ internal sealed class LauncherWindow : Window
     private sealed record Draft(string Revision, Dictionary<string, object?> Changes);
     private readonly Dictionary<string, Draft> drafts = [];
     private string? errorMessage;
+    private int applications;
+    private bool managerHidden;
     private bool busy;
     private readonly Dictionary<string, Process> presenters = [];
     public LauncherWindow(BackendClient backend)
@@ -72,6 +74,12 @@ internal sealed class LauncherWindow : Window
         create.Click += async (_, _) => await CreateAsync();
         start.Click += async (_, _) => await RunSelectedAsync("start");
         stop.Click += async (_, _) => await RunSelectedAsync("stop");
+        AppWindow.Closing += (_, e) =>
+        {
+            // Existing exec transports drain until their guest applications end.
+            // Hiding the manager keeps its stdout/stderr readers valid.
+            if (applications > 0) { e.Cancel = true; managerHidden = true; AppWindow.Hide(); }
+        };
         Closed += (_, _) => lifetime.Cancel();
         ShowEnvironment();
         Activated += async (_, _) => { if (!busy && environments.Items.Count == 0) await RefreshAsync(); };
@@ -185,13 +193,15 @@ internal sealed class LauncherWindow : Window
     }
     private async void Launch(EnvironmentRow row, params string[] arguments)
     {
+        applications++;
         try
         {
             // Guest application lifetime is independent of the launcher window.
             await backend.RunAsync(new[] { "env", "exec", row.Path, "--" }.Concat(arguments).ToArray(),
                 line => DispatcherQueue.TryEnqueue(() => output.Text += line + "\n"));
         }
-        catch (Exception error) { TramesApplication.Log(error); DispatcherQueue.TryEnqueue(() => status.Text = error.Message); }
+        catch (Exception error) { TramesApplication.Log(error); DispatcherQueue.TryEnqueue(() => status.Text = errorMessage = error.Message); }
+        finally { applications--; if (managerHidden && applications == 0) Close(); }
     }
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
     private async Task CreateAsync()

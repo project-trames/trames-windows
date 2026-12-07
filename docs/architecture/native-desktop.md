@@ -27,7 +27,9 @@ guest. Layout uses actual Windows DPI/work area and semantic theme resources.
 There is no refresh timer.
 
 Each environment has its own WinUI presenter process, independent of manager
-window lifetime. Source EOF/failure exits the presenter, reclaiming even unread
+window lifetime. A manager with running application transports hides on close,
+continues draining those original exec clients, and exits after the last one
+finishes. Source EOF/failure exits the presenter, reclaiming even unread
 capability slots after Runtime failure. Private native AF_UNIX carries bounded,
 versioned, little-endian length-prefixed JSON metadata, never pixel payloads.
 One presenter is authenticated by retained process handle and same-user SID.
