@@ -62,3 +62,11 @@ engine.rs / writes.rs 热路径切回 e42d0c0 对照。GUI、GPU DLL、guest、c
 和23.6%总CPU，且后台负载可变；因此不把首次差值当作确定收益，热启动也未见明显
 改善。确认的结果是令牌查询/成员组重建减少以及profiler累计刷新成本下降。完整
 Firefox 3–5 s和后续方案阶段仍未完成。
+
+## 干净 dev 安装补验 · 2026-12-09
+
+暂停前已完成的正式dev构建为产品2ad29e1 / Runtime036dc533，dirty=false。
+恢复后从已安装dev核验14个源码哈希、Mesa产物与配方哈希；Firefox EGL识别RTX4070SUPER，
+60帧Wayland Vulkan正常退出，时钟探针通过，cpus=all，所有dev guest最终停止。
+stable组件与原先哈希完全一致。记录见同目录installed-smoke.json、
+installed-components.json、installed-guest-timers.csv。未因暂停/恢复重跑完整验收。
