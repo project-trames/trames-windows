@@ -149,15 +149,12 @@ impl Executor {
     fn host(error: impl std::fmt::Display) -> Fault {
         Fault::Host(error.to_string())
     }
-    fn memory(state: &X86_64UserState, error: MemoryError) -> Fault {
+    fn memory(pc: u64, error: MemoryError) -> Fault {
         match error {
             MemoryError::BackingIo(95) | MemoryError::InvalidRange => {
                 Self::host(format!("amd64 memory admission: {error}"))
             }
-            _ => Fault::Memory {
-                pc: state.regs.rip,
-                error,
-            },
+            _ => Fault::Memory { pc, error },
         }
     }
     fn synchronize(&mut self, memory: &View) -> std::result::Result<(), Fault> {
@@ -382,7 +379,7 @@ impl Executor {
         memory: &View,
         address: u64,
         access: Access,
-        state: &X86_64UserState,
+        pc: u64,
     ) -> std::result::Result<(), Fault> {
         let _measurement = super::profile::enter("admission");
         #[cfg(test)]
@@ -406,7 +403,7 @@ impl Executor {
             // sparse first page. Runtime refuses nonuniform/bounded/COW cases.
             // Keep 4KiB PTEs and exact page byte gates after native GPA admission.
             unsafe { memory.export_hardware_range(va, || vm.range()) }
-                .map_err(|error| Self::memory(state, error))?;
+                .map_err(|error| Self::memory(pc, error))?;
             // export_range may return an older extent after a fork. The
             // separate Runtime proof also checks COW and uniform private RW.
             if let Some(range) = memory.hardware_block_range(va) {
@@ -438,7 +435,7 @@ impl Executor {
         }
         memory
             .check(address, 1, access)
-            .map_err(|error| Self::memory(state, error))?;
+            .map_err(|error| Self::memory(pc, error))?;
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
         let created = std::cell::Cell::new(false);
@@ -460,7 +457,7 @@ impl Executor {
                 },
             )
         }
-        .map_err(|error| Self::memory(state, error))?;
+        .map_err(|error| Self::memory(pc, error))?;
         if !created.get() {
             if let Some(path) = &mut path {
                 path.classify("pf_fast");
@@ -488,7 +485,7 @@ impl Executor {
                 "amd64 fault on an already current hardware mapping",
             ));
         }
-        self.install_page(memory, va, &owner, info, state)?;
+        self.install_page(memory, va, &owner, info, pc)?;
         if !created.get() && !info.permissions.write {
             // Reuse only already resident/exported canonical bytes, as HVF
             // does for a migrated task. Limit this to read-only leaves so
@@ -505,7 +502,7 @@ impl Executor {
                 }
                 if let Some((owner, info)) = memory.retained_hardware_page(address) {
                     if info.permissions.read && !info.permissions.write && owner.is_live() {
-                        self.install_page(memory, address, &owner, info, state)?;
+                        self.install_page(memory, address, &owner, info, pc)?;
                         let _measurement = super::profile::enter("neighbor");
                     }
                 }
@@ -530,7 +527,7 @@ impl Executor {
         va: u64,
         owner: &Arc<dyn HardwareStorage>,
         info: HardwarePageInfo,
-        state: &X86_64UserState,
+        pc: u64,
     ) -> std::result::Result<(), Fault> {
         if info.permissions.execute {
             self.vm
@@ -545,7 +542,7 @@ impl Executor {
             .writable
             .then(|| memory.hardware_write_frame(va))
             .transpose()
-            .map_err(|error| Self::memory(state, error))?;
+            .map_err(|error| Self::memory(pc, error))?;
         self.machine
             .map(
                 va,
@@ -585,6 +582,7 @@ impl Executor {
         for _ in 0..64 {
             match self.machine.event()? {
                 Event::Doorbell(value) => return Ok(value),
+                Event::Exception { .. } => return Ok(2),
                 Event::Interrupted if begin.elapsed() < Duration::from_millis(50) => {}
                 _ => break,
             }
@@ -644,6 +642,7 @@ impl Executor {
             state.fault_address,
             state.orig_rax,
         );
+        let mut unpublished = false;
         let result = (|| -> std::result::Result<Outcome, Fault> {
             let retained = self.budget.take();
             let now = Instant::now();
@@ -717,10 +716,62 @@ impl Executor {
                     self.machine.cancellation().cancel().map_err(Self::host)?;
                 }
                 let event = self.machine.event();
-                // Publish all stores even on a subsequent CPU/transport error.
+                unpublished = true;
+                if let Ok(Event::Exception {
+                    vector: 14,
+                    error,
+                    address,
+                }) = event
+                {
+                    if error & 4 != 0 && error & !0x17 == 0 {
+                        let repaired = (|| -> std::result::Result<bool, Fault> {
+                            // Exit flags alone do not prove PendingEvent/NMI state.
+                            // Keep the short event-register check; no FP/TLS get.
+                            self.machine.settled().map_err(Self::host)?;
+                            self.map_page(
+                                memory,
+                                address,
+                                access_from_error(error),
+                                self.machine.mailbox_pc(),
+                            )?;
+                            if self.version != Some(memory.hardware_view_version()) {
+                                self.synchronize(memory)?;
+                            }
+                            if Instant::now() >= end {
+                                return Ok(false);
+                            }
+                            self.machine
+                                .resume_from_mailbox(logical_fault)
+                                .map_err(Self::host)?;
+                            Ok(true)
+                        })();
+                        if matches!(repaired, Ok(true)) {
+                            continue;
+                        }
+                        // Only an actual handoff/error needs the full user state.
+                        *state = self
+                            .machine
+                            .capture(Location::Exception)
+                            .map_err(Self::host)?;
+                        repaired?;
+                        (
+                            state.trap,
+                            state.error_code,
+                            state.fault_address,
+                            state.orig_rax,
+                        ) = logical_fault;
+                        return Ok(Outcome::Yield { instructions: 0 });
+                    }
+                }
+                // Non-internal exits retain publication before the handoff.
                 self.writes.publish(memory).map_err(Self::host)?;
+                unpublished = false;
                 let event = event.map_err(Self::host)?;
-                let mailbox = match event {
+                let mailbox_event = match event {
+                    Event::Exception { .. } => Event::Doorbell(2),
+                    other => other,
+                };
+                let mailbox = match mailbox_event {
                     Event::Doorbell(value) => {
                         *state = self
                             .machine
@@ -732,6 +783,7 @@ impl Executor {
                             .map_err(Self::host)?;
                         Some(value)
                     }
+                    Event::Exception { .. } => unreachable!("normalized exception"),
                     Event::Interrupted | Event::Lease(_) => {
                         drop(guard.take());
                         let deadline_expired = self.timer.expired();
@@ -826,7 +878,7 @@ impl Executor {
                     Some(Exception::PageFault { address, access }) => {
                         // Only shadow mapping misses are repaired here. Original
                         // Memory admission decides COW/waits and permanent faults.
-                        self.map_page(memory, address, access, state)?;
+                        self.map_page(memory, address, access, state.regs.rip)?;
                         // A repaired shadow #PF is internal to entry: retain
                         // the task's accepted syscall and Linux last trap.
                         (
@@ -870,6 +922,14 @@ impl Executor {
                 }
             }
         })();
+        // Internal retries can have executed stores before any error/deadline.
+        // Tokens own frozen-view metadata; bulk removal only covers private RW
+        // RAM, whose publication is the VM dirty bit. Publish before returning.
+        let result = if unpublished {
+            self.writes.publish(memory).map_err(Self::host).and(result)
+        } else {
+            result
+        };
         match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -884,6 +944,16 @@ impl Drop for Executor {
         super::profile::flush();
         self.finish_assignment();
         self.interrupt.retire();
+    }
+}
+
+fn access_from_error(error: u64) -> Access {
+    if error & 16 != 0 {
+        Access::Execute
+    } else if error & 2 != 0 {
+        Access::Write
+    } else {
+        Access::Read
     }
 }
 

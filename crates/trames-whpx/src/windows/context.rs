@@ -258,7 +258,10 @@ impl Machine {
             },
             WHV_REGISTER_VALUE { Reg64: 2 },
         ]);
-        self.set(&names, &values)
+        self.set(&names, &values)?;
+        self.pending_io = None;
+        self.mailbox_exception = false;
+        Ok(())
     }
 
     pub(super) fn settled(&self) -> Result<()> {
@@ -292,12 +295,11 @@ impl Machine {
         // One stopped-vCPU snapshot proves pending-event safety and captures
         // FP/TLS/fault state together. Ordinary OUT checkpoints use mailbox
         // GPRs; a live CPL3 interruption includes its 18 GPRs in this same get.
-        let mut names = Vec::with_capacity(51);
+        let mut names = Vec::with_capacity(50);
         names.extend(fp_names());
         names.extend([
             WHvX64RegisterFs,
             WHvX64RegisterGs,
-            WHvX64RegisterRip,
             WHvX64RegisterCr2,
             WHvRegisterPendingInterruption,
             WHvRegisterPendingEvent,
@@ -326,7 +328,7 @@ impl Machine {
             ]);
         }
         let values = self.get(&names)?;
-        Self::require_settled(Self::events_from_values(&values[30..33]))?;
+        Self::require_settled(Self::events_from_values(&values[29..32]))?;
         self.settled_event_proof.set(true);
         let mut state = X86_64UserState::default();
         // SAFETY: exclusive local plain-u64 output, no reference into guest RAM.
@@ -352,8 +354,7 @@ impl Machine {
         state.gs_base = gs.Base;
         state.fs_selector = fs.Selector;
         state.gs_selector = gs.Selector;
-        let exception =
-            unsafe { values[28].Reg64 } == monitor::VIRTUAL_BASE + monitor::EXCEPTION_OFFSET;
+        let exception = self.mailbox_exception;
         state.cs = if exception {
             self.cpu.ram.word(MAILBOX + 0x90) as u16
         } else {
@@ -375,9 +376,9 @@ impl Machine {
         } else {
             0
         };
-        state.fault_address = unsafe { values[29].Reg64 };
+        state.fault_address = unsafe { values[28].Reg64 };
         if live_user {
-            let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[33 + i].Reg64 });
+            let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[32 + i].Reg64 });
             // repr(C), exactly the original eighteen mailbox-order u64 fields.
             state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
             state.orig_rax = u64::MAX;

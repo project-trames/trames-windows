@@ -723,7 +723,7 @@ fn warmed_syscall_register_traffic_is_bounded() {
         started.elapsed().as_nanos()
     );
     assert!(
-        t.gets.get() <= iterations && t.sets.get() <= iterations * 2,
+        t.gets.get() <= iterations && t.sets.get() <= iterations,
         "ordinary mailbox roundtrip must batch its register transfer"
     );
 }
@@ -1057,6 +1057,121 @@ fn vdso_getcpu_descriptor_follows_the_runtime_slot_without_register_calls() {
         assert_eq!(
             machine.checkpoint_user().unwrap().regs.r12,
             u64::from(processor)
+        );
+    }
+}
+
+#[test]
+fn accepted_out_continuation_is_lazy_and_direct_run_still_completes_it() {
+    let mut machine = Machine::new().unwrap();
+    let code = [
+        0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x49, 0x89, 0xc4, 0xb8, 110, 0, 0, 0, 0x0f, 0x05,
+    ];
+    machine
+        .map_page(CODE, &code, super::super::Permissions::RX)
+        .unwrap();
+    machine
+        .restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000))
+        .unwrap();
+    machine.register_traffic.clear();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    assert_eq!(
+        machine.register_traffic.sets.get(),
+        0,
+        "OUT must not eagerly write RIP"
+    );
+    assert_eq!(machine.checkpoint_user().unwrap().orig_rax, 39);
+    machine.syscall_return(77).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    let state = machine.checkpoint_user().unwrap();
+    assert_eq!(state.orig_rax, 110);
+    assert_eq!(state.regs.r12, 77);
+    assert_eq!(
+        machine.register_traffic.sets.get(),
+        1,
+        "direct run completes one deferred OUT"
+    );
+}
+
+#[test]
+fn internal_fault_retries_preserve_fp_tls_and_materialize_only_at_handoff() {
+    // mov eax,0x12345678; movd xmm0,eax; fld1; mov ecx,64;
+    // loop: mov rbx,[rdi]; add rdi,4096; dec ecx; jnz loop
+    let prefix = [
+        0xb8, 0x78, 0x56, 0x34, 0x12, 0x66, 0x0f, 0x6e, 0xc0, 0xd9, 0xe8, 0xb9, 64, 0, 0, 0, 0x48,
+        0x8b, 0x1f, 0x48, 0x81, 0xc7, 0, 0x10, 0, 0, 0xff, 0xc9, 0x75, 0xf2,
+    ];
+    for real_fault in [false, true] {
+        let mut code = prefix.to_vec();
+        let fault_pc = CODE + code.len() as u64 + 7;
+        if real_fault {
+            code.extend_from_slice(&[0x48, 0x81, 0xef, 0, 0, 4, 0, 0x48, 0x89, 0x1f]);
+        }
+        code.extend_from_slice(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        let mut memory = memory(&code);
+        memory
+            .map(DATA + PAGE as u64, 63 * PAGE as u64, Permissions::RW)
+            .unwrap();
+        for page in 0..64u64 {
+            memory
+                .write_array(DATA + page * PAGE as u64, (page + 1).to_le_bytes())
+                .unwrap();
+        }
+        memory
+            .protect(DATA, 64 * PAGE as u64, Permissions::R)
+            .unwrap();
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA;
+        state.fs_base = 0x1234_5000;
+        state.gs_base = 0x3214_5000;
+        state.trap = 3;
+        state.error_code = 42;
+        state.fault_address = 0xdead_beef;
+        let mut e = Executor::new().unwrap();
+        e.machine.register_traffic.clear();
+        let outcome = e.run(&mut state, &mut view, Duration::from_secs(2));
+        if real_fault {
+            assert!(
+                matches!(outcome, Outcome::Fault(Fault::Memory { pc, error: MemoryError::Permission { address: DATA, access: Access::Write } }) if pc == fault_pc),
+                "{outcome:?}"
+            );
+            assert_eq!(state.regs.rip, fault_pc);
+            assert_eq!(state.trap, 14);
+        } else {
+            assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+            assert_eq!(state.regs.rbx, 64);
+            assert_eq!(
+                (state.trap, state.error_code, state.fault_address),
+                (3, 42, 0xdead_beef),
+                "internal fault metadata leaked into the syscall"
+            );
+        }
+        assert_eq!(&state.fp.0[160..164], &0x1234_5678u32.to_le_bytes());
+        assert_ne!(state.fp.0[4], 0, "x87 stack must survive internal retries");
+        assert_eq!((state.fs_base, state.gs_base), (0x1234_5000, 0x3214_5000));
+        assert!(e.shadow_faults >= 16, "test must exercise many cold leaves");
+        let traffic = &e.machine.register_traffic;
+        assert!(
+            traffic.get_registers.get() <= e.shadow_faults as u64 * 3 + 40,
+            "full capture repeated across {} faults: {} registers",
+            e.shadow_faults,
+            traffic.get_registers.get()
+        );
+        assert!(
+            traffic.set_registers.get() <= e.shadow_faults as u64 * 2 + 40,
+            "full restore repeated across {} faults: {} registers",
+            e.shadow_faults,
+            traffic.set_registers.get()
         );
     }
 }

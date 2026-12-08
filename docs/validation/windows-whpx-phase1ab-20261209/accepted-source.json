@@ -1,0 +1,6 @@
+{
+  "crates/trames-whpx/src/windows/context.rs": "93bb5df6d6bc04f7d766bda7635e37ef36bd6b0f243cb33c63c9d330b0c7ce14",
+  "crates/trames-whpx/src/windows/engine.rs": "d977c64190fec254d652f776dd1d56d88cbd356217b0b27e25432e4c927f056e",
+  "crates/trames-whpx/src/windows/engine/tests.rs": "70730f5d50ddc4355062d9fb20ac7843c732a574086fa825b995147928d9e407",
+  "crates/trames-whpx/src/windows/mod.rs": "92bbef66307b681c85bbb8292dbd13d82306e69769d92d5cc507931254336402"
+}

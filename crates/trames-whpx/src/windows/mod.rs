@@ -352,6 +352,11 @@ pub(super) struct AddressSpace(Tables<Page>);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
     Doorbell(u8),
+    Exception {
+        vector: u64,
+        error: u64,
+        address: u64,
+    },
     Interrupted,
     Lease(u64),
 }
@@ -390,6 +395,8 @@ pub struct Machine {
     tables: Tables<Page>,
     users: BTreeMap<u64, (Page, Permissions)>,
     stop: Stop,
+    pending_io: Option<u64>,
+    mailbox_exception: bool,
     settled_event_proof: std::cell::Cell<bool>,
     retired_spaces: Vec<AddressSpace>,
     _owner: std::marker::PhantomData<Rc<()>>,
@@ -427,6 +434,8 @@ impl Machine {
             tables,
             users: BTreeMap::new(),
             stop: Stop::Initial,
+            pending_io: None,
+            mailbox_exception: false,
             settled_event_proof: std::cell::Cell::new(false),
             retired_spaces: Vec::new(),
             _owner: std::marker::PhantomData,
@@ -597,8 +606,14 @@ impl Machine {
         if self.stop == Stop::Failed {
             return Err(Error("cannot resume failed WHPX machine".into()));
         }
+        // Direct users may run again without restore_user. Complete only that
+        // accepted OUT here; normal executor restores replace RIP in one batch.
+        let pending_io = self.pending_io.take();
         self.stop = Stop::Failed;
         self.settled_event_proof.set(false);
+        if let Some(next) = pending_io {
+            self.set64(WHvX64RegisterRip, next)?;
+        }
         loop {
             let mut exit = WHV_RUN_VP_EXIT_CONTEXT::default();
             // SAFETY: same owner thread, sole vCPU run, no live RAM borrows.
@@ -650,9 +665,10 @@ impl Machine {
                     }
                     // WHP may omit InstructionBytes for this scalar OUT. The
                     // accepted CPL0 RIP names our immutable RX monitor image.
-                    // WHP exits before the instruction. Unlike KVM, advancing
-                    // RIP explicitly completes this accepted scalar OUT.
-                    self.set64(WHvX64RegisterRip, expected + 2)?;
+                    // Retain its accepted continuation. A normal restore or
+                    // internal fault resume replaces RIP, avoiding a second set.
+                    self.pending_io = Some(expected + 2);
+                    self.mailbox_exception = marker == 2;
                     self.stop = Stop::Mailbox;
                     self.after_flush();
                     if marker == 1 {
@@ -696,7 +712,15 @@ impl Machine {
     pub(super) fn event(&mut self) -> Result<Event> {
         Ok(match self.run()? {
             Exit::Syscall => Event::Doorbell(1),
-            Exit::Exception { .. } => Event::Doorbell(2),
+            Exit::Exception {
+                vector,
+                error,
+                address,
+            } => Event::Exception {
+                vector,
+                error,
+                address,
+            },
             Exit::Canceled => Event::Interrupted,
             Exit::Lease(gpa) => Event::Lease(gpa),
         })
@@ -704,7 +728,47 @@ impl Machine {
     pub(super) fn restore(&mut self, state: &X86_64UserState) -> Result<()> {
         self.restore_user(state)
     }
+    /// The authenticated exception shim has reset RSP and cleared DF; it has
+    /// not touched FP/TLS. RESUME restores every user GPR/flag from the mailbox.
+    pub(super) fn resume_from_mailbox(
+        &mut self,
+        logical_fault: (u64, u64, u64, u64),
+    ) -> Result<()> {
+        self.mutable_checkpoint()?;
+        self.settled()?;
+        // Keep internal shadow faults out of the original Linux last-trap/CR2
+        // state. The next SYSCALL overwrites GPRs/orig_rax, not these fields.
+        for (offset, value) in [
+            (0xb8, logical_fault.0),
+            (0xa0, logical_fault.1),
+            (0xb0, logical_fault.2),
+            (0xc8, logical_fault.3),
+        ] {
+            self.cpu.ram.put(MAILBOX + offset, &value.to_le_bytes());
+        }
+        self.set(
+            &[WHvX64RegisterRip, WHvX64RegisterCr2],
+            &[
+                WHV_REGISTER_VALUE { Reg64: RESUME },
+                WHV_REGISTER_VALUE {
+                    Reg64: logical_fault.2,
+                },
+            ],
+        )?;
+        self.pending_io = None;
+        Ok(())
+    }
+    pub(super) fn mailbox_pc(&self) -> u64 {
+        self.cpu.ram.word(MAILBOX + 0x80)
+    }
     pub(super) fn location(&self) -> Result<Option<trames_x86_64::checkpoint::Location>> {
+        if self.stop == Stop::Mailbox && self.pending_io.is_some() {
+            return Ok(Some(if self.mailbox_exception {
+                trames_x86_64::checkpoint::Location::Exception
+            } else {
+                trames_x86_64::checkpoint::Location::Restoring
+            }));
+        }
         let values = self.get(&[WHvX64RegisterRip, WHvX64RegisterCs])?;
         Ok(trames_x86_64::checkpoint::location(
             unsafe { values[0].Reg64 },
@@ -755,6 +819,7 @@ impl Machine {
         // Each accepted location proves either a complete mailbox or live CPL3
         // registers. No table/memory assignment is permitted before this proof.
         self.stop = Stop::Mailbox;
+        self.mailbox_exception = location == Location::Exception;
         let result = (|| {
             let mut state = self.checkpoint_at(location == Location::User)?;
             if location == Location::User {
@@ -773,7 +838,11 @@ impl Machine {
         if self.stop != Stop::Mailbox {
             return Err(Error("syscall return requires an accepted mailbox".into()));
         }
-        if self.get64(WHvX64RegisterRip)? != RESUME {
+        let continuation = match self.pending_io {
+            Some(next) => next == RESUME,
+            None => self.get64(WHvX64RegisterRip)? == RESUME,
+        };
+        if self.mailbox_exception || !continuation {
             return Err(Error(
                 "syscall return requires its accepted continuation".into(),
             ));
