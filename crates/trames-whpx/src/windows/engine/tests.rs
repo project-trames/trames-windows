@@ -52,6 +52,49 @@ fn host_byte_lease_returns_wait_and_recovers_after_original_wakeup() {
     assert_eq!(state.regs.rbx, 99);
 }
 #[test]
+fn typed_host_atomic_races_a_running_vcpu_without_native_map_changes() {
+    use trames_memory::{AtomicOp, CpuMemory};
+    // mov ecx,20000; lock add dword [rdi],1; dec ecx; jnz loop; getpid
+    let mut memory = memory(&[
+        0xb9, 0x20, 0x4e, 0, 0, 0xf0, 0x83, 0x07, 1, 0xff, 0xc9, 0x75, 0xf8, 0xb8, 39, 0, 0, 0,
+        0x0f, 0x05,
+    ]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(view.read_array::<4>(DATA).unwrap(), 20_000u32.to_le_bytes());
+    view.write_array(DATA, 0u32.to_le_bytes()).unwrap();
+    state.regs.rip = CODE;
+    let mut host_view = view.clone();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let ready = barrier.clone();
+    let maps = super::super::profile::test_calls("map");
+    let unmaps = super::super::profile::test_calls("unmap");
+    let host = std::thread::spawn(move || {
+        ready.wait();
+        for _ in 0..20_000 {
+            host_view.atomic_op(DATA, 4, AtomicOp::Add(1)).unwrap();
+        }
+    });
+    barrier.wait();
+    // Executor stays on the thread that owns its native vCPU.
+    let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+    host.join().unwrap();
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(view.read_array::<4>(DATA).unwrap(), 40_000u32.to_le_bytes());
+    assert_eq!(super::super::profile::test_calls("map"), maps);
+    assert_eq!(super::super::profile::test_calls("unmap"), unmaps);
+}
+
+#[test]
 fn assignment_keeps_short_syscall_budget_and_rearms_shorter_deadline() {
     let mut memory = memory(&[0x0f, 0x05, 0xeb, 0xfc]);
     let mut registry = Registry::default();
