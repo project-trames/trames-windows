@@ -58,3 +58,8 @@ get 次数减少约71%，累计耗时减少约55%。运行工作量/退出数量
 
 Phase 1A/B 首轮 profiler 的退出超时仍是未查明遗留；后续成功关闭不等于已修复。
 [原始证据、脚本、源码 SHA-256 与 profiler](windows-whpx-closed-events-20261209/evidence.zip)。
+
+正式安装核验：clean dev `511633cbc88fac2afa62eb70510e385d4a7e90ed` / Runtime
+`af703e1d405289873cf142a01b38505c7b05030b`，EGL/RTX、60 帧 Vulkan、timer probe
+通过；20 逻辑核、所有 guest 已停止、stable 哈希未变。见 installed-smoke/components
+JSON 与 timer CSV。后续懒惰 FP/TLS 开发改动不包含在这些安装结果中。
