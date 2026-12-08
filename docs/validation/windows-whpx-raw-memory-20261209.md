@@ -58,3 +58,8 @@ Geekbench 6.7.1额外首项诊断：既有CTS/systemd、cpus=all（guest实际20
 60.057s到期由guest timeout退出124，只观察到File Compression，未完成首项，无完整分数。
 未据此宣称Geekbench已恢复；按计划继续映射/CPUID/扩展状态阶段。CTS正常停止且原4核/
 4096MiB配置逐字段恢复，全部guest停止，无强制backend终止。原始JSON/脚本在证据包内。
+
+正式安装核验：clean dev `52aa92e6fc51e30c65a53d534949c19fef8cbe85` / Runtime
+`0c98478d49693667e03fdb309600a2aabd3299c9`；6份源码SHA与Mesa recipe/files一致。
+EGL/RTX、60帧Vulkan、timer probe通过；Alpine cpus=all、全部guest已停止，stable组件
+SHA-256未变。见installed-smoke/components JSON与timer CSV。
