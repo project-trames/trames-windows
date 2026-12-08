@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+use trames_execution::ExecutionInterrupt as _;
 use trames_memory::{parallel::Registry, Memory, Permissions};
 const CODE: u64 = 0x400000;
 const DATA: u64 = 0x1_0000_0000;
@@ -1449,4 +1450,247 @@ fn closed_event_proof_rejects_unknown_exit_bits_and_explicit_nmi_state() {
         .unwrap();
     machine.restore_user(&state).unwrap();
     assert!(machine.closed_event_sources.get());
+}
+
+#[test]
+fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
+    // fld1; mov eax,0x12345678; movd xmm0,eax; getpid
+    let mut memory = memory(&[
+        0xd9, 0xe8, 0xb8, 0x78, 0x56, 0x34, 0x12, 0x66, 0x0f, 0x6e, 0xc0, 0xb8, 39, 0, 0, 0, 0x0f,
+        0x05,
+    ]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.fs_base = DATA;
+    let mut e = Executor::new().unwrap();
+    e.begin_assignment().unwrap();
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    assert!(e.deferred_identity().is_some());
+    e.machine.register_traffic.clear();
+    let began = Instant::now();
+    for _ in 0..1000 {
+        state.regs.rip = CODE + 2;
+        assert!(matches!(
+            e.run_deferred(
+                &mut state,
+                &mut view,
+                Duration::from_secs(1),
+                Default::default()
+            ),
+            Outcome::Syscall { .. }
+        ));
+    }
+    let t = &e.machine.register_traffic;
+    eprintln!("WHPX_DEFERRED_REGISTER_TRAFFIC {{\"iterations\":1000,\"gets\":{},\"sets\":{},\"set_registers\":{},\"total_ns\":{}}}", t.gets.get(),t.sets.get(),t.set_registers.get(),began.elapsed().as_nanos());
+    assert_eq!(
+        t.gets.get(),
+        0,
+        "same-worker GPR-only entries need no FP/event get"
+    );
+    assert_eq!(
+        t.set_registers.get(),
+        1000,
+        "same live context resumes with RIP only"
+    );
+    state.regs.rax = 77; // a completed Runtime syscall result must survive.
+    e.materialize(&mut state).unwrap();
+    assert_eq!(state.regs.rax, 77);
+    assert_eq!(&state.fp.0[160..164], &0x1234_5678u32.to_le_bytes());
+    assert_ne!(state.fp.0[4], 0, "x87 register stack is actual guest state");
+    assert_eq!(state.fs_base, DATA);
+    assert!(e.deferred_identity().is_none());
+    e.finish_assignment();
+    let saved = state.fp.clone();
+    state.regs.rip = CODE + 2;
+    let mut other = Executor::new().unwrap();
+    assert!(matches!(
+        other.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(
+        state.fp, saved,
+        "full materialization survives a different vCPU"
+    );
+}
+
+#[test]
+fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
+    // movd xmm0,esi; mov rbx,fs:[0]; syscall
+    let mut memory = memory(&[
+        0x66, 0x0f, 0x6e, 0xc6, 0x64, 0x48, 0x8b, 0x1c, 0x25, 0, 0, 0, 0, 0x0f, 0x05,
+    ]);
+    memory.write_array(DATA, 11u64.to_le_bytes()).unwrap();
+    memory
+        .map(DATA + PAGE as u64, PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory
+        .write_array(DATA + PAGE as u64, 22u64.to_le_bytes())
+        .unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.fs_base = DATA;
+    state.regs.rax = 39;
+    state.regs.rsi = 0x11223344;
+    let mut e = Executor::new().unwrap();
+    e.begin_assignment().unwrap();
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 11);
+    state.fs_base = DATA + PAGE as u64;
+    state.regs.rip = CODE + 4; // skip MOVD: TLS edits must preserve live XMM0.
+    state.regs.rax = 39;
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 22);
+    e.materialize(&mut state).unwrap();
+    assert_eq!(&state.fp.0[160..164], &0x11223344u32.to_le_bytes());
+    // The FP field is a complete bank value. Partial FP edits must first
+    // materialize; replacing that value deliberately overrides the whole bank.
+    state.regs.rip = CODE + 4;
+    state.regs.rax = 39;
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    state.fp = trames_execution::X86_64FpState::default();
+    state.fp.0[160..164].copy_from_slice(&0x55667788u32.to_le_bytes());
+    state.fp.0[176..192].fill(0x55);
+    state.regs.rip = CODE + 4;
+    state.regs.rax = 39;
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    e.materialize(&mut state).unwrap();
+    e.finish_assignment();
+    assert_eq!(&state.fp.0[160..164], &0x55667788u32.to_le_bytes());
+    assert_eq!(&state.fp.0[176..192], &[0x55; 16]);
+    assert_eq!(state.fs_base, DATA + PAGE as u64);
+}
+
+#[test]
+fn deferred_deadline_interrupt_and_real_fault_return_complete_state() {
+    for stop in 0..3 {
+        // movd xmm0,esi; getpid; UD2
+        let mut memory = memory(&[
+            0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b,
+        ]);
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rsi = 0x55667788;
+        let mut e = Executor::new().unwrap();
+        e.begin_assignment().unwrap();
+        assert!(matches!(
+            e.run_deferred(
+                &mut state,
+                &mut view,
+                Duration::from_secs(1),
+                Default::default()
+            ),
+            Outcome::Syscall { .. }
+        ));
+        state.regs.rax = 99;
+        if stop == 1 {
+            e.interrupt.request_exit();
+        }
+        let duration = if stop == 0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(1)
+        };
+        let result = e.run_deferred(&mut state, &mut view, duration, Default::default());
+        if stop == 2 {
+            assert!(
+                matches!(
+                    result,
+                    Outcome::Fault(Fault::Exception(X86_64Exception { vector: 6, .. }))
+                ),
+                "{result:?}"
+            );
+        } else {
+            assert!(matches!(result, Outcome::Yield { .. }), "{result:?}");
+            assert_eq!(state.regs.rax, 99);
+        }
+        assert!(e.deferred_identity().is_none());
+        assert_eq!(&state.fp.0[160..164], &0x55667788u32.to_le_bytes());
+        e.finish_assignment();
+    }
+}
+
+#[test]
+fn deferred_tls_observation_and_context_syscall_take_the_complete_path() {
+    // Load the known DPL3 data descriptor into FS; movd xmm0,esi; arch_prctl.
+    let mut memory = memory(&[
+        0xb8, 0x2b, 0, 0, 0, 0x8e, 0xe0, 0x66, 0x0f, 0x6e, 0xc6, 0xb8, 158, 0, 0, 0, 0x0f, 0x05,
+    ]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.fs_base = DATA;
+    state.regs.rsi = 0x99aabbcc;
+    let mut e = Executor::new().unwrap();
+    e.begin_assignment().unwrap();
+    assert!(matches!(
+        e.run_deferred(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default()
+        ),
+        Outcome::Syscall { .. }
+    ));
+    assert!(
+        e.deferred_identity().is_none(),
+        "arch_prctl must never observe deferred TLS"
+    );
+    assert_eq!(state.fs_selector, 0x2b);
+    assert_eq!(
+        state.fs_base, 0,
+        "guest segment loads are observed, not guessed from the prior task snapshot"
+    );
+    assert_eq!(&state.fp.0[160..164], &0x99aabbccu32.to_le_bytes());
+    e.finish_assignment();
 }

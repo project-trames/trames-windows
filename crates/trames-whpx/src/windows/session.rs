@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn full_runtime_elf_processes_signals_memory_files_pipes_and_timers() {
     let image = include_bytes!(concat!(env!("OUT_DIR"), "/session.elf"));
-    for cpus in [1, 4] {
+    for cpus in [1, 20] {
         let mut runtime = trames_session::Runtime::<Cpu>::load(
             image,
             &["native-session".into(), "argument".into()],

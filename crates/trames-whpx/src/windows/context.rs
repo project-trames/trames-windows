@@ -268,22 +268,7 @@ impl Machine {
                 });
             }
         }
-        // SAFETY: repr(C) register struct is 18 initialized u64s, no padding.
-        let bytes = unsafe {
-            std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
-        };
-        self.cpu.ram.put(MAILBOX, bytes);
-        for (at, value) in [
-            (0x90, state.cs as u64),
-            (0x98, state.ss as u64),
-            (0xa0, state.error_code),
-            (0xa8, state.regs.rip),
-            (0xb0, state.fault_address),
-            (0xb8, state.trap),
-            (0xc8, state.orig_rax),
-        ] {
-            self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
-        }
+        self.put_user_mailbox(state);
         if !self.kernel_ready.get() {
             names.extend([
                 WHvX64RegisterCs,
@@ -312,6 +297,67 @@ impl Machine {
         self.kernel_ready.set(true);
         self.pending_io = None;
         self.mailbox_exception = false;
+        Ok(())
+    }
+
+    fn put_user_mailbox(&self, state: &X86_64UserState) {
+        // SAFETY: repr(C) register struct is 18 initialized u64s, no padding.
+        let bytes = unsafe {
+            std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
+        };
+        self.cpu.ram.put(MAILBOX, bytes);
+        for (at, value) in [
+            (0x90, state.cs as u64),
+            (0x98, state.ss as u64),
+            (0xa0, state.error_code),
+            (0xa8, state.regs.rip),
+            (0xb0, state.fault_address),
+            (0xb8, state.trap),
+            (0xc8, state.orig_rax),
+        ] {
+            self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
+        }
+    }
+    /// Same stopped processor under the explicit worker deferred-state lease.
+    /// The caller owns the GPR result; FP/TLS remain live and are not overwritten.
+    pub(super) fn restore_live(&mut self, state: &X86_64UserState) -> Result<()> {
+        let _restore = super::profile::enter("restore");
+        let _live = super::profile::enter("restore_live");
+        self.mutable_checkpoint()?;
+        if !self.kernel_ready.get() || !checkpoint::restorable(state) {
+            return Err(Error(
+                "deferred restore requires the same complete kernel checkpoint".into(),
+            ));
+        }
+        self.settled()?;
+        self.put_user_mailbox(state);
+        self.set64(WHvX64RegisterRip, RESUME)?;
+        self.pending_io = None;
+        self.mailbox_exception = false;
+        Ok(())
+    }
+    pub(super) fn capture_syscall_gpr(&self, state: &mut X86_64UserState) -> Result<()> {
+        let _measurement = super::profile::enter("checkpoint_mailbox");
+        if self.stop != Stop::Mailbox || self.mailbox_exception {
+            return Err(Error(
+                "deferred capture requires an authenticated syscall OUT".into(),
+            ));
+        }
+        self.settled()?;
+        // SAFETY: local initialized repr(C) bank, no reference into guest RAM.
+        let output = unsafe {
+            std::slice::from_raw_parts_mut(
+                (&raw mut state.regs).cast(),
+                size_of::<X86_64Registers>(),
+            )
+        };
+        self.cpu.ram.copy(MAILBOX, output);
+        state.cs = 0x33;
+        state.ss = 0x2b;
+        state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
+        state.error_code = self.cpu.ram.word(MAILBOX + 0xa0);
+        state.fault_address = self.cpu.ram.word(MAILBOX + 0xb0);
+        state.orig_rax = self.cpu.ram.word(MAILBOX + 0xc8);
         Ok(())
     }
 

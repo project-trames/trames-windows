@@ -13,6 +13,9 @@ _start:
     syscall
     testq %rax, %rax
     jne fail
+    /* Dirty hardware FP after the action syscall; no old Cpu.state image
+     * contains these values when getpid/kill use the deferred path. */
+    call set_fp
     movl $39, %eax
     syscall
     movq %rax, %rdi
@@ -23,6 +26,7 @@ _start:
     jne fail
     cmpq $1, delivered(%rip)
     jne fail
+    call verify_fp
     movl $9, %eax
     xorl %edi, %edi
     movl $8192, %esi
@@ -35,6 +39,7 @@ _start:
     js fail
     movq %rax, %r15
     movq $123, (%r15)
+    call set_fp
     movl $57, %eax
     syscall
     testq %rax, %rax
@@ -51,6 +56,7 @@ _start:
     jne fail
     cmpl $1792, status(%rip)
     jne fail
+    call verify_fp
     cmpq $123, (%r15)
     jne fail
     movl $13, %eax
@@ -173,6 +179,7 @@ recovered:
     syscall
     ud2
 child:
+    call verify_fp
     movq $99, (%r15)
     movl $1, %eax
     movl $1, %edi
@@ -186,6 +193,26 @@ child:
     syscall
     ud2
 usr_handler:
+    /* Linux ucontext.mcontext.fpregs points to the public FXSAVE image. */
+    movq 224(%rdx), %rax
+    movl $81, %edi
+    cmpl $0x12345678, 160(%rax)
+    jne fail_fp
+    movl $82, %edi
+    cmpl $0x87654321, 400(%rax)
+    jne fail_fp
+    movl $83, %edi
+    cmpl $0x3f80, 24(%rax)
+    jne fail_fp
+    movl $84, %edi
+    cmpw $0x3fff, 40(%rax)
+    jne fail_fp
+    /* Clobber every tested bank in the handler; rt_sigreturn must restore it. */
+    pxor %xmm0, %xmm0
+    pxor %xmm15, %xmm15
+    ldmxcsr handler_mxcsr(%rip)
+    fninit
+    fldz
     incq delivered(%rip)
     ret
 segv_handler:
@@ -202,6 +229,39 @@ segv_handler:
     movq %rax, 168(%rdx)
     incq rejected(%rip)
     ret
+set_fp:
+    movl $0x12345678, %eax
+    movd %eax, %xmm0
+    movl $0x87654321, %eax
+    movd %eax, %xmm15
+    ldmxcsr desired_mxcsr(%rip)
+    fld1
+    ret
+verify_fp:
+    movl $85, %edi
+    movd %xmm0, %eax
+    cmpl $0x12345678, %eax
+    jne fail_fp
+    movl $86, %edi
+    movd %xmm15, %eax
+    cmpl $0x87654321, %eax
+    jne fail_fp
+    movl $87, %edi
+    stmxcsr observed_mxcsr(%rip)
+    cmpl $0x3f80, observed_mxcsr(%rip)
+    jne fail_fp
+    movl $88, %edi
+    fstpt observed_x87(%rip)
+    cmpw $0x3fff, observed_x87+8(%rip)
+    jne fail_fp
+    movabsq $0x8000000000000000, %rax
+    cmpq %rax, observed_x87(%rip)
+    jne fail_fp
+    ret
+fail_fp:
+    movl $60, %eax
+    syscall
+    ud2
 restorer:
     movl $15, %eax
     syscall
@@ -217,6 +277,9 @@ parent_text: .ascii "parent ok\n"
 pipe_data: .ascii "pipe"
 file_data: .ascii "disk"
 path: .asciz "/native.txt"
+.align 4
+desired_mxcsr: .long 0x3f80
+handler_mxcsr: .long 0x5f80
 .align 8
 delay: .quad 0, 1000000
 .data
@@ -230,4 +293,7 @@ rejected: .skip 8
 status: .skip 8
 pipe_fds: .skip 8
 buffer: .skip 32
+.align 16
+observed_x87: .skip 16
+observed_mxcsr: .skip 4
 .section .note.GNU-stack,"",@progbits

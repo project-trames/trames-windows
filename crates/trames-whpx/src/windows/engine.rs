@@ -46,8 +46,48 @@ struct AddressSpace {
     publication: Option<trames_memory::HardwarePublication>,
     used: u64,
 }
+/// Only metadata for this task's explicit worker lease; no guest-memory pin.
+struct DeferredContext {
+    fp: trames_execution::X86_64FpState,
+    fs: (u16, u64),
+    gs: (u16, u64),
+    cr2: u64,
+}
+impl DeferredContext {
+    fn new(state: &X86_64UserState) -> Self {
+        Self {
+            fp: state.fp.clone(),
+            fs: (state.fs_selector, state.fs_base),
+            gs: (state.gs_selector, state.gs_base),
+            cr2: state.fault_address,
+        }
+    }
+    fn modified(&self, state: &X86_64UserState) -> bool {
+        self.fp != state.fp
+            || self.fs != (state.fs_selector, state.fs_base)
+            || self.gs != (state.gs_selector, state.gs_base)
+            || self.cr2 != state.fault_address
+    }
+    fn observe(self, state: &mut X86_64UserState, observed: X86_64UserState) {
+        // Preserve explicit host edits; fill only the unchanged deferred fields.
+        // Integer syscall results/PC and logical fault metadata belong to Runtime.
+        if state.fp == self.fp {
+            state.fp = observed.fp;
+        }
+        if (state.fs_selector, state.fs_base) == self.fs {
+            state.fs_selector = observed.fs_selector;
+            state.fs_base = observed.fs_base;
+        }
+        if (state.gs_selector, state.gs_base) == self.gs {
+            state.gs_selector = observed.gs_selector;
+            state.gs_base = observed.gs_base;
+        }
+    }
+}
 pub(crate) struct Executor {
     machine: Machine,
+    identity: u64,
+    deferred: Option<DeferredContext>,
     vm: Arc<Vm>,
     timer: Timer,
     interrupt: Arc<Interrupt>,
@@ -77,12 +117,24 @@ impl Executor {
     }
 
     pub fn new() -> Result<Self> {
+        // Allocation identity, once per worker engine. No per-entry atomics or
+        // task-address ownership guesses; a deferred task cannot change engines.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let identity = NEXT
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |next| next.checked_add(1),
+            )
+            .expect("WHPX engine identity exhausted");
         let machine = Machine::new()?;
         let vm = machine.partition.clone();
         let timer = Timer::new(machine.cancellation())?;
         let interrupt = Interrupt::new(machine.cancellation());
         Ok(Self {
             machine,
+            identity,
+            deferred: None,
             vm,
             timer,
             interrupt,
@@ -108,11 +160,41 @@ impl Executor {
         })
     }
     pub fn begin_assignment(&mut self) -> Result<()> {
-        if self.assignment {
+        if self.assignment || self.deferred.is_some() {
             return Err(Error("nested amd64 worker assignment".into()));
         }
         self.assignment = true;
         Ok(())
+    }
+    pub(super) fn deferred_identity(&self) -> Option<u64> {
+        self.deferred.as_ref().map(|_| self.identity)
+    }
+    pub(super) fn require_deferred_owner(&self, identity: Option<u64>) -> Result<()> {
+        if identity != self.deferred_identity() {
+            return Err(Error(
+                "deferred CPU state belongs to a different task/worker".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn materialize(&mut self, state: &mut X86_64UserState) -> Result<()> {
+        if let Some(baseline) = self.deferred.take() {
+            let _measurement = super::profile::enter("materialize");
+            match self.machine.capture(Location::Restoring) {
+                Ok(observed) => baseline.observe(state, observed),
+                Err(error) => {
+                    self.deferred = Some(baseline);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn capture_complete(&mut self, location: Location) -> Result<X86_64UserState> {
+        let _measurement = super::profile::enter("full_handoff");
+        let state = self.machine.capture(location)?;
+        self.deferred = None;
+        Ok(state)
     }
     pub fn finish_assignment(&mut self) {
         drop(self.budget.take());
@@ -616,7 +698,7 @@ impl Executor {
         } else {
             None
         };
-        *state = self.machine.capture(location)?;
+        *state = self.capture_complete(location)?;
         Ok(event)
     }
     #[cfg(test)]
@@ -635,6 +717,34 @@ impl Executor {
         quantum: Duration,
         media: trames_x86_64::native::MediaCalls,
     ) -> Outcome {
+        self.run_with_media_mode(state, memory, quantum, media, false)
+    }
+    pub(super) fn run_deferred(
+        &mut self,
+        state: &mut X86_64UserState,
+        memory: &mut View,
+        quantum: Duration,
+        media: trames_x86_64::native::MediaCalls,
+    ) -> Outcome {
+        self.run_with_media_mode(state, memory, quantum, media, true)
+    }
+    fn run_with_media_mode(
+        &mut self,
+        state: &mut X86_64UserState,
+        memory: &mut View,
+        quantum: Duration,
+        media: trames_x86_64::native::MediaCalls,
+        allow_deferred: bool,
+    ) -> Outcome {
+        if self
+            .deferred
+            .as_ref()
+            .is_some_and(|old| !allow_deferred || old.modified(state))
+        {
+            if let Err(error) = self.materialize(state) {
+                return Outcome::Fault(Self::host(error));
+            }
+        }
         self.wait = None;
         let logical_fault = (
             state.trap,
@@ -679,7 +789,11 @@ impl Executor {
                     }));
                 }
             }
-            self.machine.restore(state).map_err(Self::host)?;
+            if self.deferred.is_some() {
+                self.machine.restore_live(state).map_err(Self::host)?;
+            } else {
+                self.machine.restore(state).map_err(Self::host)?;
+            }
             self.synchronize(memory)?;
             // Match ARM: fresh user time starts after cold transport setup.
             // A retained short-syscall budget still includes all host work;
@@ -751,8 +865,7 @@ impl Executor {
                         }
                         // Only an actual handoff/error needs the full user state.
                         *state = self
-                            .machine
-                            .capture(Location::Exception)
+                            .capture_complete(Location::Exception)
                             .map_err(Self::host)?;
                         repaired?;
                         (
@@ -774,14 +887,26 @@ impl Executor {
                 };
                 let mailbox = match mailbox_event {
                     Event::Doorbell(value) => {
-                        *state = self
-                            .machine
-                            .capture(if value == 1 {
-                                Location::Restoring
-                            } else {
-                                Location::Exception
-                            })
-                            .map_err(Self::host)?;
+                        if value == 1
+                            && allow_deferred
+                            && self.assignment
+                            && deferred_syscall(self.machine.cpu.ram.word(super::MAILBOX + 0xc8))
+                        {
+                            self.machine
+                                .capture_syscall_gpr(state)
+                                .map_err(Self::host)?;
+                            if self.deferred.is_none() {
+                                self.deferred = Some(DeferredContext::new(state));
+                            }
+                        } else {
+                            *state = self
+                                .capture_complete(if value == 1 {
+                                    Location::Restoring
+                                } else {
+                                    Location::Exception
+                                })
+                                .map_err(Self::host)?;
+                        }
                         Some(value)
                     }
                     Event::Exception { .. } => unreachable!("normalized exception"),
@@ -931,6 +1056,16 @@ impl Executor {
         } else {
             result
         };
+        // Every public handoff is complete except the explicitly permitted
+        // ordinary syscall in this same bounded assignment. Errors/deadlines/
+        // pre-entry cancellation also materialize the previous live bank.
+        if self.deferred.is_some()
+            && (!matches!(&result, Ok(Outcome::Syscall { .. })) || self.wait.is_some())
+        {
+            if let Err(error) = self.materialize(state) {
+                return Outcome::Fault(Self::host(error));
+            }
+        }
         match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -960,3 +1095,12 @@ fn access_from_error(error: u64) -> Access {
 
 #[cfg(test)]
 mod tests;
+
+/// Explicit raw amd64 GPR-only entries. Context, clone/exec, signal return,
+/// ptrace and unknown calls take the complete path before Runtime dispatch.
+fn deferred_syscall(number: u64) -> bool {
+    matches!(number, 0..=3 | 5..=14 | 16..=28 | 32..=35 | 39..=55
+        | 61..=99 | 102..=122 | 186 | 187 | 202..=204 | 217 | 218
+        | 221 | 228 | 229 | 233 | 254 | 270 | 271 | 280 | 281 | 285
+        | 288 | 290..=294 | 302 | 318 | 332 | 439)
+}

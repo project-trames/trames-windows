@@ -277,3 +277,79 @@ fn media_entry_rejects_unknown_functions_and_changed_marker() {
             Outcome::Fault(Fault::Exception(e)) if e.vector == 6 && e.signal == 4));
     }
 }
+
+#[test]
+fn explicit_worker_state_contract_rejects_stale_clones_and_wrong_workers() {
+    // movd xmm0,esi; getpid
+    let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    memory.prepare_hardware().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
+    cpu.state.regs.rsi = 0xaabbccdd;
+    let mut engine = Engine::default();
+    Cpu::begin_execution(&mut engine).unwrap();
+    assert!(matches!(
+        cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
+        Outcome::Syscall { .. }
+    ));
+    assert!(cpu.deferred.is_some());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpu.architectural_state()))
+            .is_err()
+    );
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpu.clone())).is_err());
+    let mut other = Engine::default();
+    assert!(matches!(
+        cpu.run_scheduled_deferred(&mut other, &mut view, 0, false),
+        Outcome::Fault(Fault::Host(_))
+    ));
+    cpu.set_syscall_result(77);
+    cpu.materialize_execution_state(&mut engine).unwrap();
+    Cpu::finish_execution(&mut engine);
+    let full = cpu.architectural_state();
+    assert_eq!(full.regs.rax, 77);
+    assert_eq!(&full.fp.0[160..164], &0xaabbccddu32.to_le_bytes());
+    let moved = cpu.clone();
+    let full = std::thread::spawn(move || moved.architectural_state())
+        .join()
+        .unwrap();
+    assert_eq!(&full.fp.0[160..164], &0xaabbccddu32.to_le_bytes());
+    cpu.set_pc(CODE);
+    assert!(matches!(
+        cpu.run_parallel(&mut other, &mut view, 0),
+        Outcome::Syscall { .. }
+    ));
+    assert!(cpu.deferred.is_none());
+}
+
+#[test]
+fn ordinary_public_entry_materializes_a_preceding_worker_lease() {
+    let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    memory.prepare_hardware().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
+    cpu.state.regs.rsi = 0x12344321;
+    let mut engine = Engine::default();
+    Cpu::begin_execution(&mut engine).unwrap();
+    assert!(matches!(
+        cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
+        Outcome::Syscall { .. }
+    ));
+    cpu.set_pc(CODE);
+    assert!(matches!(
+        cpu.run_parallel(&mut engine, &mut view, 0),
+        Outcome::Syscall { .. }
+    ));
+    assert!(cpu.deferred.is_none());
+    assert_eq!(
+        &cpu.architectural_state().fp.0[160..164],
+        &0x12344321u32.to_le_bytes()
+    );
+    Cpu::finish_execution(&mut engine);
+}

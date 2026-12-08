@@ -10,12 +10,27 @@ use trames_memory::{
 };
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Cpu {
+    /// Complete outside the explicit run_scheduled_deferred worker contract.
+    /// A worker must materialize before direct access to the FP/TLS fields.
     pub state: X86_64UserState,
+    deferred: Option<u64>,
     processor: u32,
     #[cfg(all(windows, target_arch = "x86_64"))]
     media_calls: trames_x86_64::native::MediaCalls,
+}
+impl Clone for Cpu {
+    fn clone(&self) -> Self {
+        self.require_complete();
+        Self {
+            state: self.state.clone(),
+            deferred: None,
+            processor: self.processor,
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            media_calls: self.media_calls,
+        }
+    }
 }
 impl X86_64RegisterFile for Cpu {
     #[inline(always)]
@@ -72,6 +87,12 @@ impl Engine {
     }
 }
 impl Cpu {
+    fn require_complete(&self) {
+        assert!(
+            self.deferred.is_none(),
+            "materialize worker CPU before whole-state access or migration"
+        );
+    }
     fn parallel(
         &mut self,
         engine: &mut Engine,
@@ -82,6 +103,13 @@ impl Cpu {
         {
             match engine.prepare() {
                 Ok(executor) => {
+                    if let Err(error) = executor
+                        .require_deferred_owner(self.deferred)
+                        .and_then(|()| executor.materialize(&mut self.state))
+                    {
+                        return Outcome::Fault(Fault::Host(error.to_string()));
+                    }
+                    self.deferred = None;
                     if let Err(error) = executor.set_processor(self.processor) {
                         return Outcome::Fault(Fault::Host(error.to_string()));
                     }
@@ -103,6 +131,11 @@ impl Cpu {
         registry: &mut Registry,
         quantum: std::time::Duration,
     ) -> Outcome {
+        if let Err(error) =
+            <Self as trames_engine::Cpu<X86_64Abi>>::materialize_execution_state(self, engine)
+        {
+            return Outcome::Fault(error);
+        }
         if let Err(error) =
             <Self as trames_engine::Cpu<X86_64Abi>>::prepare_hardware_memory(memory, registry)
         {
@@ -144,6 +177,7 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
     fn new(pc: u64, sp: u64) -> Self {
         Self {
             state: X86_64UserState::for_exec(pc, sp),
+            deferred: None,
             processor: 0,
             #[cfg(all(windows, target_arch = "x86_64"))]
             media_calls: Default::default(),
@@ -159,13 +193,16 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
         self.state.regs.rip = value;
     }
     fn set_tls(&mut self, value: u64) {
+        self.require_complete();
         self.state.fs_base = value;
         self.state.fs_selector = 0;
     }
     fn architectural_state(&self) -> X86_64UserState {
+        self.require_complete();
         self.state.clone()
     }
     fn restore_architectural_state(&mut self, state: &X86_64UserState) {
+        self.require_complete();
         self.state.clone_from(state);
     }
     fn set_native_calls(&mut self, enabled: bool) {
@@ -227,6 +264,61 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
         #[cfg(not(all(windows, target_arch = "x86_64")))]
         {
             Self::execution_interrupt(engine)
+        }
+    }
+    fn materialize_execution_state(&mut self, engine: &mut Engine) -> Result<(), Fault> {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if self.deferred.is_some() {
+            let executor = engine
+                .executor
+                .as_mut()
+                .ok_or_else(|| Fault::Host("deferred CPU lost its original worker".into()))?;
+            executor
+                .require_deferred_owner(self.deferred)
+                .and_then(|()| executor.materialize(&mut self.state))
+                .map_err(|error| Fault::Host(error.to_string()))?;
+            self.deferred = None;
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let _ = engine;
+        Ok(())
+    }
+    fn run_scheduled_deferred(
+        &mut self,
+        engine: &mut Engine,
+        memory: &mut View,
+        budget: u64,
+        precise: bool,
+    ) -> Outcome {
+        if precise {
+            return <Self as trames_engine::Cpu<X86_64Abi>>::run_parallel(
+                self, engine, memory, budget,
+            );
+        }
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            let executor = match engine.prepare() {
+                Ok(e) => e,
+                Err(error) => return Outcome::Fault(error),
+            };
+            if let Err(error) = executor
+                .require_deferred_owner(self.deferred)
+                .and_then(|()| executor.set_processor(self.processor))
+            {
+                return Outcome::Fault(Fault::Host(error.to_string()));
+            }
+            let outcome = executor.run_deferred(
+                &mut self.state,
+                memory,
+                std::time::Duration::from_millis(2),
+                self.media_calls,
+            );
+            self.deferred = executor.deferred_identity();
+            outcome
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        {
+            self.parallel(engine, memory, std::time::Duration::from_millis(2))
         }
     }
     fn finish_execution(engine: &mut Engine) {
