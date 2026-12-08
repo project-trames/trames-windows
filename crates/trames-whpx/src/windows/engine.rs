@@ -725,8 +725,9 @@ impl Executor {
                 {
                     if error & 4 != 0 && error & !0x17 == 0 {
                         let repaired = (|| -> std::result::Result<bool, Fault> {
-                            // Exit flags alone do not prove PendingEvent/NMI state.
-                            // Keep the short event-register check; no FP/TLS get.
+                            // A closed-source authenticated OUT needs no get;
+                            // explicit event writers/unknown flags retain the
+                            // complete three-register safety fallback.
                             self.machine.settled().map_err(Self::host)?;
                             self.map_page(
                                 memory,

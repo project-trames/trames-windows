@@ -417,6 +417,10 @@ pub struct Machine {
     loaded_context: std::cell::RefCell<Option<context::LoadedContext>>,
     kernel_ready: std::cell::Cell<bool>,
     settled_event_proof: std::cell::Cell<bool>,
+    // Last complete event snapshot was empty, and no host event writer has
+    // intervened. Partition has no LAPIC/SynIC/device/NMI injector; Api exposes
+    // no RequestInterrupt. Any future injection path must withdraw this fact.
+    closed_event_sources: std::cell::Cell<bool>,
     retired_spaces: Vec<AddressSpace>,
     tlb_pending: TlbFlush,
     tlb_inflight: TlbFlush,
@@ -460,6 +464,7 @@ impl Machine {
             loaded_context: std::cell::RefCell::new(None),
             kernel_ready: std::cell::Cell::new(false),
             settled_event_proof: std::cell::Cell::new(false),
+            closed_event_sources: std::cell::Cell::new(false),
             retired_spaces: Vec::new(),
             tlb_pending: TlbFlush::Full,
             tlb_inflight: TlbFlush::None,
@@ -761,6 +766,19 @@ impl Machine {
                     // be a valid long-mode null kernel selector after a fault;
                     // RESUME needs a valid kernel stack, not canonical FLAGS=2.
                     self.kernel_ready.set(true);
+                    // Exit flags alone omit PendingEvent/NmiMasked. Combine
+                    // them with the closed host-event-source invariant: no NMI
+                    // can mask delivery, no queued host event can appear, and
+                    // the immutable monitor consumed synchronous exceptions
+                    // before this OUT. Cancel injects no architectural event.
+                    if self.closed_event_sources.get()
+                        && closed_out_event_state(
+                            unsafe { exit.VpContext.ExecutionState.AsUINT16 },
+                            exit.VpContext.Rflags,
+                        )
+                    {
+                        self.settled_event_proof.set(true);
+                    }
                     self.after_flush();
                     if marker == 1 {
                         profile::syscall(self.cpu.ram.word(MAILBOX + 0xc8));
@@ -962,6 +980,7 @@ impl Machine {
             .contains(name)
         }) {
             self.settled_event_proof.set(false);
+            self.closed_event_sources.set(false);
         }
         #[cfg(test)]
         let measured = std::time::Instant::now();
@@ -1184,4 +1203,12 @@ mod tests {
             worker.join().unwrap().unwrap();
         }
     }
+}
+
+/// Exact present WHP long-mode CPL0 profile, no debug/interruption/shadow bits.
+/// CR0.AM is irrelevant in CPL0. Unknown/reserved execution bits fall back to a
+/// complete event-register observation. Intel clears TF on exception entry and
+/// SFMASK clears it on SYSCALL; CLD precedes both immutable OUT instructions.
+fn closed_out_event_state(execution: u16, rflags: u64) -> bool {
+    execution & !0x08 == 0x14 && rflags & 0x500 == 0
 }

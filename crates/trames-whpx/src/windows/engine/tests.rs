@@ -951,7 +951,7 @@ fn batched_register_transfers_preserve_x87_sse_and_mxcsr_across_syscalls_and_pre
 }
 
 #[test]
-fn settled_event_proof_expires_on_run_and_explicit_event_register_changes() {
+fn closed_out_reestablishes_event_proof_but_event_writers_withdraw_it() {
     use super::super::{WHvRegisterPendingInterruption, WHV_REGISTER_VALUE};
     let mut e = Executor::new().unwrap();
     let mut memory = memory(&[0x0f, 0x05]);
@@ -981,8 +981,8 @@ fn settled_event_proof_expires_on_run_and_explicit_event_register_changes() {
     e.machine.restore(&state).unwrap();
     assert!(matches!(e.machine.event().unwrap(), Event::Doorbell(1)));
     assert!(
-        !e.machine.settled_event_proof.get(),
-        "running withdraws the stopped proof"
+        e.machine.settled_event_proof.get(),
+        "an authenticated OUT reestablishes the closed-source proof"
     );
     e.machine.capture(Location::Restoring).unwrap();
     assert!(e.machine.settled_event_proof.get());
@@ -1166,7 +1166,7 @@ fn internal_fault_retries_preserve_fp_tls_and_materialize_only_at_handoff() {
         assert!(e.shadow_faults >= 16, "test must exercise many cold leaves");
         let traffic = &e.machine.register_traffic;
         assert!(
-            traffic.get_registers.get() <= e.shadow_faults as u64 * 3 + 40,
+            traffic.get_registers.get() <= 40,
             "full capture repeated across {} faults: {} registers",
             e.shadow_faults,
             traffic.get_registers.get()
@@ -1402,4 +1402,51 @@ fn stopped_context_cache_tracks_task_changes_and_explicit_register_writes() {
         22,
         "explicit hardware writes invalidate the cache"
     );
+}
+
+#[test]
+fn closed_event_proof_rejects_unknown_exit_bits_and_explicit_nmi_state() {
+    use super::super::{closed_out_event_state, WHvRegisterInterruptState, WHV_REGISTER_VALUE};
+    assert!(closed_out_event_state(0x14, 2));
+    assert!(closed_out_event_state(0x1c, 2));
+    for bit in [0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+        assert!(!closed_out_event_state(0x14 | 1 << bit, 2));
+    }
+    for flags in [0x102, 0x402] {
+        assert!(!closed_out_event_state(0x14, flags));
+    }
+    let mut machine = Machine::new().unwrap();
+    machine
+        .map_page(
+            CODE,
+            &[0xb8, 39, 0, 0, 0, 0x0f, 0x05],
+            super::super::Permissions::RX,
+        )
+        .unwrap();
+    let state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    machine.restore_user(&state).unwrap();
+    machine.run().unwrap();
+    assert!(machine.settled_event_proof.get());
+    let actual = machine.events().unwrap();
+    assert!(!actual.pending && !actual.unsupported);
+    machine
+        .set(
+            &[WHvRegisterInterruptState],
+            &[WHV_REGISTER_VALUE { Reg64: 2 }],
+        )
+        .unwrap();
+    assert!(!machine.closed_event_sources.get());
+    assert!(!machine.settled_event_proof.get());
+    assert!(
+        machine.restore_user(&state).is_err(),
+        "NmiMasked must prevent restoration"
+    );
+    machine
+        .set(
+            &[WHvRegisterInterruptState],
+            &[WHV_REGISTER_VALUE { Reg64: 0 }],
+        )
+        .unwrap();
+    machine.restore_user(&state).unwrap();
+    assert!(machine.closed_event_sources.get());
 }

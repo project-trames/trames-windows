@@ -322,6 +322,7 @@ impl Machine {
         if !self.settled_event_proof.get() {
             Self::require_settled(self.events()?)?;
             self.settled_event_proof.set(true);
+            self.closed_event_sources.set(true);
         }
         Ok(())
     }
@@ -381,6 +382,7 @@ impl Machine {
         let values = self.get(&names)?;
         Self::require_settled(Self::events_from_values(&values[29..32]))?;
         self.settled_event_proof.set(true);
+        self.closed_event_sources.set(true);
         let mut state = X86_64UserState::default();
         // SAFETY: exclusive local plain-u64 output, no reference into guest RAM.
         let output = unsafe {
