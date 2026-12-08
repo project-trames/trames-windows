@@ -99,6 +99,22 @@ Firefox 142.0-r0 / Alpine 3.22.6 / Vulkan auto，未用 Marionette、未强制�
 PASS 后等待/截图的约 2 s，不用它替代页面完成时刻。保留现有 a11y DBus 连接失败及
 Zink custom_border_color 警告的原始 stderr，不据此声称它们解释剩余启动时间。
 
+## 干净 dev 安装验收
+
+标准入口 `scripts/build-gui.ps1 -Release -Install` 已安装产品
+`8ee99a799c07314ae812e9db95fabf03aadf3b58` / Runtime
+`80840e69acbe9c08b5ebb17cd1e236b20ee45450`，channel=dev、dirty=false。
+安装前后核对全部被测 Rust 文件的 normalized-LF SHA256，均与最终候选相同；源码
+同步仅向前移动 main，未替换已测试文件内容或时间戳。本节追加记录不改变生产代码。
+
+安装后 EGL/glxtest 报告 zink Vulkan / NVIDIA RTX 4070 SUPER，vkcube Wayland
+60 帧自然退出 0（1.205 s），六条 guest 2 ms 等待路径再次通过。Mesa 文件与构建配方
+哈希一致；Stable 组件/元数据与修复前逐字段一致。现有 guest 最终全部停止，临时
+presenter 任务注销，Alpine 保持 `cpus=all`。
+
+[安装烟测](windows-whpx-performance-20261208/installed-smoke.json)、
+[stable/dev 组件哈希](windows-whpx-performance-20261208/installed-components.json)。
+
 ## 验证与后续缺口
 
 - 最终 Windows Release WHPX：34 通过、1 项独立计时诊断默认 ignored；该诊断另行

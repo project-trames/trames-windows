@@ -165,5 +165,22 @@
     "One Firefox pair per candidate; not a median or a cold-disk experiment",
     "Firefox remains 22.835/29.602 seconds, above the requested 3-second target",
     "No TSC/vDSO fast path was shipped"
-  ]
+  ],
+  "installed_dev": {
+    "build": {
+      "version": 1,
+      "channel_protocol": 1,
+      "channel": "dev",
+      "product_revision": "8ee99a799c07314ae812e9db95fabf03aadf3b58",
+      "runtime_revision": "80840e69acbe9c08b5ebb17cd1e236b20ee45450",
+      "dirty": false,
+      "built_utc": "2026-12-08T12:06:41.0619768Z"
+    },
+    "source_clean": true,
+    "stable_unchanged": true,
+    "egl_code": 0,
+    "vulkan_60_frames_code": 0,
+    "guests_stopped": true,
+    "alpine_cpus": "all"
+  }
 }

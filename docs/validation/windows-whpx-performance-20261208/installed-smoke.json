@@ -1,0 +1,485 @@
+{
+  "build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "8ee99a799c07314ae812e9db95fabf03aadf3b58",
+    "runtime_revision": "80840e69acbe9c08b5ebb17cd1e236b20ee45450",
+    "dirty": false,
+    "built_utc": "2026-12-08T12:06:41.0619768Z"
+  },
+  "mesa_files": {
+    "libEGL.so.1": "e164588adae405143001e7765d596f363a84a2a1aefbc8b2d52273bd4b1c5959",
+    "libgallium-25.1.9.so": "a80fd135b0958a25411e0a68813c5ca5b150cb2d004b2540f09f552366759e2e"
+  },
+  "source_clean": true,
+  "accepted_production_source_sha256": {
+    "crates/trames-whpx/src/windows/api.rs": "a1ad9c11b4b4733819d881924c7578c90a0e3f3e0fcb2f0043943d17a9a8a56e",
+    "crates/trames-whpx/src/windows/context.rs": "ed9b72971177a078f1b7cec2118671281f6d9216b8c5b170e9f05858152b7646",
+    "crates/trames-whpx/src/windows/engine.rs": "10227781900c00fc4784f25ad7076d6af8c538bc1f3eb88645a3158ce6743cad",
+    "crates/trames-whpx/src/windows/engine/tests.rs": "582899e06a315ce6918643e3cd8a2a237ff1a43c2e1d23998ed822f147671349",
+    "crates/trames-whpx/src/windows/mod.rs": "be3827f3d3951977011dd80a6dd98135bd634a4c04083839e2c273298a6e32e3",
+    "crates/trames-whpx/src/windows/storage.rs": "816a30c966e17435c232113899273ebd9196aedac5ab6798f4bb5d91bd156a66",
+    "crates/trames-whpx/src/windows/storage/dense.rs": "186fc52c6e71b28d2d07d3efee7bb98c059e509c0c65b0226ff65c8b838a924a",
+    "crates/trames-whpx/src/windows/storage/private.rs": "7520fa85be7f6a7fb4375537ff079f322f4a6693cf281d1cb1b918351b0c8305",
+    "crates/trames-whpx/src/windows/storage/range.rs": "4c41423eaadaf74026f600f7534383a9a218e72376aa27e4b7570fb633b60f05",
+    "crates/trames-whpx/src/windows/writes.rs": "57bb00c66b035f07dbd147458340ec4048bf9581d00d5bfd3fa5f748fcd8d55f",
+    "crates/trames-whpx/src/windows/profile.rs": "e11edf9ceee943ddeb80ba82ca42ac975be27e4dab5faa2d50c3b350c214c248",
+    "runtime/crates/trames-vfs/src/file_cache.rs": "267bd8a4e4880fb3da3789cede25dcdee71cc84af5c9a55fd2b0aa9aa50b49d1"
+  },
+  "egl": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "/usr/lib/firefox/glxtest",
+      "--wayland"
+    ],
+    "code": 0,
+    "seconds": 0.531,
+    "stdout": "DRI_DRIVER\nzink\nVENDOR\nMesa\nRENDERER\nzink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nVERSION\n3.2 (Compatibility Profile) Mesa 25.1.9\nTFP\nTRUE\nTEST_TYPE\nEGL\n",
+    "stderr": ""
+  },
+  "vkcube": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "vkcube",
+      "--wsi",
+      "wayland",
+      "--width",
+      "320",
+      "--height",
+      "240",
+      "--c",
+      "60"
+    ],
+    "code": 0,
+    "seconds": 1.205,
+    "stdout": "",
+    "stderr": "Selected GPU 0: NVIDIA GeForce RTX 4070 SUPER, type: DiscreteGpu\n",
+    "guest_frames_requested": 60
+  },
+  "timers": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "/tmp/trames-guest-timer-probe-20261208"
+    ],
+    "code": 0,
+    "seconds": 0.628,
+    "stdout": "phase,sample,elapsed_ns,return_value\nnanosleep_2ms,0,2897900,0\nnanosleep_2ms,1,2463600,0\nnanosleep_2ms,2,3463000,0\nnanosleep_2ms,3,2357500,0\nnanosleep_2ms,4,2448200,0\nnanosleep_2ms,5,2965700,0\nnanosleep_2ms,6,3702100,0\nnanosleep_2ms,7,3454000,0\nnanosleep_2ms,8,2940100,0\nnanosleep_2ms,9,2943800,0\nnanosleep_2ms,10,2959900,0\nnanosleep_2ms,11,3520900,0\nnanosleep_2ms,12,2932000,0\nnanosleep_2ms,13,3468100,0\nnanosleep_2ms,14,2352200,0\nnanosleep_2ms,15,2953200,0\nnanosleep_2ms,16,2446500,0\nnanosleep_2ms,17,2574600,0\nnanosleep_2ms,18,3532900,0\nnanosleep_2ms,19,2768800,0\nnanosleep_2ms,20,2485000,0\nnanosleep_2ms,21,2763800,0\nnanosleep_2ms,22,2816000,0\nnanosleep_2ms,23,2875600,0\nnanosleep_2ms,24,2842000,0\nnanosleep_2ms,25,2419300,0\nnanosleep_2ms,26,3014800,0\nnanosleep_2ms,27,2776700,0\nnanosleep_2ms,28,3236300,0\nnanosleep_2ms,29,2330700,0\nfutex_wait_2ms,0,2341800,-110\nfutex_wait_2ms,1,2276100,-110\nfutex_wait_2ms,2,2698000,-110\nfutex_wait_2ms,3,2515500,-110\nfutex_wait_2ms,4,2771800,-110\nfutex_wait_2ms,5,2303100,-110\nfutex_wait_2ms,6,3987000,-110\nfutex_wait_2ms,7,2265900,-110\nfutex_wait_2ms,8,2780000,-110\nfutex_wait_2ms,9,2433500,-110\nfutex_wait_2ms,10,2338400,-110\nfutex_wait_2ms,11,2774000,-110\nfutex_wait_2ms,12,3271600,-110\nfutex_wait_2ms,13,2845900,-110\nfutex_wait_2ms,14,2823600,-110\nfutex_wait_2ms,15,3383000,-110\nfutex_wait_2ms,16,2557700,-110\nfutex_wait_2ms,17,2976600,-110\nfutex_wait_2ms,18,2920400,-110\nfutex_wait_2ms,19,2744500,-110\nfutex_wait_2ms,20,2416200,-110\nfutex_wait_2ms,21,2878800,-110\nfutex_wait_2ms,22,2972500,-110\nfutex_wait_2ms,23,2451300,-110\nfutex_wait_2ms,24,3213100,-110\nfutex_wait_2ms,25,3127800,-110\nfutex_wait_2ms,26,2267000,-110\nfutex_wait_2ms,27,3327000,-110\nfutex_wait_2ms,28,2998900,-110\nfutex_wait_2ms,29,2520700,-110\npoll_2ms,0,2772300,0\npoll_2ms,1,2536400,0\npoll_2ms,2,3345600,0\npoll_2ms,3,2993500,0\npoll_2ms,4,4028100,0\npoll_2ms,5,2907500,0\npoll_2ms,6,2427900,0\npoll_2ms,7,3516000,0\npoll_2ms,8,2847500,0\npoll_2ms,9,2915400,0\npoll_2ms,10,2445700,0\npoll_2ms,11,3471700,0\npoll_2ms,12,2935200,0\npoll_2ms,13,2978600,0\npoll_2ms,14,2909500,0\npoll_2ms,15,2989700,0\npoll_2ms,16,3485800,0\npoll_2ms,17,2433600,0\npoll_2ms,18,2926600,0\npoll_2ms,19,2913000,0\npoll_2ms,20,3425800,0\npoll_2ms,21,2414600,0\npoll_2ms,22,3028600,0\npoll_2ms,23,3476100,0\npoll_2ms,24,2422600,0\npoll_2ms,25,3074900,0\npoll_2ms,26,2844300,0\npoll_2ms,27,3523600,0\npoll_2ms,28,2382300,0\npoll_2ms,29,2983300,0\nepoll_wait_2ms,0,2954600,0\nepoll_wait_2ms,1,2963700,0\nepoll_wait_2ms,2,3025700,0\nepoll_wait_2ms,3,3480500,0\nepoll_wait_2ms,4,2698200,0\nepoll_wait_2ms,5,2977000,0\nepoll_wait_2ms,6,2975300,0\nepoll_wait_2ms,7,2469300,0\nepoll_wait_2ms,8,2937200,0\nepoll_wait_2ms,9,3010700,0\nepoll_wait_2ms,10,2892200,0\nepoll_wait_2ms,11,2384900,0\nepoll_wait_2ms,12,2451700,0\nepoll_wait_2ms,13,2530600,0\nepoll_wait_2ms,14,3338100,0\nepoll_wait_2ms,15,2926600,0\nepoll_wait_2ms,16,2940300,0\nepoll_wait_2ms,17,2996900,0\nepoll_wait_2ms,18,2540400,0\nepoll_wait_2ms,19,3383400,0\nepoll_wait_2ms,20,2563500,0\nepoll_wait_2ms,21,3339800,0\nepoll_wait_2ms,22,3455400,0\nepoll_wait_2ms,23,3552600,0\nepoll_wait_2ms,24,2905900,0\nepoll_wait_2ms,25,2459400,0\nepoll_wait_2ms,26,3527800,0\nepoll_wait_2ms,27,2851700,0\nepoll_wait_2ms,28,2424400,0\nepoll_wait_2ms,29,2919500,0\ntimerfd_read_2ms,0,3002000,8\ntimerfd_read_2ms,1,3018600,8\ntimerfd_read_2ms,2,2318000,8\ntimerfd_read_2ms,3,2949100,8\ntimerfd_read_2ms,4,2958300,8\ntimerfd_read_2ms,5,2930600,8\ntimerfd_read_2ms,6,2481800,8\ntimerfd_read_2ms,7,2384200,8\ntimerfd_read_2ms,8,2971700,8\ntimerfd_read_2ms,9,2495500,8\ntimerfd_read_2ms,10,2909300,8\ntimerfd_read_2ms,11,2388700,8\ntimerfd_read_2ms,12,2914500,8\ntimerfd_read_2ms,13,2940500,8\ntimerfd_read_2ms,14,2935000,8\ntimerfd_read_2ms,15,2472200,8\ntimerfd_read_2ms,16,2964900,8\ntimerfd_read_2ms,17,2792800,8\ntimerfd_read_2ms,18,2966200,8\ntimerfd_read_2ms,19,2823200,8\ntimerfd_read_2ms,20,2479500,8\ntimerfd_read_2ms,21,2527800,8\ntimerfd_read_2ms,22,2360200,8\ntimerfd_read_2ms,23,2882800,8\ntimerfd_read_2ms,24,2855900,8\ntimerfd_read_2ms,25,2880600,8\ntimerfd_read_2ms,26,3417400,8\ntimerfd_read_2ms,27,2446700,8\ntimerfd_read_2ms,28,2749300,8\ntimerfd_read_2ms,29,2384300,8\nclock_nanosleep_absolute_2ms,0,2840500,0\nclock_nanosleep_absolute_2ms,1,2382300,0\nclock_nanosleep_absolute_2ms,2,2344300,0\nclock_nanosleep_absolute_2ms,3,3525900,0\nclock_nanosleep_absolute_2ms,4,2211300,0\nclock_nanosleep_absolute_2ms,5,2326500,0\nclock_nanosleep_absolute_2ms,6,2794600,0\nclock_nanosleep_absolute_2ms,7,2443100,0\nclock_nanosleep_absolute_2ms,8,2297300,0\nclock_nanosleep_absolute_2ms,9,2348100,0\nclock_nanosleep_absolute_2ms,10,2462600,0\nclock_nanosleep_absolute_2ms,11,2921200,0\nclock_nanosleep_absolute_2ms,12,2870800,0\nclock_nanosleep_absolute_2ms,13,2471100,0\nclock_nanosleep_absolute_2ms,14,3871200,0\nclock_nanosleep_absolute_2ms,15,3275200,0\nclock_nanosleep_absolute_2ms,16,2221400,0\nclock_nanosleep_absolute_2ms,17,2433300,0\nclock_nanosleep_absolute_2ms,18,2841500,0\nclock_nanosleep_absolute_2ms,19,3458100,0\nclock_nanosleep_absolute_2ms,20,2453000,0\nclock_nanosleep_absolute_2ms,21,2420900,0\nclock_nanosleep_absolute_2ms,22,3003900,0\nclock_nanosleep_absolute_2ms,23,3423500,0\nclock_nanosleep_absolute_2ms,24,2438400,0\nclock_nanosleep_absolute_2ms,25,3574100,0\nclock_nanosleep_absolute_2ms,26,3341000,0\nclock_nanosleep_absolute_2ms,27,2270000,0\nclock_nanosleep_absolute_2ms,28,2361500,0\nclock_nanosleep_absolute_2ms,29,2937100,0\n",
+    "stderr": ""
+  },
+  "shutdown": {
+    "args": [
+      "env",
+      "stop",
+      "alpine-native"
+    ],
+    "code": 0,
+    "seconds": 0.629,
+    "stdout": "Stopped alpine-native\n",
+    "stderr": ""
+  },
+  "environments": {
+    "capabilities": [],
+    "channel": "dev",
+    "environments": [
+      {
+        "config": {
+          "boot": {
+            "mode": "shell"
+          },
+          "components": {
+            "audio": false,
+            "audio_input": false,
+            "thunking": "auto",
+            "vaapi": "auto",
+            "vulkan": "auto"
+          },
+          "display": {
+            "windows": true
+          },
+          "environment": {
+            "name": "alpine-native",
+            "type": "linux",
+            "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd"
+          },
+          "flags": {
+            "interpreter_cached_extensions": true,
+            "interpreter_cooperative": true,
+            "interpreter_data_tlb": true,
+            "interpreter_fusion": true,
+            "jit_stats": false,
+            "native_stub_fusion": true
+          },
+          "image": {
+            "distribution": "alpine",
+            "sha256": "27694aaa55fd7a9e3ef596e0ad4eb66802308bb20172b17030cd5f4d8ae9bac2",
+            "source": null
+          },
+          "interop": {
+            "clipboard": {
+              "enabled": true
+            },
+            "files": {
+              "enabled": true
+            },
+            "host_cli": {
+              "enabled": true
+            },
+            "host_exec": {
+              "enabled": true
+            },
+            "host_ui": {
+              "enabled": true
+            },
+            "mounts": {
+              "enabled": true
+            },
+            "ports": {
+              "enabled": true
+            }
+          },
+          "kernel": {
+            "sysctl": {}
+          },
+          "mounts": [],
+          "network": {
+            "bridge": null,
+            "mode": "host",
+            "publish": []
+          },
+          "resources": {
+            "cpus": "all",
+            "memory": "auto",
+            "memory_limit": null
+          },
+          "session": {
+            "cwd": "",
+            "shell": [],
+            "user": "root"
+          },
+          "version": 1
+        },
+        "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+        "error": null,
+        "path": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev\\environments\\52563795-e4fc-4272-99dd-f21a5e052efd",
+        "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c",
+        "running": false
+      },
+      {
+        "config": {
+          "boot": {
+            "mode": "systemd"
+          },
+          "components": {
+            "audio": false,
+            "audio_input": false,
+            "thunking": "auto",
+            "vaapi": "auto",
+            "vulkan": false
+          },
+          "display": {
+            "windows": false
+          },
+          "environment": {
+            "name": "cts",
+            "type": "linux",
+            "uuid": "a57f5ed9-adf6-4752-b4b0-7ea86f8f6096"
+          },
+          "flags": {
+            "interpreter_cached_extensions": true,
+            "interpreter_cooperative": true,
+            "interpreter_data_tlb": true,
+            "interpreter_fusion": true,
+            "jit_stats": false,
+            "native_stub_fusion": true
+          },
+          "image": {
+            "distribution": "custom",
+            "sha256": "fd0b6d758415e62f0614314aecff233684eea4a95288b9994cdf26cebe30e0ed",
+            "source": null
+          },
+          "interop": {
+            "clipboard": {
+              "enabled": false
+            },
+            "files": {
+              "enabled": false
+            },
+            "host_cli": {
+              "enabled": false
+            },
+            "host_exec": {
+              "enabled": false
+            },
+            "host_ui": {
+              "enabled": false
+            },
+            "mounts": {
+              "enabled": false
+            },
+            "ports": {
+              "enabled": false
+            }
+          },
+          "kernel": {
+            "sysctl": {}
+          },
+          "mounts": [],
+          "network": {
+            "bridge": null,
+            "mode": "host",
+            "publish": []
+          },
+          "resources": {
+            "cpus": 4,
+            "memory": "4096MiB",
+            "memory_limit": null
+          },
+          "session": {
+            "cwd": "",
+            "shell": [],
+            "user": "root"
+          },
+          "version": 1
+        },
+        "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\8b2f504b73f68384c9e5d70241bc3a70.gui",
+        "error": null,
+        "path": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev\\environments\\a57f5ed9-adf6-4752-b4b0-7ea86f8f6096",
+        "revision": "4e6d0feb8c54ff99cfbfae88ada2c9f6d5270a6f35e86eea95f01bdddaa1484e",
+        "running": false
+      }
+    ],
+    "fields": [
+      {
+        "kind": "cpu",
+        "path": "resources.cpus",
+        "title": "CPU \u6838\u5fc3"
+      },
+      {
+        "kind": "text",
+        "path": "resources.memory",
+        "title": "\u5185\u5b58"
+      },
+      {
+        "kind": "optional",
+        "path": "resources.memory_limit",
+        "title": "\u989d\u5916\u5185\u5b58\u4e0a\u9650"
+      },
+      {
+        "kind": "text",
+        "path": "session.user",
+        "title": "\u767b\u5f55\u7528\u6237"
+      },
+      {
+        "kind": "text",
+        "path": "session.cwd",
+        "title": "\u5de5\u4f5c\u76ee\u5f55"
+      },
+      {
+        "kind": "switch",
+        "path": "components.vulkan",
+        "title": "Vulkan GPU"
+      },
+      {
+        "kind": "bool",
+        "path": "display.windows",
+        "title": "\u5e94\u7528\u7a97\u53e3"
+      },
+      {
+        "kind": "text",
+        "path": "network.mode",
+        "title": "\u7f51\u7edc\uff08host / none\uff09"
+      },
+      {
+        "kind": "text",
+        "path": "boot.mode",
+        "title": "\u542f\u52a8\u6a21\u5f0f\uff08shell / systemd\uff09"
+      }
+    ],
+    "global": {
+      "default_environment": "default",
+      "defaults": {
+        "boot": {
+          "mode": "shell"
+        },
+        "components": {
+          "audio": false,
+          "audio_input": false,
+          "thunking": "auto",
+          "vaapi": "auto",
+          "vulkan": "auto"
+        },
+        "display": {
+          "windows": true
+        },
+        "environment": {
+          "name": "",
+          "type": "linux",
+          "uuid": ""
+        },
+        "flags": {
+          "interpreter_cached_extensions": true,
+          "interpreter_cooperative": true,
+          "interpreter_data_tlb": true,
+          "interpreter_fusion": true,
+          "jit_stats": false,
+          "native_stub_fusion": true
+        },
+        "image": {
+          "distribution": "alpine",
+          "sha256": "",
+          "source": null
+        },
+        "interop": {
+          "clipboard": {
+            "enabled": true
+          },
+          "files": {
+            "enabled": true
+          },
+          "host_cli": {
+            "enabled": true
+          },
+          "host_exec": {
+            "enabled": true
+          },
+          "host_ui": {
+            "enabled": true
+          },
+          "mounts": {
+            "enabled": true
+          },
+          "ports": {
+            "enabled": true
+          }
+        },
+        "kernel": {
+          "sysctl": {}
+        },
+        "mounts": [],
+        "network": {
+          "bridge": null,
+          "mode": "host",
+          "publish": []
+        },
+        "resources": {
+          "cpus": "all",
+          "memory": "auto",
+          "memory_limit": null
+        },
+        "session": {
+          "cwd": "",
+          "shell": [],
+          "user": "root"
+        },
+        "version": 1
+      },
+      "permission_defaults": {
+        "clipboard": true,
+        "files": true,
+        "host_cli": true,
+        "host_exec": true,
+        "host_ui": true,
+        "mounts": true,
+        "ports": true,
+        "shares": {}
+      },
+      "version": 1
+    },
+    "product": "Trames",
+    "registry": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev",
+    "version": 1
+  },
+  "alpine_config": {
+    "config": {
+      "boot": {
+        "mode": "shell"
+      },
+      "components": {
+        "audio": false,
+        "audio_input": false,
+        "thunking": "auto",
+        "vaapi": "auto",
+        "vulkan": "auto"
+      },
+      "display": {
+        "windows": true
+      },
+      "environment": {
+        "name": "alpine-native",
+        "type": "linux",
+        "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd"
+      },
+      "flags": {
+        "interpreter_cached_extensions": true,
+        "interpreter_cooperative": true,
+        "interpreter_data_tlb": true,
+        "interpreter_fusion": true,
+        "jit_stats": false,
+        "native_stub_fusion": true
+      },
+      "image": {
+        "distribution": "alpine",
+        "sha256": "27694aaa55fd7a9e3ef596e0ad4eb66802308bb20172b17030cd5f4d8ae9bac2",
+        "source": null
+      },
+      "interop": {
+        "clipboard": {
+          "enabled": true
+        },
+        "files": {
+          "enabled": true
+        },
+        "host_cli": {
+          "enabled": true
+        },
+        "host_exec": {
+          "enabled": true
+        },
+        "host_ui": {
+          "enabled": true
+        },
+        "mounts": {
+          "enabled": true
+        },
+        "ports": {
+          "enabled": true
+        }
+      },
+      "kernel": {
+        "sysctl": {}
+      },
+      "mounts": [],
+      "network": {
+        "bridge": null,
+        "mode": "host",
+        "publish": []
+      },
+      "resources": {
+        "cpus": "all",
+        "memory": "auto",
+        "memory_limit": null
+      },
+      "session": {
+        "cwd": "",
+        "shell": [],
+        "user": "root"
+      },
+      "version": 1
+    },
+    "revision": "74422caeceba1928071e46454760e2b94f1c8e30843684dadcb7893258f64f1c"
+  },
+  "stable_unchanged": true
+}
