@@ -148,6 +148,7 @@ pub(super) struct Server {
     peers: Vec<Peer>,
     wayland: Option<Wayland>,
     sequence: u64,
+    frame_epoch: std::time::Instant,
     presenter: Option<std::sync::Weak<Process>>,
     reset_focus: bool,
     wake: Option<Arc<trames_linux::HostWake>>,
@@ -167,6 +168,7 @@ impl Server {
             peers: Vec::new(),
             wayland,
             sequence: 0,
+            frame_epoch: std::time::Instant::now(),
             presenter: None,
             reset_focus: false,
             wake: None,
@@ -342,7 +344,11 @@ impl Server {
                 };
                 if presented {
                     if let Some(server) = &self.wayland {
-                        server.presented(frame.window.id, frame.window.revision, 0)?;
+                        // wl_callback timestamps have an arbitrary epoch, but must
+                        // advance. Repeated zero timestamps freeze a browser's
+                        // vsync clock even while its buffers are acknowledged.
+                        let milliseconds = self.frame_epoch.elapsed().as_millis() as u32;
+                        server.presented(frame.window.id, frame.window.revision, milliseconds)?;
                     }
                 }
                 peer.pending.remove(&sequence);

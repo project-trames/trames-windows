@@ -48,7 +48,8 @@ Focus, physical evdev keys/modifiers, pointer/buttons, wheel, resize and close g
 to the original server. HWND titles are verbatim Wayland titles. Direct
 xdg_toplevel_icon_v1 SHM icons become owned HICONs and follow icon changes;
 no product prefix/logo is imposed. Icon-name/theme lookup is not yet implemented.
-Rendering opportunities ack presentation; discarded/closed/minimized frames ack
+Native Vulkan source-read fences and swapchain submission ack GPU presentation;
+software XAML frames ack at Rendering. Discarded/closed/minimized frames ack
 without presentation. Receiver mappings retire before ack, then Runtime retires
 its slots and leases. These callbacks are not display/GPU hardware timestamps.
 
@@ -63,3 +64,7 @@ retains the notify socket; startup readiness follows READY=1, and host stop send
 the negotiated guest systemd shutdown signal. Native Windows realtime clock-step
 events provide timerfd CANCEL_ON_SET without a new resource-service thread.
 See [application acceptance](../validation/windows-app-fixes-20261208.md).
+
+Wayland callback timestamps use a monotonic per-server epoch and 32-bit wrapping
+milliseconds. Every new image must not reset the producer's clock to timestamp
+zero; the real frame-clock fixture covers this independently of vkcube.

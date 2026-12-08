@@ -5,15 +5,15 @@
   "candidate_components": {
     "dev": {
       "trames.exe": {
-        "sha256": "06c25b227978720b7c98ae28650749f2691190e5c1abe5c698218d0321a05695",
+        "sha256": "e2cc3e1ee2617eb40a1eeeabbb88b692a2a2912a487537c016e9f71b23d5234a",
         "bytes": 36426752
       },
       "Trames.WinUI.exe": {
-        "sha256": "908eb8ecb111d0736bdbed3b1ff5216ba6ddf6939cdad6464b913b7eb5cc9eb9",
+        "sha256": "18b1d6e20699b68078f23e0ea3c4d93f209f845798ad7b61ec4d0150851387e4",
         "bytes": 358912
       },
       "Trames.WinUI.dll": {
-        "sha256": "05a8b921ccddda2f4369823295f03919f156e8a5323426d56dc293c612c114c2",
+        "sha256": "96ea6516f0071bf4c6f441616ce0cbf889adeafd4bfee3fbe86cd2224c080127",
         "bytes": 591360
       },
       "trames_win_gpu.dll": {
@@ -21,17 +21,17 @@
         "bytes": 516096
       },
       "trames-build.json": {
-        "sha256": "9618865c9dc06901e76f30649f5e19546bc92a5882aeafb98494c5703a9f525b",
+        "sha256": "ff8b008dc48868f44f8fa3b81368128d9376167d2bd38d54c6ed9f6aaf2df71e",
         "bytes": 293
       },
       "build": {
         "version": 1,
         "channel_protocol": 1,
         "channel": "dev",
-        "product_revision": "a09f1c6c764b79cdf7e8b5757a264679e4d2f8f9",
+        "product_revision": "a21b5877acbd6f00ef9755fb0ab0327bb680718b",
         "runtime_revision": "505bb385ce0d2bdd61b3251922dc3c00b34a1380",
         "dirty": true,
-        "built_utc": "2026-12-08T02:42:56.4184091Z"
+        "built_utc": "2026-12-08T03:10:47.5817570Z"
       }
     },
     "stable": {
@@ -218,30 +218,15 @@
     "transport_code": 0,
     "stderr_tail": ""
   },
-  "firefox_native": {
-    "label": "firefox",
-    "seconds": 265.05,
-    "presenter": {
-      "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
-      "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
-      "pid": 63564,
-      "session": 1
-    },
-    "windows": [],
-    "closed": true,
-    "captures": [],
-    "transport_code": 1,
-    "stderr_tail": "Exiting due to channel error.\nExiting due to channel error.\n"
-  },
-  "firefox_native_result": "toolbar renders; target page not completed within 240s; not accepted as usable desktop browser",
+  "firefox_native_result": "passed original Wayland title, JavaScript/Canvas pixels, window close and natural CLI exit 0",
   "vkcube": {
     "result": "passed",
     "guest_frames_requested": 60,
-    "host_compositor_frames": 61,
     "gpu_planes": 1,
-    "seconds": 3.36,
+    "seconds": 3.84,
     "exit": 0,
-    "device": "NVIDIA GeForce RTX 4070 SUPER"
+    "device": "NVIDIA GeForce RTX 4070 SUPER",
+    "captured_host_frame": 59
   },
   "regressions": {
     "windows_namespace": 146,
@@ -272,5 +257,90 @@
     ]
   ],
   "stable_modified": false,
-  "evidence_sha256": "193008d7aa09c482828b6651cc7c3a62048ddcddefb97490f11d6a3b8308c502"
+  "evidence_sha256": "054f20a9878e46f6639024cedd7241a03b885453865606f71fc4077816bf59c7",
+  "firefox_native_before_frame_clock_fix": {
+    "label": "firefox",
+    "seconds": 265.05,
+    "presenter": {
+      "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+      "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
+      "pid": 63564,
+      "session": 1
+    },
+    "windows": [],
+    "closed": true,
+    "captures": [],
+    "transport_code": 1,
+    "stderr_tail": "Exiting due to channel error.\nExiting due to channel error.\n"
+  },
+  "firefox_native_pixels": {
+    "width": 2024,
+    "height": 1384,
+    "green_pixels": 445842,
+    "blue_pixels": 425638,
+    "frame": 13,
+    "device": "NVIDIA GeForce RTX 4070 SUPER",
+    "gpu_planes": 0
+  },
+  "frame_clock": {
+    "code": 0,
+    "seconds": 0.922,
+    "timestamps": [
+      2133,
+      2170,
+      2210,
+      2247,
+      2285,
+      2328,
+      2365,
+      2406
+    ],
+    "stdout": "frame=0 milliseconds=2133\nframe=1 milliseconds=2170\nframe=2 milliseconds=2210\nframe=3 milliseconds=2247\nframe=4 milliseconds=2285\nframe=5 milliseconds=2328\nframe=6 milliseconds=2365\nframe=7 milliseconds=2406\nFRAME_CLOCK_PASS callbacks=8\n",
+    "stderr": ""
+  },
+  "frame_clock_fix": "replace constant zero callback timestamps with a per-control-server monotonic epoch",
+  "host_logical_processors_reported": 20,
+  "old_cpu_configuration": "all; 32 is the implementation cap, not a measured guest count",
+  "firefox_native": {
+    "label": "firefox",
+    "seconds": 259.91,
+    "presenter": {
+      "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+      "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
+      "pid": 24168,
+      "session": 1
+    },
+    "windows": [
+      {
+        "hwnd": 7937996,
+        "title": "Trames Firefox JS 5050 — Mozilla Firefox",
+        "visible": true,
+        "children": [
+          1844146,
+          3285802,
+          7742676,
+          2302782
+        ]
+      }
+    ],
+    "closed": true,
+    "captures": [
+      {
+        "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-fixes-20261208\\visible\\firefox-gpu-1c23b2.bgra",
+        "metadata": {
+          "device": "NVIDIA GeForce RTX 4070 SUPER",
+          "device_type": 2,
+          "frame": 213,
+          "gpu_planes": 0,
+          "height": 1384,
+          "surfaces": 2,
+          "vendor": 4318,
+          "width": 2024
+        }
+      }
+    ],
+    "transport_code": 0,
+    "stderr_tail": ""
+  },
+  "evidence_source": "candidate a21b587 plus frame clock patch; final published deployment recorded separately"
 }

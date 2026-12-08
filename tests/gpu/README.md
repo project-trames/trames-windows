@@ -33,3 +33,11 @@ captures actual Vulkan output under `target/gpu-matrix/NAME`; normal presentatio
 does not read GPU pixels back. The existing SHM acceptance client is used for
 native title/icon/resize/close and software fallback. OS mouse/key injection
 still requires an unlocked input desktop.
+
+`frame-clock` is a real Wayland wire-protocol regression. It alternates two SHM
+buffers across eight presentations, sleeping 30 ms between frames, and requires
+the callback timestamps to advance (with normal 32-bit wrap semantics). A
+frontend that acknowledges every new image with timestamp zero fails this test,
+even if ordinary animation clients keep drawing. It needs Wayland client
+libraries; it does not link the guest Vulkan loader. Import it into the existing
+stopped dev guest and run it with the installed dev presenter attached.

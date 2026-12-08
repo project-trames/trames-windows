@@ -1,0 +1,16 @@
+{
+  "code": 0,
+  "seconds": 0.922,
+  "timestamps": [
+    2133,
+    2170,
+    2210,
+    2247,
+    2285,
+    2328,
+    2365,
+    2406
+  ],
+  "stdout": "frame=0 milliseconds=2133\nframe=1 milliseconds=2170\nframe=2 milliseconds=2210\nframe=3 milliseconds=2247\nframe=4 milliseconds=2285\nframe=5 milliseconds=2328\nframe=6 milliseconds=2365\nframe=7 milliseconds=2406\nFRAME_CLOCK_PASS callbacks=8\n",
+  "stderr": ""
+}

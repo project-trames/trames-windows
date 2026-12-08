@@ -59,9 +59,22 @@ Firefox 默认 headless 在 4 vCPU 下 67.30 秒退出 0，真实生成 960×640
 
 原版 GTK Demo 的 Application Class 标题、画面和关闭已通过。实际 GPU 合成输出
 来自 RTX 4070 SUPER，guest 为 SHM 平面；这不代表 guest 应用自身使用硬件渲染。
-Firefox 原生窗口已能绘制浏览器工具栏，但目标离线页面在 240 秒内仍未完成；
-这项未通过，不能宣称桌面 Firefox 已可用。GPU 确认改动未解决这条页面启动链。
-真实 vkcube 的 60 个 guest 帧正常返回 0，消费端记录到 61 帧、1 个 GPU 平面。
+Firefox 原生白页的根因已修复：Windows 原先每次调用 `Server::presented` 都传
+时间戳 0。新图像不断重置共享帧时钟的基准时间，Firefox 的 vsync 无法推进。
+现在使用每个 control server 的单调 epoch，按 Wayland 规则自然进行 32 位回绕。
+独立真实客户端交替提交两个 SHM buffer，8 次回调为 2133、2170、2210、2247、2285、
+2328、2365、2406 ms，验证了跨新图像呈现的时间推进。
+
+修复后的原生 Firefox 已加载受控页面，窗口标题直接继承
+`Trames Firefox JS 5050 — Mozilla Firefox`，窗口关闭通过。实际 Vulkan 合成输出为
+2024×1384，确认到 445,842 个绿色像素与 425,638 个蓝色像素；页面显示 JavaScript
+sum=5050 与完整 Canvas 棋盘。不是用浏览器外壳或黑色 XAML underlay 判定通过。
+最初成功组在 133.14 秒内完成加载、像素采集与关闭检查。最终独立收尾组在
+259.91 秒内完成页面加载、采集、原生窗口关闭与 CLI 自然退出，返回 0，stderr 为空。
+这些时间包含整个验收流程，不当作纯页面加载基准。
+
+真实 vkcube 的 60 个 guest 帧在 3.84 秒内正常返回 0；最终采集的 host 第 59 帧
+包含 1 个 GPU 平面，设备为 NVIDIA GeForce RTX 4070 SUPER。
 
 已有 guest HTTPS curl 验收复用：example.com 返回 577 字节。浏览器网页验证使用
 受控离线 HTML，不将其扩展为任意联网网站、视频或 OS 键鼠输入验收。
@@ -74,10 +87,13 @@ Windows namespace 146 项通过，最终四路径回归另 1 项通过；timer_i
 x86_64 Linux musl 的 trames-host 检查通过。WinUI Release 构建 0 warning / 0 error。
 源码未变的 CPU、gVisor 和 Vulkan CTS 结果复用。
 
-32 vCPU 候选中的 Firefox 初始化与退出明显较慢；4 vCPU 用于当前 dev Alpine
-验收。两个运行的缓存状态不同，不计算加速比，也不声称高并发开销已解决。
+本轮最终验收固定为 4 vCPU。原 all 配置的候选运行超出过早期观测预算，
+但修复版本和缓存状态也不同，未完成全核心性能复测，不据此归因或计算加速比。
+先前的 32 核说法是把实现上限误当实测；真机实际报告 20 个逻辑核，已更正。
 Firefox 仍报告 glxtest 探测超时与无 PCI GPU；headless 使用软件渲染。
 主机系统时间未被修改，因此未实测真实时钟跳变通知的交付延迟。
+
+![Firefox 原生页面](windows-app-fixes-20261208/firefox-native.png)
 
 [结构化结果](windows-app-fixes-20261208/summary.json) 与
 [原始证据和脚本](windows-app-fixes-20261208/evidence.zip)。
