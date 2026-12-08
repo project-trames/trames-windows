@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
-using Windows.Storage;
 namespace Trames.WinUI;
 internal static class Capture
 {
@@ -18,20 +17,24 @@ internal static class Capture
     private static async Task PixelsAsync(string directory, string name, byte[] pixels, int width, int height)
     {
         Directory.CreateDirectory(directory);
-        var folder = await StorageFolder.GetFolderFromPathAsync(directory);
-        var file = await folder.CreateFileAsync(".capture-" + Guid.NewGuid().ToString("N") + ".png", CreationCollisionOption.FailIfExists);
+        var temporary = Path.Combine(directory, ".capture-" + Guid.NewGuid().ToString("N") + ".png");
         try
         {
-            using (var stream = await file.OpenAsync(FileAccessMode.ReadWrite))
+            // This is an unpackaged desktop app. Use the same native filesystem
+            // access as the CLI and metadata writer; StorageFile.MoveAsync can
+            // reject a same-folder replacement in the capture directory.
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read))
+            using (var stream = file.AsRandomAccessStream())
             {
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)width, (uint)height, 96, 96, pixels);
                 await encoder.FlushAsync();
             }
-            await file.MoveAsync(folder, name + ".png", NameCollisionOption.ReplaceExisting);
+            File.Move(temporary, Path.Combine(directory, name + ".png"), overwrite: true);
         }
-        finally { var temporary = Path.Combine(directory, file.Name); if (file.Name.StartsWith(".capture-")) File.Delete(temporary); }
+        finally { File.Delete(temporary); }
     }
+
     internal static async Task FrameAsync(byte[] pixels, int width, int height, string name, object metadata)
     {
         var directory = Environment.GetEnvironmentVariable("TRAMES_CAPTURE_DIR");

@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "date": "2026-12-08",
+  "runtime_revision": "505bb385ce0d2bdd61b3251922dc3c00b34a1380",
+  "candidate_components": {
+    "dev": {
+      "trames.exe": {
+        "sha256": "06c25b227978720b7c98ae28650749f2691190e5c1abe5c698218d0321a05695",
+        "bytes": 36426752
+      },
+      "Trames.WinUI.exe": {
+        "sha256": "908eb8ecb111d0736bdbed3b1ff5216ba6ddf6939cdad6464b913b7eb5cc9eb9",
+        "bytes": 358912
+      },
+      "Trames.WinUI.dll": {
+        "sha256": "05a8b921ccddda2f4369823295f03919f156e8a5323426d56dc293c612c114c2",
+        "bytes": 591360
+      },
+      "trames_win_gpu.dll": {
+        "sha256": "38ed51468af053f8c217bdf101ab129d35061636631a303eefc8464207209f97",
+        "bytes": 516096
+      },
+      "trames-build.json": {
+        "sha256": "9618865c9dc06901e76f30649f5e19546bc92a5882aeafb98494c5703a9f525b",
+        "bytes": 293
+      },
+      "build": {
+        "version": 1,
+        "channel_protocol": 1,
+        "channel": "dev",
+        "product_revision": "a09f1c6c764b79cdf7e8b5757a264679e4d2f8f9",
+        "runtime_revision": "505bb385ce0d2bdd61b3251922dc3c00b34a1380",
+        "dirty": true,
+        "built_utc": "2026-12-08T02:42:56.4184091Z"
+      }
+    },
+    "stable": {
+      "trames.exe": {
+        "sha256": "fbccc6be12c07ea8a51d00eaac731246359be3ec6da5b8856ce83c7948d23661",
+        "bytes": 35195904
+      },
+      "Trames.WinUI.exe": {
+        "sha256": "161e88cb7ca8b3947736cb82fb1f0713d006e6f1cc7df61294172c5575575d04",
+        "bytes": 358912
+      },
+      "Trames.WinUI.dll": {
+        "sha256": "25498fb8f6e984d0e998327422927e9a6f9381d353d5ad96f67e2b6515c6befa",
+        "bytes": 591872
+      },
+      "trames_win_gpu.dll": {
+        "sha256": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9",
+        "bytes": 1182208
+      },
+      "trames-build.json": {
+        "sha256": "6e522828b3ecdbe90b5fba46ae92dc70009cf306c8f1354db7fbbc3281c3d93c",
+        "bytes": 297
+      },
+      "build": {
+        "version": 1,
+        "channel_protocol": 1,
+        "channel": "stable",
+        "product_revision": "f0a0170b53208c6287a047aa6d40480103c0e4b0",
+        "runtime_revision": "94ac007cba288f22fc7e3d21fd9bd689bcb61f3a",
+        "dirty": false,
+        "built_utc": "2026-12-07T16:54:24.6392793Z"
+      }
+    }
+  },
+  "systemd": {
+    "pid1": "systemd 257.13",
+    "multi_user_seconds": 7.36,
+    "state": "running",
+    "failed_units": 0,
+    "transient_service_ms": 463,
+    "normal_lifecycle": [
+      {
+        "args": [
+          "env",
+          "stop",
+          "cts"
+        ],
+        "code": 0,
+        "seconds": 2.726,
+        "stdout": "Stopped cts\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "start",
+          "cts"
+        ],
+        "code": 0,
+        "seconds": 6.279,
+        "stdout": "Started cts\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "exec",
+          "cts",
+          "--no-pty",
+          "--",
+          "/bin/sh",
+          "-c",
+          "test \"$(cat /proc/1/comm)\" = systemd && systemctl is-system-running && systemctl --failed --no-pager"
+        ],
+        "code": 0,
+        "seconds": 0.653,
+        "stdout": "running\n  UNIT LOAD ACTIVE SUB DESCRIPTION\n\n0 loaded units listed.\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "stop",
+          "cts"
+        ],
+        "code": 0,
+        "seconds": 2.853,
+        "stdout": "Stopped cts\n",
+        "stderr": ""
+      }
+    ],
+    "delayed_stop": [
+      {
+        "args": [
+          "env",
+          "start",
+          "cts"
+        ],
+        "code": 0,
+        "seconds": 7.05,
+        "stdout": "Started cts\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "exec",
+          "cts",
+          "--no-pty",
+          "--",
+          "/bin/sh",
+          "-c",
+          "set -eu\ncat /proc/1/comm\nsystemctl show --property=DefaultTimeoutStopUSec\ncat >/run/systemd/system/trames-delayed-stop.service <<'UNIT'\n[Unit]\nDescription=Trames real delayed shutdown acceptance\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\nExecStop=/bin/sleep 35\nTimeoutStopSec=60\nUNIT\nsystemctl daemon-reload\nsystemctl start trames-delayed-stop.service\nsystemctl is-active trames-delayed-stop.service\n"
+        ],
+        "code": 0,
+        "seconds": 4.567,
+        "stdout": "systemd\nDefaultTimeoutStopUSec=1min 30s\nactive\n",
+        "stderr": ""
+      },
+      {
+        "args": [
+          "env",
+          "stop",
+          "cts"
+        ],
+        "code": 0,
+        "seconds": 37.715,
+        "stdout": "Stopped cts\n",
+        "stderr": ""
+      }
+    ]
+  },
+  "firefox_headless": {
+    "result": "passed",
+    "seconds": 67.3,
+    "width": 960,
+    "height": 640,
+    "sum": 5050,
+    "green_pixels": 112000,
+    "blue_pixels": 107779,
+    "png_sha256": "299836a4c4faa04d2a2f9f555ac31eb9fab6007bf067009c2da4454dffb49f58",
+    "sandbox_disabled": false,
+    "preferences_modified": false,
+    "vcpus": 4
+  },
+  "gtk_native": {
+    "label": "gtk",
+    "seconds": 7.78,
+    "presenter": {
+      "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+      "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
+      "pid": 42168,
+      "session": 1
+    },
+    "windows": [
+      {
+        "hwnd": 2237464,
+        "title": "Application Class",
+        "visible": true,
+        "children": [
+          1648032,
+          1254166,
+          1712930,
+          3548622
+        ]
+      }
+    ],
+    "closed": true,
+    "captures": [
+      {
+        "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-fixes-20261208\\visible\\gtk-gpu-1925a0.bgra",
+        "metadata": {
+          "device": "NVIDIA GeForce RTX 4070 SUPER",
+          "device_type": 2,
+          "frame": 4,
+          "gpu_planes": 0,
+          "height": 1398,
+          "surfaces": 1,
+          "vendor": 4318,
+          "width": 1704
+        }
+      }
+    ],
+    "transport_code": 0,
+    "stderr_tail": ""
+  },
+  "firefox_native": {
+    "label": "firefox",
+    "seconds": 265.05,
+    "presenter": {
+      "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+      "path": "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\Trames.WinUI.exe",
+      "pid": 63564,
+      "session": 1
+    },
+    "windows": [],
+    "closed": true,
+    "captures": [],
+    "transport_code": 1,
+    "stderr_tail": "Exiting due to channel error.\nExiting due to channel error.\n"
+  },
+  "firefox_native_result": "toolbar renders; target page not completed within 240s; not accepted as usable desktop browser",
+  "vkcube": {
+    "result": "passed",
+    "guest_frames_requested": 60,
+    "host_compositor_frames": 61,
+    "gpu_planes": 1,
+    "seconds": 3.36,
+    "exit": 0,
+    "device": "NVIDIA GeForce RTX 4070 SUPER"
+  },
+  "regressions": {
+    "windows_namespace": 146,
+    "windows_final_path": 1,
+    "windows_timer_io": 8,
+    "windows_native_clock": 1,
+    "apple_namespace": 146,
+    "apple_path_position": 2,
+    "systemd": 4,
+    "apple_host_check": "passed",
+    "linux_musl_host_check": "passed",
+    "winui_release": "passed 0 warnings 0 errors"
+  },
+  "configuration": [
+    [
+      "alpine-native",
+      {
+        "mode": "shell"
+      },
+      4
+    ],
+    [
+      "cts",
+      {
+        "mode": "systemd"
+      },
+      4
+    ]
+  ],
+  "stable_modified": false,
+  "evidence_sha256": "193008d7aa09c482828b6651cc7c3a62048ddcddefb97490f11d6a3b8308c502"
+}

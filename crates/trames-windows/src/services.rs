@@ -60,6 +60,19 @@ pub(super) struct Output<I> {
     pub inner: I,
     pub control: super::control::Server,
     pub exec: trames_host::exec::Server,
+    pub init: Option<trames_distro::systemd::Monitor>,
+    pub ready: Option<super::native::Ready>,
+    pub root_signal: Option<u32>,
+}
+impl<I> Output<I> {
+    pub fn signal_shell_ready(&mut self) -> io::Result<()> {
+        if self.init.is_none() {
+            if let Some(ready) = self.ready.take() {
+                ready.signal()?;
+            }
+        }
+        Ok(())
+    }
 }
 impl<I: GuestOutput> GuestOutput for Output<I> {
     fn source_console(&mut self) -> Arc<dyn trames_vfs::ConsoleIo> {
@@ -84,7 +97,7 @@ impl<I: GuestOutput> GuestOutput for Output<I> {
         true
     }
     fn cancellation_requested(&self) -> bool {
-        self.control.stopped || self.inner.cancellation_requested()
+        (self.control.stopped && self.init.is_none()) || self.inner.cancellation_requested()
     }
     fn paused(&self) -> bool {
         self.inner.paused()
@@ -92,14 +105,30 @@ impl<I: GuestOutput> GuestOutput for Output<I> {
     fn host_interest(&mut self, wait: &mut HostWait) -> io::Result<()> {
         self.control.interest(wait)?;
         self.exec.interest(wait)?;
+        if let Some(init) = &self.init {
+            wait.retain([init.subscribe(wait.signal())]);
+        }
         self.inner.host_interest(wait)
     }
     fn poll_host(&mut self, vfs: &trames_vfs::Vfs) -> io::Result<HostState> {
         self.control.poll()?;
         self.exec.poll()?;
         self.exec.control(vfs);
+        if let Some(init) = &mut self.init {
+            if let Some(signal) = init
+                .control(self.control.stopped)
+                .map_err(|e| io::Error::other(e.to_string()))?
+            {
+                self.root_signal = Some(signal);
+            }
+            if init.ready() {
+                if let Some(ready) = self.ready.take() {
+                    ready.signal()?;
+                }
+            }
+        }
         let state = self.inner.poll_host(vfs)?;
-        Ok(if self.control.stopped {
+        Ok(if self.control.stopped && self.init.is_none() {
             HostState::Cancelled
         } else {
             state
@@ -112,7 +141,7 @@ impl<I: GuestOutput> GuestOutput for Output<I> {
         self.inner.host_signal()
     }
     fn root_signal(&mut self) -> Option<u32> {
-        self.inner.root_signal()
+        self.root_signal.take().or_else(|| self.inner.root_signal())
     }
     fn write(&mut self, fd: OutputFd, bytes: &[u8]) -> io::Result<usize> {
         self.inner.write(fd, bytes)

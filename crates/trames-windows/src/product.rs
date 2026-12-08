@@ -190,9 +190,9 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
 pub(super) fn validate(config: &Manifest) -> Result<()> {
     config.validate()?;
     if config.environment.kind != trames_distro::boot::Target::Linux
-        || config.boot.mode != model::Init::Shell
+        || config.boot.mode == model::Init::Android
     {
-        return Err("this Windows session currently requires Linux shell boot".into());
+        return Err("this Windows session requires a Linux shell or systemd boot".into());
     }
     config.components.vulkan.resolve(true)?;
     config.components.vaapi.resolve(false)?;
@@ -215,6 +215,7 @@ struct Prepared {
     terminals: Option<trames_distro::terminals::NativeTerminals>,
     environment: Vec<String>,
     config: Manifest,
+    init: Option<trames_distro::systemd::Monitor>,
 }
 fn prepare(
     r: &Registry,
@@ -280,16 +281,31 @@ fn prepare(
         model::NetworkMode::None => trames_vfs::NetworkMode::Off,
         _ => trames_vfs::NetworkMode::Full,
     })?;
-    trames_distro::boot::prepare_runtime_mounts(&mut vfs)?;
+    let systemd = config.boot.mode == model::Init::Systemd;
+    trames_distro::systemd::ensure_machine_identity(&mut vfs)?;
+    let init = if systemd {
+        Some(trames_distro::systemd::prepare(&mut vfs)?)
+    } else {
+        trames_distro::boot::prepare_runtime_mounts(&mut vfs)?;
+        None
+    };
     let login = config.resolve_login(&mut vfs);
     if !login.user_found && config.session.user != "root" {
         return Err("configured login user does not exist in the guest".into());
     }
     let arguments = arguments.strip_prefix(&["--".into()]).unwrap_or(arguments);
+    if systemd && !arguments.is_empty() {
+        return Err("systemd boot takes no command; use env exec after startup".into());
+    }
     let terminals = if resident {
+        let launcher = trames_distro::terminals::launcher_for_session(&config.session);
         Some(
-            trames_distro::terminals::NativeTerminals::new(&mut vfs)
-                .map_err(std::io::Error::other)?,
+            if systemd {
+                trames_distro::terminals::NativeTerminals::for_systemd_launcher(&mut vfs, &launcher)
+            } else {
+                trames_distro::terminals::NativeTerminals::new(&mut vfs)
+            }
+            .map_err(std::io::Error::other)?,
         )
     } else {
         None
@@ -309,11 +325,17 @@ fn prepare(
     } else {
         None
     };
-    if !resident {
+    if !resident && !systemd {
         vfs.credentials = trames_vfs::Credentials::user(login.uid, login.gid);
     }
     vfs.chdir(login.cwd.as_bytes())?;
-    let argv = if resident {
+    let argv = if systemd {
+        vec![
+            "/usr/lib/systemd/systemd".into(),
+            "--system".into(),
+            "--unit=multi-user.target".into(),
+        ]
+    } else if resident {
         vec![
             "/bin/sh".into(),
             "-c".into(),
@@ -342,6 +364,17 @@ fn prepare(
             "QT_QPA_PLATFORM=wayland".into(),
             "MOZ_ENABLE_WAYLAND=1".into(),
         ]);
+    }
+    if systemd {
+        environment.extend([
+            "container=trames".into(),
+            "NOTIFY_SOCKET=/run/host/notify".into(),
+        ]);
+        if wayland.is_some() {
+            trames_distro::systemd::file(&mut vfs,
+                b"/run/systemd/system/console-getty.service.d/60-wayland.conf",
+                b"[Service]\nEnvironment=XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland MOZ_ENABLE_WAYLAND=1\n")?;
+        }
     }
     let mut options = trames_session::RuntimeOptions {
         vulkan_accelerator: vulkan,
@@ -386,6 +419,7 @@ fn prepare(
         terminals,
         environment,
         config,
+        init,
     })
 }
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -470,6 +504,9 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
             inner,
             control,
             exec,
+            init: prepared.init.take(),
+            ready: None,
+            root_signal: None,
         },
         prepared.managed,
     )?;
@@ -519,10 +556,13 @@ fn boot(r: &Registry, name: &str, ready: &str) -> Result<u8> {
             inner,
             control,
             exec,
+            init: prepared.init.take(),
+            ready: Some(super::native::Ready::open(ready)?),
+            root_signal: None,
         },
         prepared.managed,
     )?;
-    super::native::Ready::open(ready)?.signal()?;
+    output.inner.signal_shell_ready()?;
     complete(&mut prepared.runtime, &mut output)
 }
 fn start(r: &Registry, name: &str) -> Result<()> {
@@ -587,14 +627,21 @@ fn stop(r: &Registry, name: &str) -> Result<()> {
         return Err("environment process identity changed; refresh and retry".into());
     }
     super::control::send(&mut socket, serde_json::json!({"kind":"stop"}))?;
-    if unsafe {
+    // Stock systemd services may legitimately spend 90 seconds in ExecStop.
+    // Retain the authenticated process through shutdown and storage teardown;
+    // the earlier 30-second client deadline could report failure during a
+    // successful shutdown of a loaded desktop session.
+    match unsafe {
         windows_sys::Win32::System::Threading::WaitForSingleObject(
             process.handle.as_raw_handle(),
-            30000,
+            120_000,
         )
-    } != windows_sys::Win32::Foundation::WAIT_OBJECT_0
-    {
-        return Err("environment did not stop within 30 seconds".into());
+    } {
+        windows_sys::Win32::Foundation::WAIT_OBJECT_0 => {}
+        windows_sys::Win32::Foundation::WAIT_TIMEOUT => {
+            return Err("environment did not stop within 120 seconds".into());
+        }
+        _ => return Err(std::io::Error::last_os_error().into()),
     }
     println!("Stopped {}", identity.name);
     Ok(())

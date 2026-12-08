@@ -129,6 +129,15 @@ internal sealed class GuestWindow : Window
             bitmap.Invalidate();
         }
         Capture.Input(input, id);
+        if (!software)
+        {
+            // Native presentation already waited for its source-read fence and
+            // submitted the swapchain image. Its Wayland callback must not wait
+            // for an unrelated XAML render of the transparent input overlay.
+            Ack(frame.Sequence, presented);
+            if (!presented) send(new { kind = "redraw", window = id });
+            return;
+        }
         EventHandler<object>? handler = null;
         handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, presented && !closed && !Minimized); if (!presented && !closed) send(new { kind = "redraw", window = id }); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
         presentations.Add(frame.Sequence, handler); CompositionTarget.Rendering += handler;

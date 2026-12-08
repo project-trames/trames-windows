@@ -22,7 +22,8 @@ pub(super) fn fields() -> Value {
         {"path":"session.cwd","title":"工作目录","kind":"text"},
         {"path":"components.vulkan","title":"Vulkan GPU","kind":"switch"},
         {"path":"display.windows","title":"应用窗口","kind":"bool"},
-        {"path":"network.mode","title":"网络（host / none）","kind":"text"}
+        {"path":"network.mode","title":"网络（host / none）","kind":"text"},
+        {"path":"boot.mode","title":"启动模式（shell / systemd）","kind":"text"}
     ])
 }
 pub(super) fn revision(directory: &Path) -> Result<String> {

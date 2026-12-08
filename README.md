@@ -14,7 +14,9 @@ fork/COW、信号与 VFS 均由共享 Runtime 提供。
 [Windows GPU](docs/validation/win32-gpu-20261207.md)。Windows 锁屏阻挡的 OS 键鼠注入与已通过的协议输入检查分别记录在验收文档。
 现已接入 Windows 原生 Vulkan 计算、Wayland GPU 图像和 WinUI 窗口的 Vulkan 合成。
 GPU 与 SHM 平面可混合呈现，默认优先独显，并按设备身份匹配跨进程显存。
-音频、hostfs 授权和 systemd/Android 产品启动仍待接入，
+Debian 原版 systemd 的 PID 1 启动、D-Bus、服务和正常关机已接入，见
+[应用兼容修复](docs/validation/windows-app-fixes-20261208.md)。
+音频、hostfs 授权和 Android 产品启动仍待接入，
 尚未达到 Mac 产品全部功能对等。架构见 [原生桌面](docs/architecture/native-desktop.md)。
 
 ## 构建与验证

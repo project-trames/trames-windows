@@ -53,6 +53,13 @@ without presentation. Receiver mappings retire before ack, then Runtime retires
 its slots and leases. These callbacks are not display/GPU hardware timestamps.
 
 Initial desktop presentation is software SHM. Native Vulkan/DXGI interop, audio,
-host filesystem grants, bridge management, systemd and Android product boot are
+host filesystem grants, bridge management and Android product boot are
 not yet connected; explicit unsupported requests fail. Shared original Runtime
 execution does not imply parity with every Mac product integration.
+
+Windows systemd boot reuses the shared distro container preparation, authenticated
+PID 1 notification monitor and systemd console launcher. The existing host wait
+retains the notify socket; startup readiness follows READY=1, and host stop sends
+the negotiated guest systemd shutdown signal. Native Windows realtime clock-step
+events provide timerfd CANCEL_ON_SET without a new resource-service thread.
+See [application acceptance](../validation/windows-app-fixes-20261208.md).
