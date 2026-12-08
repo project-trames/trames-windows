@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "date": "2026-12-08",
+  "scope": "Existing installed Windows dev; same TramesDev Alpine and CTS guests; no new deployment/registry",
+  "cli_sha256": "a4fe786ebd6c9b82f74bb2926fa059532b826d4c2af905e1adbfd441a35b0bb6",
+  "installation_record": {
+    "product_revision": "819fe3c9ef8cfa1712625f21c5b48a4b6f97292c",
+    "runtime_revision": "94ac007cba288f22fc7e3d21fd9bd689bcb61f3a",
+    "dirty": true
+  },
+  "systemd": {
+    "product_boot_mode": "shell-only",
+    "observed_pid1": "sh",
+    "binary_present_in_original_guests": false,
+    "whpx_systemd_boot": "not-tested"
+  },
+  "firefox": {
+    "package": "Alpine firefox 142.0-r0",
+    "version_command": "passed",
+    "headless_screenshot": "failed-to-complete",
+    "seconds": 124.35,
+    "exit": 143,
+    "terminated_by_test_timeout": true,
+    "png_produced": false,
+    "sandbox_bypass_used": false
+  },
+  "dbus": {
+    "version": "1.16.2",
+    "session_bus": "failed",
+    "error": "getgrouplist(root) returns EIO; nscd missing intermediate directory pathname connect returns EIO"
+  },
+  "small_probe": {
+    "provenance": "Values observed in the SSH tool transcript; provided C source is unchanged",
+    "getgrouplist": {
+      "result": -1,
+      "count": 64,
+      "errno": 5
+    },
+    "connect_errno": {
+      "/definitely-missing.sock": 2,
+      "/run/nscd/socket": 5,
+      "/var/run/nscd/socket": 5
+    },
+    "poll_timeout": 0,
+    "poll_ready": 1,
+    "poll_revents": 1
+  },
+  "network": {
+    "https_example_com": "passed",
+    "apk_add": "passed",
+    "curl_bytes": 577,
+    "packages_after_install": 165,
+    "installed_size_mib": 710
+  },
+  "gui": {
+    "current_window_acceptance": "inconclusive",
+    "control_probe": {
+      "ping_wsa_error": 10054,
+      "subscribe_wsa_error": 10054
+    },
+    "actual_gui_files_match_installation_manifest": false,
+    "actual_gui_hashes_recorded_at_end": true,
+    "actual_gui_hashes_measured_at_start": false,
+    "historical_foot_gtk_acceptance": "not-replaced-by-this-run"
+  },
+  "cleanup": {
+    "alpine_running": false,
+    "cts_running": false,
+    "config_revisions_unchanged": true,
+    "one_time_scheduled_task_removed": true,
+    "frontend_built_or_installed_by_this_test": false,
+    "stable_modified": false
+  },
+  "implementation_changes": false
+}
