@@ -1,0 +1,19 @@
+{
+  "build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "e6eb27d19b1b38dd1a8814a04e33f781612fb48c",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "dirty": false,
+    "built_utc": "2026-12-08T07:47:45.0910098Z"
+  },
+  "source_revision": "8be4466ca8eaf07cac7a82d3a6f3cf4d8fc159a2",
+  "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+  "source_clean": true,
+  "cts_restored": true,
+  "all_guests_stopped": true,
+  "benchmark_complete_guest": false,
+  "guest_stop_cli_timeout_seconds": 120,
+  "later_cleanup": "Stopped; original cold configuration explicitly restored and verified"
+}

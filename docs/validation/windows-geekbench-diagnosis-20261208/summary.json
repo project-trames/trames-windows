@@ -1,0 +1,422 @@
+{
+  "host_scores": [
+    {
+      "label": "host-avx2-all",
+      "url": "https://browser.geekbench.com/v6/cpu/19572622",
+      "version": "Geekbench 6.7.1 Windows AVX2",
+      "single_core": 1907,
+      "multi_core": 11883,
+      "logical_processors": 20,
+      "source": "Official result page, read through browser UI",
+      "workloads": {
+        "File Compression": {
+          "single_core": 1859,
+          "multi_core": 5652
+        },
+        "Navigation": {
+          "single_core": 1944,
+          "multi_core": 13310
+        },
+        "HTML5 Browser": {
+          "single_core": 1880,
+          "multi_core": 11574
+        },
+        "PDF Renderer": {
+          "single_core": 2106,
+          "multi_core": 13929
+        },
+        "Photo Library": {
+          "single_core": 1865,
+          "multi_core": 16167
+        },
+        "Clang": {
+          "single_core": 1764,
+          "multi_core": 24491
+        },
+        "Text Processing": {
+          "single_core": 2176,
+          "multi_core": 2811
+        },
+        "Asset Compression": {
+          "single_core": 1884,
+          "multi_core": 24251
+        },
+        "Object Detection": {
+          "single_core": 1709,
+          "multi_core": 6492
+        },
+        "Background Blur": {
+          "single_core": 2248,
+          "multi_core": 12762
+        },
+        "Horizon Detection": {
+          "single_core": 2389,
+          "multi_core": 15654
+        },
+        "Object Remover": {
+          "single_core": 1722,
+          "multi_core": 13477
+        },
+        "HDR": {
+          "single_core": 1909,
+          "multi_core": 11884
+        },
+        "Photo Filter": {
+          "single_core": 1739,
+          "multi_core": 8112
+        },
+        "Ray Tracer": {
+          "single_core": 1700,
+          "multi_core": 30697
+        },
+        "Structure from Motion": {
+          "single_core": 1780,
+          "multi_core": 13316
+        }
+      }
+    },
+    {
+      "label": "host-x86_64-all",
+      "url": "https://browser.geekbench.com/v6/cpu/19572641",
+      "version": "Geekbench 6.7.1 Windows x86 (64-bit)",
+      "single_core": 1966,
+      "multi_core": 11002,
+      "logical_processors": 20,
+      "source": "Official result page, read through browser UI",
+      "workloads": {
+        "File Compression": {
+          "single_core": 1930,
+          "multi_core": 5591
+        },
+        "Navigation": {
+          "single_core": 1993,
+          "multi_core": 13474
+        },
+        "HTML5 Browser": {
+          "single_core": 2108,
+          "multi_core": 12490
+        },
+        "PDF Renderer": {
+          "single_core": 2115,
+          "multi_core": 14460
+        },
+        "Photo Library": {
+          "single_core": 2047,
+          "multi_core": 15819
+        },
+        "Clang": {
+          "single_core": 2206,
+          "multi_core": 22184
+        },
+        "Text Processing": {
+          "single_core": 2342,
+          "multi_core": 2510
+        },
+        "Asset Compression": {
+          "single_core": 1836,
+          "multi_core": 21180
+        },
+        "Object Detection": {
+          "single_core": 1707,
+          "multi_core": 4764
+        },
+        "Background Blur": {
+          "single_core": 2422,
+          "multi_core": 12693
+        },
+        "Horizon Detection": {
+          "single_core": 2481,
+          "multi_core": 15494
+        },
+        "Object Remover": {
+          "single_core": 2035,
+          "multi_core": 13557
+        },
+        "HDR": {
+          "single_core": 1186,
+          "multi_core": 9253
+        },
+        "Photo Filter": {
+          "single_core": 2196,
+          "multi_core": 8137
+        },
+        "Ray Tracer": {
+          "single_core": 1285,
+          "multi_core": 20332
+        },
+        "Structure from Motion": {
+          "single_core": 1910,
+          "multi_core": 12568
+        }
+      }
+    }
+  ],
+  "guest_geekbench": {
+    "label": "guest-whpx-all",
+    "args": [
+      "C:\\Users\\a123e\\AppData\\Local\\Programs\\Trames\\dev\\trames.exe",
+      "env",
+      "exec",
+      "cts",
+      "--no-pty",
+      "--cwd",
+      "/opt/trames-geekbench-6.7.1",
+      "--",
+      "./geekbench6",
+      "--cpu"
+    ],
+    "affinity_mask": null,
+    "started_utc": "2026-12-08T08:35:51Z",
+    "events": [
+      {
+        "seconds": 9.275,
+        "text": "Geekbench 6.7.1 : https://www.geekbench.com/"
+      },
+      {
+        "seconds": 9.275,
+        "text": "Geekbench 6 requires an active internet connection and automatically uploads"
+      },
+      {
+        "seconds": 9.276,
+        "text": "benchmark results to the Geekbench Browser."
+      },
+      {
+        "seconds": 9.277,
+        "text": "Upgrade to Geekbench 6 Pro to enable offline use and unlock other features:"
+      },
+      {
+        "seconds": 9.277,
+        "text": "https://store.primatelabs.com/v6"
+      },
+      {
+        "seconds": 9.278,
+        "text": "Enter your Geekbench 6 Pro license using the following command line:"
+      },
+      {
+        "seconds": 9.278,
+        "text": "./geekbench6 --unlock <email> <key>"
+      },
+      {
+        "seconds": 9.279,
+        "text": "System Information"
+      },
+      {
+        "seconds": 9.279,
+        "text": "Operating System              Debian GNU/Linux 13 (trixie)"
+      },
+      {
+        "seconds": 9.28,
+        "text": "Kernel                        Linux 6.0.0-trames x86_64"
+      },
+      {
+        "seconds": 9.281,
+        "text": "Model                         N/A"
+      },
+      {
+        "seconds": 9.281,
+        "text": "Motherboard                   N/A"
+      },
+      {
+        "seconds": 9.282,
+        "text": "CPU Information"
+      },
+      {
+        "seconds": 9.282,
+        "text": "Name                          Intel Pentium II/III"
+      },
+      {
+        "seconds": 9.283,
+        "text": "Topology                      1 Processor, 20 Cores"
+      },
+      {
+        "seconds": 9.283,
+        "text": "Identifier                    GenuineIntel Family 6 Model 151 Stepping 2"
+      },
+      {
+        "seconds": 9.284,
+        "text": "Base Frequency                0.00 Hz"
+      },
+      {
+        "seconds": 9.284,
+        "text": "Instruction Sets              sse2"
+      },
+      {
+        "seconds": 9.285,
+        "text": "Memory Information"
+      },
+      {
+        "seconds": 9.285,
+        "text": "Size                          63.7 GB"
+      },
+      {
+        "seconds": 9.286,
+        "text": "Single-Core"
+      },
+      {
+        "seconds": 9.287,
+        "text": "Running File Compression"
+      }
+    ],
+    "pid": 54792,
+    "actual_process_affinity": "0xfffff",
+    "exit": 4294967295,
+    "seconds": 464.577,
+    "process_cpu_seconds": 0.016,
+    "browser_urls": []
+  },
+  "guest_score_complete": false,
+  "probe_20_vcpu": {
+    "native": {
+      "integer_compute": {
+        "samples_ms": [
+          206.7579,
+          207.1815,
+          206.8651
+        ],
+        "median_ms": 206.8651
+      },
+      "touch_first_4k": {
+        "samples_ms": [
+          3.611,
+          3.1547,
+          3.2111
+        ],
+        "median_ms": 3.2111
+      },
+      "release": {
+        "samples_ms": [
+          1.2935,
+          0.8609,
+          0.9541
+        ],
+        "median_ms": 0.9541
+      }
+    },
+    "shell": {
+      "integer_compute": {
+        "samples_ms": [
+          210.0441,
+          212.0274,
+          208.4368,
+          212.4647
+        ],
+        "median_ms": 211.03575
+      },
+      "touch_first_4k": {
+        "samples_ms": [
+          321.123,
+          314.9708,
+          319.3214,
+          311.4288
+        ],
+        "median_ms": 317.1461
+      },
+      "release": {
+        "samples_ms": [
+          16.1031,
+          7.8573,
+          6.8968,
+          17.2993
+        ],
+        "median_ms": 11.9802
+      },
+      "cold_ratio_native": 98.76556320264083
+    },
+    "systemd": {
+      "integer_compute": {
+        "samples_ms": [
+          224.7074,
+          227.2611,
+          218.4075,
+          230.5551
+        ],
+        "median_ms": 225.98425
+      },
+      "touch_first_4k": {
+        "samples_ms": [
+          1106.9111,
+          1223.2367,
+          1070.6356,
+          1187.4914
+        ],
+        "median_ms": 1147.20125
+      },
+      "release": {
+        "samples_ms": [
+          613.688,
+          607.5697,
+          573.5193,
+          656.2434
+        ],
+        "median_ms": 610.62885
+      },
+      "cold_ratio_native": 357.26114104201054
+    }
+  },
+  "final": {
+    "build": {
+      "version": 1,
+      "channel_protocol": 1,
+      "channel": "dev",
+      "product_revision": "e6eb27d19b1b38dd1a8814a04e33f781612fb48c",
+      "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+      "dirty": false,
+      "built_utc": "2026-12-08T07:47:45.0910098Z"
+    },
+    "source_revision": "8be4466ca8eaf07cac7a82d3a6f3cf4d8fc159a2",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "source_clean": true,
+    "cts_restored": true,
+    "all_guests_stopped": true,
+    "benchmark_complete_guest": false,
+    "guest_stop_cli_timeout_seconds": 120,
+    "later_cleanup": "Stopped; original cold configuration explicitly restored and verified"
+  },
+  "probe_v4_input": {
+    "bytes": 33554432,
+    "sha256": "2f7923698bc4fc91e8c66f18b3c6b5e4b9ce6530c9d35fc47f91848c18230231",
+    "expected_checksums": {
+      "8388608": 80,
+      "33554432": 126
+    }
+  },
+  "input_checksums": {
+    "native": [
+      {
+        "bytes": 8388608,
+        "checksum": 80,
+        "elapsed_ns": 1509600
+      },
+      {
+        "bytes": 33554432,
+        "checksum": 126,
+        "elapsed_ns": 6348000
+      }
+    ],
+    "shell": [
+      {
+        "bytes": 8388608,
+        "checksum": 80,
+        "elapsed_ns": 18385800
+      },
+      {
+        "bytes": 33554432,
+        "checksum": 126,
+        "elapsed_ns": 42004800
+      }
+    ],
+    "systemd": [
+      {
+        "bytes": 8388608,
+        "checksum": 80,
+        "elapsed_ns": 16600600
+      },
+      {
+        "bytes": 33554432,
+        "checksum": 126,
+        "elapsed_ns": 41701600
+      }
+    ]
+  },
+  "evidence_sha256": "43769430cc5b9b8f136561dbcee024ff24269135876a81c4f047bd6c30e14e0e"
+}

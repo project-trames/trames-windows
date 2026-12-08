@@ -106,3 +106,10 @@ Stable 原有组件逐项哈希不变，两个既有 dev guest 均停止；任�
 [最终安装冒烟结果](windows-firefox-startup-20261208/installed-smoke.json)、
 [构建安装日志](windows-firefox-startup-20261208/final-build-install.txt) 与
 [安装检查脚本](windows-firefox-startup-20261208/final-install-check.py) 可复核。
+
+
+## 性能诊断跟进
+
+50 s 级别页面就绪仍是严重性能缺口。后续[全核基准和内存路径诊断](windows-geekbench-diagnosis-20261208.md)
+显示标量计算接近宿主，而32 MiB首次触碰在shell/systemd下分别约慢99/357倍；
+原生范围登记仍未消除逐页影子缺页，cgroup路径另有明显退化。尚未完成性能修复或达到3 s。

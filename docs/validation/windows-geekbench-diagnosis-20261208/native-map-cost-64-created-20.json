@@ -1,0 +1,49 @@
+{
+  "configured_vps": 64,
+  "created_vps": 20,
+  "actual_vcpus_running": 0,
+  "results": [
+    {
+      "mapping_size": 4096,
+      "bytes": 2097152,
+      "samples": [
+        {
+          "map_calls": 512,
+          "map_seconds": 0.007055700058117509,
+          "unmap_seconds": 3.0299881473183632e-05
+        },
+        {
+          "map_calls": 512,
+          "map_seconds": 0.0053050999995321035,
+          "unmap_seconds": 3.0499882996082306e-05
+        },
+        {
+          "map_calls": 512,
+          "map_seconds": 0.006604099879041314,
+          "unmap_seconds": 2.810009755194187e-05
+        }
+      ]
+    },
+    {
+      "mapping_size": 2097152,
+      "bytes": 2097152,
+      "samples": [
+        {
+          "map_calls": 1,
+          "map_seconds": 3.290013410151005e-05,
+          "unmap_seconds": 2.4099834263324738e-05
+        },
+        {
+          "map_calls": 1,
+          "map_seconds": 2.9999995604157448e-05,
+          "unmap_seconds": 2.350006252527237e-05
+        },
+        {
+          "map_calls": 1,
+          "map_seconds": 3.0100112780928612e-05,
+          "unmap_seconds": 2.3700064048171043e-05
+        }
+      ]
+    }
+  ]
+}
