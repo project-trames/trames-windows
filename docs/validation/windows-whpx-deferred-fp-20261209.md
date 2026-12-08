@@ -88,3 +88,8 @@ Phase 1A/B 最初的退出超时仍保留为未查明遗留；本轮多次关闭
 正式提交 clean-dev 安装来源/稳定版哈希核验将在独立安装凭据中记录；这些运行首先
 以经 SHA-256 核对的 dev 构建验收，不把 dirty 元数据冒充已提交制品。未建第三套
 部署、TRAMES_HOME 或 registry，未修改 stable。
+
+正式安装核验完成：clean dev `9b012b318711dfa422dcc79a0ee6eb657fb5a6c8` / Runtime
+`70bebc2741b92ccde9690de4b53afe42ebb1af42`；13份源码与Mesa recipe/files哈希一致，
+EGL/RTX、60帧Vulkan、timer probe通过；cpus=all、全部guest已停止、stable组件
+SHA-256未变。见 installed-smoke/components JSON 与 timer CSV。
