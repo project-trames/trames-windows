@@ -698,6 +698,118 @@ fn bulk_range_native_store_is_preserved_by_unmaterialized_fork_and_partial_unmap
 }
 
 #[test]
+fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expiry() {
+    const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+    fn step(
+        e: &mut Executor,
+        memory: &mut Memory,
+        registry: &mut Registry,
+        address: u64,
+        write: Option<u64>,
+    ) -> (Outcome, X86_64UserState) {
+        let mut view = memory.parallel_view(registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(
+            if write.is_some() { CODE } else { CODE + 16 },
+            0x7fff_ffff_e000,
+        );
+        state.regs.rdi = address;
+        state.regs.rbx = write.unwrap_or(0);
+        let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+        drop(view);
+        memory.commit_parallel().unwrap();
+        (outcome, state)
+    }
+    let mut code = vec![0x48, 0x89, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05];
+    code.resize(16, 0x90);
+    code.extend_from_slice(LOAD);
+    let mut a = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    a.map(CODE, 4096, Permissions::RW).unwrap();
+    a.write(CODE, &code).unwrap();
+    a.protect(CODE, 4096, Permissions::RX).unwrap();
+    a.map(DATA, LENGTH, Permissions::RW).unwrap();
+    a.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    let hole = DATA + PAGE as u64;
+    let readonly = DATA + 2 * PAGE as u64;
+    let neighbor = DATA + 3 * PAGE as u64;
+    for (address, value) in [(hole, 91), (readonly, 272), (neighbor, 713)] {
+        assert!(matches!(
+            step(&mut e, &mut a, &mut registry, address, Some(value)).0,
+            Outcome::Syscall { .. }
+        ));
+    }
+    assert_eq!(e.ranges[&DATA].pages(), 512);
+    let original = e.ranges[&DATA].owner.upgrade().unwrap().physical_address();
+    // Reconcile an inactive root, not only the current address space.
+    let mut b = memory(LOAD);
+    load(&mut e, &mut b, &mut registry, 0);
+    let faults = e.shadow_faults;
+    a.discard(hole, PAGE as u64).unwrap();
+    a.protect(readonly, PAGE as u64, Permissions::R).unwrap();
+    let (outcome, state) = step(&mut e, &mut a, &mut registry, neighbor, None);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(state.regs.rbx, 713);
+    assert_eq!(
+        e.shadow_faults, faults,
+        "unchanged neighbor must not refault"
+    );
+    let range = &e.ranges[&DATA];
+    assert_eq!(range.owner.upgrade().unwrap().physical_address(), original);
+    assert_eq!(range.pages(), 510);
+    assert!(!range.contains(hole) && !range.contains(readonly) && range.contains(neighbor));
+    let (outcome, _) = step(&mut e, &mut a, &mut registry, readonly, Some(999));
+    assert!(
+        matches!(outcome, Outcome::Fault(Fault::Memory { .. })),
+        "{outcome:?}"
+    );
+    let (outcome, state) = step(&mut e, &mut a, &mut registry, hole, None);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(
+        state.regs.rbx, 0,
+        "discard must not expose the old range byte"
+    );
+    assert!(e.pages.contains_key(&hole));
+    assert_eq!(e.ranges[&DATA].pages(), 510);
+    // Exceed the bounded mapping journal while the range and a sparse hole
+    // coexist. A whole-2MiB unmap here would silently erase the valid hole PTE.
+    for round in 0..40 {
+        a.protect(
+            CODE,
+            4096,
+            if round % 2 == 0 {
+                Permissions::R
+            } else {
+                Permissions::RX
+            },
+        )
+        .unwrap();
+        drop(a.parallel_view(&mut registry).unwrap());
+    }
+    // Also change this chunk: unchanged persistent chunk stamps can retain a
+    // range even when another chunk's interval history has expired.
+    a.protect(DATA + 4 * PAGE as u64, PAGE as u64, Permissions::R)
+        .unwrap();
+    let (outcome, state) = step(&mut e, &mut a, &mut registry, hole, None);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(state.regs.rbx, 0);
+    assert!(
+        !e.ranges.contains_key(&DATA),
+        "expired journal takes full masked fallback"
+    );
+    let (outcome, state) = step(&mut e, &mut a, &mut registry, neighbor, None);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    assert_eq!(state.regs.rbx, 713);
+    a.unmap(DATA, LENGTH).unwrap();
+    assert!(matches!(
+        step(&mut e, &mut a, &mut registry, neighbor, None).0,
+        Outcome::Fault(Fault::Memory { .. })
+    ));
+}
+
+#[test]
 fn registered_reservation_never_admits_a_page_beyond_runtime_quota() {
     let mut memory = Memory::new(8192);
     memory.map(CODE, 4096, Permissions::RW).unwrap();

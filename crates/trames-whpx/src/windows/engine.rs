@@ -24,6 +24,49 @@ type Outcome = SliceOutcome<X86_64Abi>;
 struct NativeRange {
     owner: Weak<dyn HardwareRange>,
     version: Option<u64>,
+    // Sparse leaves may fill retired holes without owning the other 2 MiB
+    // bindings. Never withdraw those sparse leaves when retiring this range.
+    mapped: [u64; 8],
+}
+impl NativeRange {
+    fn pages(&self) -> usize {
+        self.mapped
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum()
+    }
+    fn contains(&self, address: u64) -> bool {
+        let slot = (address & (RANGE - 1)) as usize / PAGE;
+        self.mapped[slot / 64] & (1 << (slot % 64)) != 0
+    }
+    fn withdraw(&mut self, machine: &mut Machine, base: u64, start: u64, end: u64) -> Result<()> {
+        let start = start.max(base);
+        let end = end.min(base + RANGE);
+        if start >= end {
+            return Ok(());
+        }
+        let mut slot = ((start - base) / PAGE as u64) as usize;
+        let until = (end - base).div_ceil(PAGE as u64) as usize;
+        while slot < until {
+            if self.mapped[slot / 64] & (1 << (slot % 64)) == 0 {
+                slot += 1;
+                continue;
+            }
+            let first = slot;
+            while slot < until && self.mapped[slot / 64] & (1 << (slot % 64)) != 0 {
+                slot += 1;
+            }
+            machine.map_range(
+                base + (first * PAGE) as u64,
+                None,
+                ((slot - first) * PAGE) as u64,
+            )?;
+            for removed in first..slot {
+                self.mapped[removed / 64] &= !(1 << (removed % 64));
+            }
+        }
+        Ok(())
+    }
 }
 struct CachedChunk {
     pages: usize,
@@ -222,8 +265,8 @@ impl Executor {
                 .values()
                 .chain(self.spaces.values().flat_map(|space| space.ranges.values()))
                 .filter(|range| range.owner.strong_count() != 0)
-                .count()
-                * RANGE as usize
+                .map(|range| range.pages() * PAGE)
+                .sum::<usize>()
     }
     pub fn slot_count(&self) -> usize {
         self.vm.slot_count()
@@ -243,8 +286,17 @@ impl Executor {
         let _measurement = super::profile::enter("synchronize");
         let id = memory.instruction_identity().0;
         let version = memory.hardware_view_version();
-        let _noop = (self.memory_id == id && self.version == Some(version))
-            .then(|| super::profile::enter("sync_noop"));
+        if self.memory_id == id
+            && self.version == Some(version)
+            && self
+                .publication
+                .as_ref()
+                .is_some_and(|token| memory.hardware_publication_matches(token))
+            && (self.ranges.is_empty() || memory.hardware_ranges_enabled())
+        {
+            let _measurement = super::profile::enter("sync_noop");
+            return Ok(());
+        }
         if self.memory_id != id {
             let _measurement = super::profile::enter("switch");
             if self.memory_id != 0 {
@@ -302,26 +354,42 @@ impl Executor {
                 self.machine.retire_address_space(old.root);
             }
         }
-        // The same Runtime chunk/COW stamps used by the ARM backends retire
-        // bulk leaves before any partial mapping edit can reenter hardware.
+        // Exact Runtime intervals preserve unrelated bulk bindings. COW,
+        // expired journals and disabled native accounting retain the complete
+        // fallback; only this range's remaining bits may be withdrawn.
         if self.version.map(|v| v.0) != Some(version.0) || !memory.hardware_ranges_enabled() {
             let _measurement = super::profile::enter("sync_range_retire");
-            let retired: Vec<_> = self
-                .ranges
-                .iter()
-                .filter_map(|(&base, range)| {
-                    (!memory.hardware_ranges_enabled()
-                        || range.owner.strong_count() == 0
-                        || range.version != memory.hardware_mapping_chunk_version(base))
-                    .then_some(base)
-                })
-                .collect();
-            for base in retired {
-                self.machine
-                    .map_range(base, None, RANGE)
-                    .map_err(Self::host)?;
-                self.ranges.remove(&base);
+            for (&base, range) in &mut self.ranges {
+                let current = memory.hardware_mapping_chunk_version(base);
+                let live = range.owner.upgrade().is_some_and(|owner| owner.is_live());
+                if memory.hardware_ranges_enabled() && live && range.version == current {
+                    continue;
+                }
+                let changes = (memory.hardware_ranges_enabled() && live)
+                    .then(|| {
+                        self.version
+                            .and_then(|v| memory.hardware_mapping_ranges(v.0))
+                    })
+                    .flatten();
+                let mut precise = false;
+                if let Some(changes) = changes {
+                    for changed in changes {
+                        if changed.start < base + RANGE && changed.end > base {
+                            range
+                                .withdraw(&mut self.machine, base, changed.start, changed.end)
+                                .map_err(Self::host)?;
+                            precise = true;
+                        }
+                    }
+                }
+                if !precise {
+                    range
+                        .withdraw(&mut self.machine, base, base, base + RANGE)
+                        .map_err(Self::host)?;
+                }
+                range.version = current;
             }
+            self.ranges.retain(|_, range| range.pages() != 0);
         }
         let publication_changed = self
             .publication
@@ -507,6 +575,7 @@ impl Executor {
                 self.ranges.insert(
                     base,
                     NativeRange {
+                        mapped: [u64::MAX; 8],
                         owner: Arc::downgrade(&range),
                         version: memory.hardware_mapping_chunk_version(base),
                     },
@@ -578,7 +647,10 @@ impl Executor {
             let start = va & !(WINDOW - 1);
             for address in (start..start + WINDOW).step_by(PAGE) {
                 if self.pages.contains_key(&address)
-                    || self.ranges.contains_key(&(address & !(RANGE - 1)))
+                    || self
+                        .ranges
+                        .get(&(address & !(RANGE - 1)))
+                        .is_some_and(|range| range.contains(address))
                 {
                     continue;
                 }
