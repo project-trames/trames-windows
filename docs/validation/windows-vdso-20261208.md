@@ -89,3 +89,19 @@ Firefox 问题解决。a11y DBus 与 Zink border-color 警告仍保存于 stderr
 [筛选日志、脚本、源码哈希](windows-vdso-20261208/evidence.zip)。证据不含程序二进制、
 原始 BGRA 截图或完整系统 ETW。各实现源文件以 normalized-LF SHA256 对齐已测试候选；
 最终干净安装仅更新提交/pin 身份，不重复完整 gVisor、Vulkan CTS 或 Geekbench。
+
+
+## 最终干净 dev 安装
+
+标准入口安装产品 `d75aa5a03155045b7c09be82657921ad5a0eea7c` / Runtime
+`d503645caf9742469212ab24a2749bef4b76d906`，channel=dev、dirty=false。
+同步前后逐文件核对已测试源码内容与时间戳，WHPX/Runtime 内容与候选一致。
+最终构建复用已验证产物（Cargo 0.35 s），没有重跑完整验收。
+
+安装后 EGL 明确报告 zink Vulkan / RTX 4070 SUPER，Wayland vkcube 60 帧自然退出 0
+（1.226 s），六条 guest 等待路径通过。Mesa 产物和配方哈希核对通过；Stable
+组件与原记录逐字段一致。现有 guest 全部停止，presenter 任务注销，Alpine 保持
+`cpus=all`。此处追加的是安装回执，生产源码/pin 不再变化。
+
+[安装烟测](windows-vdso-20261208/installed-smoke.json)、
+[组件与 stable 哈希](windows-vdso-20261208/installed-components.json)。

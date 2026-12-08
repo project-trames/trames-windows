@@ -114,5 +114,21 @@
     "WHPX wall/boottime clock entries retain syscall fallback",
     "No SGX or conditional futex robust-unlock exports",
     "Firefox startup remains 28-30 seconds; requested 3-second target not achieved"
-  ]
+  ],
+  "installed_dev": {
+    "build": {
+      "version": 1,
+      "channel_protocol": 1,
+      "channel": "dev",
+      "product_revision": "d75aa5a03155045b7c09be82657921ad5a0eea7c",
+      "runtime_revision": "d503645caf9742469212ab24a2749bef4b76d906",
+      "dirty": false,
+      "built_utc": "2026-12-08T13:21:04.2714697Z"
+    },
+    "source_clean": true,
+    "stable_unchanged": true,
+    "guests_stopped": true,
+    "egl_exit": 0,
+    "vulkan_60_frames_exit": 0
+  }
 }
