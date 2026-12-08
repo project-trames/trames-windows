@@ -121,6 +121,12 @@ worker 时，只补充 64 KiB 范围内已驻留且已导出的只读相邻页�
 COW、权限修改与宿主逐页字节门保持原有责任。
 普通 syscall 的寄存器传输合并为 1 次 Get / 2 次 Set，保留完整 FP/TLS 与 pending-event 校验。停止区间内复用已完成的事件校验；运行或修改事件寄存器时失效。
 
+amd64 vDSO 提供六类标准入口及别名：clock_gettime、clock_getres、gettimeofday、time、
+getcpu、getrandom。单调时钟直接读取校准的 guest TSC；getcpu 读取当前 Runtime slot，
+小块 getrandom 使用原宿主 CSPRNG 缓存。WHPX 的墙钟/boottime 保留原 syscall 回退。
+计数域仅在冷初始化通过公开 RDTSC exit 校准，随后关闭拦截。验收与边界见
+[标准 vDSO 记录](docs/validation/windows-vdso-20261208.md)。
+
 需要诊断 WHPX 时，可在**启动尚未运行的 dev 环境之前**设置宿主环境变量
 `TRAMES_WHPX_PROFILE` 为已有目录下的绝对 JSONL 文件路径。默认关闭；启用时原有调用线程
 每秒追加累计 API / 内存准入 / 映射同步计时及原始 syscall 编号频次，worker 退出时补记，不创建采样线程。

@@ -1,0 +1,56 @@
+{
+  "mode": "webgl",
+  "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=bacd02734122421698c91e7f0d318464",
+  "automation": false,
+  "wall_start": 1796735070.9975266,
+  "whpx_profile": false,
+  "first_window_seconds": 14.307,
+  "first_pass_title_seconds": 28.094,
+  "webgl": {
+    "glError": 0,
+    "passed": true,
+    "pixel": [
+      255,
+      127,
+      0,
+      255
+    ],
+    "frames": 12,
+    "contextLost": false,
+    "version": "WebGL 2.0",
+    "renderer": "GeForce GTX 980, or similar"
+  },
+  "windows": [
+    {
+      "hwnd": 7676786,
+      "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} \u2014 Mozilla Firefox",
+      "visible": true,
+      "children": [
+        3089568,
+        5448606,
+        3875740,
+        6038334
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-memory-fix-20261208\\firefox-vdso-initial-gpu-2f24a0.bgra",
+      "metadata": {
+        "device": "NVIDIA GeForce RTX 4070 SUPER",
+        "device_type": 2,
+        "frame": 45,
+        "gpu_planes": 1,
+        "height": 1384,
+        "surfaces": 2,
+        "vendor": 4318,
+        "width": 2024
+      }
+    }
+  ],
+  "ready_seconds": 30.102,
+  "exit": 0,
+  "closed": true,
+  "seconds": 41.43,
+  "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n[Parent 7, Main Thread] WARNING: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n: 'glib warning', file /home/buildozer/aports/community/firefox/src/firefox-142.0/toolkit/xre/nsSigHandlers.cpp:201\n\n** (firefox:7): WARNING **: 13:04:41.659: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n\n"
+}

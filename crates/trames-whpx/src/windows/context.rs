@@ -69,6 +69,7 @@ pub(super) fn install_descriptors(ram: &Ram) {
         0x00af_fb00_0000_ffff,
         descriptor,
         tss >> 32,
+        0xf300_0000_0000, // DPL3 data descriptor; limit is the Runtime slot ID.
     ]
     .into_iter()
     .enumerate()
@@ -156,7 +157,7 @@ impl Machine {
             WHV_REGISTER_VALUE {
                 Table: WHV_X64_TABLE_REGISTER {
                     Base: monitor::VIRTUAL_BASE + 0x5000,
-                    Limit: 71,
+                    Limit: 79,
                     ..Default::default()
                 },
             },
@@ -189,6 +190,15 @@ impl Machine {
             WHV_REGISTER_VALUE { Reg64: 0x400 },
         ];
         self.set(&names, &values)
+    }
+    pub(super) fn set_processor(&self, processor: u32) -> Result<()> {
+        self.mutable_checkpoint()?;
+        assert!(processor < 4096);
+        self.cpu.ram.put(
+            0x5048,
+            &(0xf300_0000_0000u64 | u64::from(processor)).to_le_bytes(),
+        );
+        Ok(())
     }
     pub fn restore_user(&mut self, state: &X86_64UserState) -> Result<()> {
         let _measurement = super::profile::enter("restore");

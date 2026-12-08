@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod api;
+mod clock;
 mod context;
 mod cpu;
 mod engine;
@@ -90,6 +91,7 @@ struct Partition {
     handle: WHV_PARTITION_HANDLE,
     free: Mutex<BTreeSet<u32>>,
     storage: storage::Pool,
+    clock: OnceLock<clock::Domain>,
 }
 // SAFETY: the native API supports independent vCPUs and cross-thread cancel.
 // Mutable user/control bytes stay with each !Send Machine's original thread.
@@ -119,6 +121,7 @@ impl Partition {
             handle,
             free: Mutex::new((0..PROCESSORS).collect()),
             storage: storage::Pool::default(),
+            clock: OnceLock::new(),
         });
         let set_property = |code, data: *const std::ffi::c_void, bytes| {
             // SAFETY: live partition before setup, exact property buffer.
@@ -132,10 +135,24 @@ impl Partition {
             (&PROCESSORS as *const u32).cast(),
             4,
         )?;
-        // CPUID exits are handled with Runtime's existing conservative profile.
+        let mut available = 0u64;
+        let mut written = 0;
+        let can_calibrate = unsafe {
+            partition.api.capability(
+                WHvCapabilityCodeExtendedVmExits,
+                (&raw mut available).cast(),
+                8,
+                &mut written,
+            )
+        } >= 0
+            && written == 8
+            && available & 8 != 0;
+        let exits = if can_calibrate { 9u64 } else { 1u64 };
+        // RDTSC exits are enabled only for the unpublished bootstrap.
+        // CPUID exits retain Runtime's conservative feature profile.
         set_property(
             WHvPartitionPropertyCodeExtendedVmExits,
-            (&1u64 as *const u64).cast(), // WHV_EXTENDED_VM_EXITS.X64CpuidExit
+            (&exits as *const u64).cast(),
             8,
         )?;
         let cpuid: Vec<u32> = (0..=0x20)
@@ -149,6 +166,17 @@ impl Partition {
         )?;
         // SAFETY: configured cold partition, stable initialized RAM.
         check(unsafe { partition.api.setup(handle) }, "WHvSetupPartition")?;
+        if can_calibrate {
+            let domain = clock::Domain::calibrate(&partition);
+            set_property(
+                WHvPartitionPropertyCodeExtendedVmExits,
+                (&1u64 as *const u64).cast(),
+                8,
+            )?;
+            if let Ok(domain) = domain {
+                let _ = partition.clock.set(domain);
+            }
+        }
         let _ = SHARED.set(partition.clone());
         Ok(partition)
     }

@@ -11,6 +11,7 @@ fn main() {
     for name in ["session", "stdio", "cancel-stdio"] {
         println!("cargo:rerun-if-changed=../../tests/guest/{name}.S");
     }
+    println!("cargo:rerun-if-changed=../../runtime/tests/abi/vdso-amd64.c");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let sysroot = Command::new(env::var_os("RUSTC").unwrap())
         .args(["--print", "sysroot"])
@@ -25,13 +26,26 @@ fn main() {
     };
     let linker = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim())
         .join(format!("lib/rustlib/{host}/bin/{name}"));
-    for name in ["session", "stdio", "cancel-stdio"] {
+    for name in ["session", "stdio", "cancel-stdio", "vdso"] {
+        let source = if name == "vdso" {
+            "../../runtime/tests/abi/vdso-amd64.c".to_owned()
+        } else {
+            format!("../../tests/guest/{name}.S")
+        };
         run(
             Command::new(env::var_os("TRAMES_X86_CLANG").unwrap_or_else(|| "clang".into()))
                 .args([
                     "--target=x86_64-linux-gnu",
                     "-c",
-                    &format!("../../tests/guest/{name}.S"),
+                    &source,
+                    "-O2",
+                    "-ffreestanding",
+                    "-fno-pic",
+                    "-fno-pie",
+                    "-fno-stack-protector",
+                    "-fno-builtin",
+                    "-mno-sse",
+                    "-mno-mmx",
                     "-o",
                 ])
                 .arg(out.join(format!("{name}.o"))),

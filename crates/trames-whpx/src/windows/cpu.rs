@@ -13,6 +13,7 @@ type Outcome = SliceOutcome<X86_64Abi>;
 #[derive(Clone, Default)]
 pub struct Cpu {
     pub state: X86_64UserState,
+    processor: u32,
     #[cfg(all(windows, target_arch = "x86_64"))]
     media_calls: trames_x86_64::native::MediaCalls,
 }
@@ -81,6 +82,9 @@ impl Cpu {
         {
             match engine.prepare() {
                 Ok(executor) => {
+                    if let Err(error) = executor.set_processor(self.processor) {
+                        return Outcome::Fault(Fault::Host(error.to_string()));
+                    }
                     executor.run_with_media(&mut self.state, memory, quantum, self.media_calls)
                 }
                 Err(error) => Outcome::Fault(error),
@@ -125,12 +129,22 @@ impl Cpu {
 impl trames_engine::Cpu<X86_64Abi> for Cpu {
     type Engine = Engine;
     const NATIVE_POINTER_IMPORTS: bool = true;
+    const VDSO_GETCPU_LSL: bool = true;
+    const CLOCK_SAMPLE_MAX_DURATION: std::time::Duration = std::time::Duration::from_micros(10);
+    fn set_processor(&mut self, processor: u32) {
+        self.processor = processor;
+    }
+    fn clock_sample() -> Option<trames_engine::ClockSample> {
+        let partition = super::Partition::shared().ok()?;
+        partition.clock.get()?.sample(&partition)
+    }
     const FEATURES: X86_64Features = X86_64Features;
     const FEATURE_NAMES: &'static str = "fpu tsc msr pae cx8 cmov mmx fxsr sse sse2 syscall nx lm";
     const EXACT_INSTRUCTIONS: bool = false;
     fn new(pc: u64, sp: u64) -> Self {
         Self {
             state: X86_64UserState::for_exec(pc, sp),
+            processor: 0,
             #[cfg(all(windows, target_arch = "x86_64"))]
             media_calls: Default::default(),
         }

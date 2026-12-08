@@ -70,6 +70,10 @@ pub(crate) struct Executor {
     wait: Option<Arc<HardwareWait>>,
 }
 impl Executor {
+    pub fn set_processor(&self, processor: u32) -> Result<()> {
+        self.machine.set_processor(processor)
+    }
+
     pub fn new() -> Result<Self> {
         let machine = Machine::new()?;
         let vm = machine.partition.clone();

@@ -103,6 +103,7 @@ api! {
     create: "WHvCreatePartition" (arg0: *mut WHV_PARTITION_HANDLE),
     delete: "WHvDeletePartition" (arg0: WHV_PARTITION_HANDLE),
     property: "WHvSetPartitionProperty" (arg0: WHV_PARTITION_HANDLE, arg1: WHV_PARTITION_PROPERTY_CODE, arg2: *const c_void, arg3: u32),
+    get_property: "WHvGetPartitionProperty" (arg0: WHV_PARTITION_HANDLE, arg1: WHV_PARTITION_PROPERTY_CODE, arg2: *mut c_void, arg3: u32, arg4: *mut u32),
     setup: "WHvSetupPartition" (arg0: WHV_PARTITION_HANDLE),
     create_cpu: "WHvCreateVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: u32),
     delete_cpu: "WHvDeleteVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32),

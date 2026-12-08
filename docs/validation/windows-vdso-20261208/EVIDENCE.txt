@@ -1,0 +1,19 @@
+Evidence for the standard amd64 vDSO / 2026-12-08.
+
+whpx-tests.log is the final 37-pass/1-ignored Release run; the existing ignored
+timing diagnostic was unchanged and was not repeated. accepted-source.json
+contains normalized-LF SHA256s of the exact candidate. installed-vdso-probe
+records the candidate installed into the existing dev (dirty=true metadata at
+that stage); the final installed-smoke receipt is added after source commit.
+
+firefox-vdso-initial/warm are ordinary profiler-disabled observations.
+firefox-vdso-profile and whpx-vdso-profile are diagnostics only. The cumulative
+profile contains preparation and shutdown and is not a startup-only interval.
+
+Reference-page probes returned sequence 0 and are unsuccessful clock-source
+experiments, not the production clock. rdtsc-exit-proof records the successful
+public API alternative. Raw TSC values from the I/O exit must not be interpreted
+as the RDTSC exit union; only exit reason 4099 has that union.
+
+No full-system traces, proprietary programs, binary fixtures or raw BGRA screen
+captures are included. The repeatable guest fixture is checked in with Runtime.

@@ -128,3 +128,28 @@ fn host_error_and_unwind_cancel_original_io_before_the_pool_joins() {
         );
     }
 }
+
+#[test]
+fn standard_vdso_entries_clock_entropy_and_getcpu_use_real_guest_fast_paths() {
+    let mut runtime = trames_session::Runtime::<Cpu>::load(
+        include_bytes!(concat!(env!("OUT_DIR"), "/vdso.elf")),
+        &["native-vdso".into()],
+        &[],
+    )
+    .unwrap();
+    runtime.cpu_count = 20;
+    let mut output = trames_linux::CapturedOutput::default();
+    let exit = runtime.run(&mut output, u64::MAX).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout.read(65536)).into_owned();
+    eprintln!("WHPX_VDSO_GUEST\n{stdout}");
+    assert_eq!(
+        exit.code,
+        0,
+        "{stdout}; stderr={:?}",
+        output.stderr.read(65536)
+    );
+    assert!(stdout.contains("exports,12\n"));
+    assert!(stdout.contains("runtime_slots,20\n"));
+    assert!(stdout.contains("denied_syscalls_fast_returns,10000\n"));
+    assert!(stdout.contains("passed,1\n"));
+}

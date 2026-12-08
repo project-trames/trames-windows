@@ -1,0 +1,9 @@
+exports,12
+fork_entropy_distinct,1
+runtime_slots,20
+denied_syscalls_fast_returns,10000
+concurrent_refresh_reads,25758609
+clock_fast_20000_ns,435200
+clock_raw_1000_ns,34006900
+expired_snapshot_refresh,1
+passed,1

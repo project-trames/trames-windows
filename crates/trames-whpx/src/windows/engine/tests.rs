@@ -969,3 +969,80 @@ fn settled_event_proof_expires_on_run_and_explicit_event_register_changes() {
     e.machine.capture(Location::Restoring).unwrap();
     assert!(e.machine.settled_event_proof.get());
 }
+
+#[test]
+fn vdso_clock_domain_tracks_twenty_processors_and_idle_time() {
+    use trames_engine::Cpu as _;
+    let mut machines: Vec<_> = (0..20).map(|_| Machine::new().unwrap()).collect();
+    let code = [
+        0x0f, 0x31, 0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0, 0x49, 0x89, 0xc4, 0xb8, 39, 0, 0, 0,
+        0x0f, 0x05,
+    ];
+    let mut max_error = 0u64;
+    for machine in &mut machines {
+        machine
+            .map_page(CODE, &code, super::super::Permissions::RX)
+            .unwrap();
+        let before = super::super::Cpu::clock_sample().expect("native calibrated clock");
+        machine
+            .restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000))
+            .unwrap();
+        assert!(matches!(
+            machine.run().unwrap(),
+            super::super::Exit::Syscall
+        ));
+        let after = super::super::Cpu::clock_sample().unwrap();
+        let actual = machine.checkpoint_user().unwrap().regs.r12;
+        let slack = before.frequency / 100_000; // native counter/reference quantization + exit timestamp skew, 10 us
+        assert!(
+            before.ticks.saturating_sub(slack) <= actual && actual <= after.ticks + slack,
+            "guest TSC {actual}, sample bracket [{},{}]",
+            before.ticks,
+            after.ticks
+        );
+        max_error = max_error
+            .max(before.ticks.saturating_sub(actual))
+            .max(actual.saturating_sub(after.ticks));
+    }
+    let before = super::super::Cpu::clock_sample().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let after = super::super::Cpu::clock_sample().unwrap();
+    assert!(after.ticks - before.ticks > before.frequency / 100);
+    let mut fastest = std::time::Duration::MAX;
+    for _ in 0..64 {
+        let start = std::time::Instant::now();
+        assert!(super::super::Cpu::clock_sample().is_some());
+        fastest = fastest.min(start.elapsed());
+    }
+    eprintln!(
+        "WHPX_VDSO_CLOCK frequency={} max_bracket_error_ticks={max_error} fastest_sample_ns={}",
+        before.frequency,
+        fastest.as_nanos()
+    );
+}
+
+#[test]
+fn vdso_getcpu_descriptor_follows_the_runtime_slot_without_register_calls() {
+    let mut machine = Machine::new().unwrap();
+    // mov ax,0x4b; mov ds,ax; lsl r12d,eax; mov eax,39; syscall
+    let code = [
+        0x66, 0xb8, 0x4b, 0, 0x8e, 0xd8, 0x44, 0x0f, 0x03, 0xe0, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+    ];
+    machine
+        .map_page(CODE, &code, super::super::Permissions::RX)
+        .unwrap();
+    for processor in [0, 7, 19, 1] {
+        machine.set_processor(processor).unwrap();
+        machine
+            .restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000))
+            .unwrap();
+        assert!(matches!(
+            machine.run().unwrap(),
+            super::super::Exit::Syscall
+        ));
+        assert_eq!(
+            machine.checkpoint_user().unwrap().regs.r12,
+            u64::from(processor)
+        );
+    }
+}
