@@ -10,7 +10,7 @@ use std::{
     },
     time::Instant,
 };
-const OPERATIONS: [&str; 22] = [
+const OPERATIONS: &[&str] = &[
     "capability",
     "create",
     "delete",
@@ -32,6 +32,25 @@ const OPERATIONS: [&str; 22] = [
     "switch",
     "evict",
     "neighbor",
+    "get_property",
+    "unmap_borrow",
+    "unmap_retire",
+    "unmap_range_drop",
+    "map_borrow_restore",
+    "map_storage_new",
+    "map_storage_imported",
+    "map_storage_reuse",
+    "map_range_new",
+    "pf_absent",
+    "pf_cached",
+    "pf_upgrade",
+    "pf_range_2m",
+    "pf_fast",
+    "pf_slow",
+    "sync_noop",
+    "sync_range_retire",
+    "sync_page_scan",
+    "sync_write_refresh",
     "other",
 ];
 #[derive(Default)]
@@ -44,7 +63,7 @@ struct Profile {
     start: Instant,
     next_ns: AtomicU64,
     reporting: AtomicBool,
-    counters: [Counter; 22],
+    counters: [Counter; OPERATIONS.len()],
     syscalls: [AtomicU64; 512],
 }
 static PROFILE: OnceLock<Option<Profile>> = OnceLock::new();
@@ -52,6 +71,14 @@ pub(super) struct Measurement {
     profile: &'static Profile,
     operation: usize,
     start: Instant,
+}
+impl Measurement {
+    pub(super) fn classify(&mut self, operation: &'static str) {
+        self.operation = OPERATIONS
+            .iter()
+            .position(|name| *name == operation)
+            .expect("known profile category");
+    }
 }
 impl Drop for Measurement {
     fn drop(&mut self) {

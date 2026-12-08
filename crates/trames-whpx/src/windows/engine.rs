@@ -161,6 +161,8 @@ impl Executor {
         let _measurement = super::profile::enter("synchronize");
         let id = memory.instruction_identity().0;
         let version = memory.hardware_view_version();
+        let _noop = (self.memory_id == id && self.version == Some(version))
+            .then(|| super::profile::enter("sync_noop"));
         if self.memory_id != id {
             let _measurement = super::profile::enter("switch");
             if self.memory_id != 0 {
@@ -219,6 +221,7 @@ impl Executor {
         // The same Runtime chunk/COW stamps used by the ARM backends retire
         // bulk leaves before any partial mapping edit can reenter hardware.
         if self.version.map(|v| v.0) != Some(version.0) || !memory.hardware_ranges_enabled() {
+            let _measurement = super::profile::enter("sync_range_retire");
             let retired: Vec<_> = self
                 .ranges
                 .iter()
@@ -243,6 +246,7 @@ impl Executor {
             refresh_writes.extend(self.writes.bindings.keys().copied());
         }
         if self.version.map(|v| v.0) != Some(version.0) {
+            let _measurement = super::profile::enter("sync_page_scan");
             let (addresses, chunks): (Vec<_>, Vec<_>) = if let Some(ranges) = self
                 .version
                 .and_then(|v| memory.hardware_mapping_ranges(v.0))
@@ -340,17 +344,20 @@ impl Executor {
                 }
             }
         }
-        for va in refresh_writes {
-            let write = if self.pages.get(&va).is_some_and(|page| page.info.writable) {
-                #[cfg(test)]
-                {
-                    self.write_frame_queries += 1;
-                }
-                Some(memory.hardware_write_frame(va).map_err(Self::host)?)
-            } else {
-                None
-            };
-            self.writes.replace(va, write);
+        {
+            let _measurement = super::profile::enter("sync_write_refresh");
+            for va in refresh_writes {
+                let write = if self.pages.get(&va).is_some_and(|page| page.info.writable) {
+                    #[cfg(test)]
+                    {
+                        self.write_frame_queries += 1;
+                    }
+                    Some(memory.hardware_write_frame(va).map_err(Self::host)?)
+                } else {
+                    None
+                };
+                self.writes.replace(va, write);
+            }
         }
         if self.version != Some(version) {
             self.writes.publish(memory).map_err(Self::host)?;
@@ -371,6 +378,16 @@ impl Executor {
             self.shadow_faults += 1;
         }
         let va = address & !4095;
+        let _kind = super::profile::enter(if let Some(page) = self.pages.get(&va) {
+            if matches!(access, Access::Write) && !page.info.writable {
+                "pf_upgrade"
+            } else {
+                "pf_cached"
+            }
+        } else {
+            "pf_absent"
+        });
+        let mut path = super::profile::enter("pf_slow");
         let vm = &self.vm;
         if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
             // Admit the untouched extent before a page check materializes its
@@ -381,6 +398,9 @@ impl Executor {
             // export_range may return an older extent after a fork. The
             // separate Runtime proof also checks COW and uniform private RW.
             if let Some(range) = memory.hardware_block_range(va) {
+                if let Some(path) = &mut path {
+                    path.classify("pf_range_2m");
+                }
                 let base = va & !(RANGE - 1);
                 self.machine
                     .map_range(base, Some(range.physical_address()), RANGE)
@@ -429,6 +449,11 @@ impl Executor {
             )
         }
         .map_err(|error| Self::memory(state, error))?;
+        if !created.get() {
+            if let Some(path) = &mut path {
+                path.classify("pf_fast");
+            }
+        }
         if !info.permissions.read {
             return Err(Self::host(
                 "amd64 cannot map a Runtime page without read permission",

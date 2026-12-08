@@ -27,7 +27,8 @@ pub(super) struct Range {
 unsafe impl Send for Range {}
 unsafe impl Sync for Range {}
 impl Range {
-    fn map(&self, offset: usize, len: usize) -> Result<()> {
+    fn map(&self, offset: usize, len: usize, reason: &'static str) -> Result<()> {
+        let _measurement = super::profile::enter(reason);
         check(
             unsafe {
                 self.partition.api.map(
@@ -42,6 +43,7 @@ impl Range {
         )
     }
     fn unmap(&self, offset: usize, len: usize) {
+        let _measurement = super::profile::enter("unmap_borrow");
         assert!(
             unsafe {
                 self.partition.api.unmap(
@@ -134,13 +136,13 @@ unsafe impl HardwareStorage for Range {
             let mut first = 0;
             for (&offset, _) in gates.pages.iter().filter(|(_, p)| p.count != 0) {
                 if offset > first {
-                    self.map(first, offset - first)
+                    self.map(first, offset - first, "map_borrow_restore")
                         .expect("restore anonymous extent");
                 }
                 first = offset + PAGE;
             }
             if first < LENGTH {
-                self.map(first, LENGTH - first)
+                self.map(first, LENGTH - first, "map_borrow_restore")
                     .expect("restore anonymous extent");
             }
         }
@@ -191,7 +193,8 @@ unsafe impl HardwareRange for Range {
         page.count -= 1;
         page.generation = page.generation.wrapping_add(1);
         if whole == 0 && page.count == 0 {
-            self.map(offset, PAGE).expect("restore anonymous page");
+            self.map(offset, PAGE, "map_borrow_restore")
+                .expect("restore anonymous page");
         }
         let wake = Self::wake(&mut gates);
         drop(gates);
@@ -204,6 +207,7 @@ impl Drop for Range {
     fn drop(&mut self) {
         let ok = !self.mapped
             || unsafe {
+                let _measurement = super::profile::enter("unmap_range_drop");
                 self.partition
                     .api
                     .unmap(self.partition.handle, self.gpa, LENGTH as u64)
@@ -271,7 +275,7 @@ impl Range {
         // A reserved arena commits only exact Storage slots after Runtime's
         // admission. No user PTE can name the other uncommitted GPA slots.
         partition.storage.addresses.lock().unwrap().live += range.accounted_slots;
-        if range.map(0, LENGTH).is_err() {
+        if range.map(0, LENGTH, "map_range_new").is_err() {
             return Err(MemoryError::BackingIo(12));
         }
         Arc::get_mut(&mut range).unwrap().mapped = true;

@@ -97,7 +97,11 @@ impl Storage {
             import_key: OnceLock::new(),
         };
         if !dense.is_some_and(|(_, premapped)| premapped) {
-            storage.map()?;
+            storage.map(if dense.is_some() {
+                "map_storage_reuse"
+            } else {
+                "map_storage_imported"
+            })?;
         }
         storage.mapped = true;
         let storage = Arc::new(storage);
@@ -110,7 +114,10 @@ impl Storage {
             .insert(gpa, Arc::downgrade(&storage));
         Ok(storage)
     }
-    fn map(&self) -> Result<()> {
+    fn map(&self, reason: &'static str) -> Result<()> {
+        let _measurement = super::profile::enter(reason);
+        let _storage_new =
+            (reason != "map_borrow_restore").then(|| super::profile::enter("map_storage_new"));
         let writable = match &*self.backing {
             Backing::Private(_) | Backing::Dense(_) => true,
             Backing::Imported(mapping) => mapping.writable(),
@@ -136,6 +143,7 @@ impl Storage {
         if hosts.count == 0 {
             assert!(
                 unsafe {
+                    let _measurement = super::profile::enter("unmap_borrow");
                     self.partition
                         .api
                         .unmap(self.partition.handle, self.gpa, PAGE as u64)
@@ -153,7 +161,8 @@ impl Storage {
         hosts.generation = hosts.generation.wrapping_add(1);
         if hosts.count == 0 {
             if !self.retired.load(std::sync::atomic::Ordering::Relaxed) {
-                self.map().expect("cannot restore WHPX byte access");
+                self.map("map_borrow_restore")
+                    .expect("cannot restore WHPX byte access");
             }
             let waiters = std::mem::take(&mut hosts.waiters);
             drop(hosts);
@@ -184,6 +193,7 @@ impl Drop for Storage {
         if mapped
             && !batch
             && unsafe {
+                let _measurement = super::profile::enter("unmap_retire");
                 self.partition
                     .api
                     .unmap(self.partition.handle, self.gpa, PAGE as u64)
@@ -233,7 +243,10 @@ impl Partition {
             }
             // The SDK permits one range to revoke adjacent mappings. Byte
             // gates still revoke/restore one live page; only dead owners batch.
-            let ok = unsafe { self.api.unmap(self.handle, base, (run.len() * PAGE) as u64) } >= 0;
+            let ok = unsafe {
+                let _measurement = super::profile::enter("unmap_retire");
+                self.api.unmap(self.handle, base, (run.len() * PAGE) as u64)
+            } >= 0;
             for (gpa, backing) in run {
                 if ok {
                     let _ = gpa;
