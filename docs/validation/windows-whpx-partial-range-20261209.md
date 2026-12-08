@@ -45,7 +45,7 @@ Memory Apple366/Linux353/Windows318通过（各另3 ignored）和产品Apple检�
 | profiler总跨度 | 42.713s | 40.592s |
 | synchronize次数 / 累计 | 214046 / 3777.271ms | 181868 / 3314.892ms |
 | sync_noop次数 / 累计 | 见原profile | 116056 / 5.866ms |
-| sync_write_refresh次数 / 累计 | 214046 / 见原profile | 65812 / 1206.974ms |
+| sync_write_refresh次数 / 累计 | 214046 / 1340.795ms | 65812 / 1206.974ms |
 | admission次数 / 累计 | 610025 / 3499.995ms | 554912 / 3088.436ms |
 | publish次数 / 累计 | 293522 / 1333.644ms | 249927 / 1200.771ms |
 | map次数 / 累计 | 20551 / 503.694ms | 18565 / 408.451ms |
@@ -61,3 +61,8 @@ Geekbench首项在前阶段全核60s仍未完成，尚无新完整分数；本�
 
 [两份源码SHA、原始测试/重试日志、完整profiler与Firefox结果](windows-whpx-partial-range-20261209/evidence.zip)。
 以上为核对源码SHA后的dev验收，正式clean提交安装凭据另补；无第三套部署，未更新stable。
+
+正式安装核验：clean dev `bf7ea53cef701f531b7dbe973ae4f01f90162906` / Runtime0c98478d；
+两份源码SHA与Mesa recipe/files一致，EGL/RTX、60帧Vulkan、timer probe通过。
+Alpine cpus=all、全部guest已停止、stable组件SHA-256未变。见installed-smoke/components
+JSON与timer CSV。
