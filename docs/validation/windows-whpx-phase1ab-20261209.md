@@ -60,3 +60,7 @@ checkpoint+restore累计11.072s降到3.611s，set调用减少47%。以上时间�
 确定，仍作为未解决验证限制，未用调整等待阈值/关闭强杀替代正常验收。
 
 [完整原始证据](windows-whpx-phase1ab-20261209/evidence.zip)。
+
+干净主线产品bee56eb / Runtime036dc533已按标准脚本安装dev，dirty=false。
+安装后RTX EGL、60帧Wayland Vulkan、时钟探针、cpus=all检查通过，所有dev guest停止；
+stable组件哈希与原基线一致。详见同目录installed-smoke.json及installed-components.json。
