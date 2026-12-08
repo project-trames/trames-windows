@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Trames hardware WebGL2 test</title>
+<style>body{font:24px sans-serif;margin:32px;background:#f2f5fb;color:#112944}canvas{width:512px;height:384px;border:2px solid #234}pre{white-space:pre-wrap}</style>
+<h1>Firefox hardware rendering</h1><canvas id="canvas" width="256" height="192"></canvas><pre id="result">Starting original Firefox WebGL2</pre>
+<script>
+window.gpuResult={passed:false};
+try {
+ const canvas=document.getElementById('canvas'),gl=canvas.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true});
+ if(!gl)throw new Error('WebGL2 unavailable');
+ function shader(type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+ const p=gl.createProgram();
+ gl.attachShader(p,shader(gl.VERTEX_SHADER,'#version 300 es\nin vec2 position;void main(){gl_Position=vec4(position,0.,1.);}'));
+ gl.attachShader(p,shader(gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float;out vec4 color;void main(){color=vec4(1.,0.5,0.,1.);}'));
+ gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ gl.useProgram(p);const location=gl.getAttribLocation(p,'position');gl.enableVertexAttribArray(location);gl.vertexAttribPointer(location,2,gl.FLOAT,false,0,0);gl.disable(gl.DITHER);
+ let frames=0,lost=false;canvas.addEventListener('webglcontextlost',()=>lost=true);
+ function draw(){gl.drawArrays(gl.TRIANGLES,0,3);frames++;if(frames<12){requestAnimationFrame(draw);return;}
+  const pixel=new Uint8Array(4);gl.readPixels(128,96,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);gl.finish();
+  const error=gl.getError();window.gpuResult={glError:error,passed:[...pixel].every((x,i)=>(i===1?Math.abs(x-128)<=1:x===[255,128,0,255][i]))&&!lost&&error===0,pixel:[...pixel],frames,contextLost:lost,version:gl.getParameter(gl.VERSION),renderer:gl.getParameter(gl.RENDERER)};
+  document.getElementById('result').textContent=JSON.stringify(window.gpuResult,null,2);document.getElementById('result').dataset.complete='true';
+  document.title=(window.gpuResult.passed?'Trames RTX WebGL2 PASS ':'Trames RTX WebGL2 FAILED ')+JSON.stringify(window.gpuResult);
+ }
+ requestAnimationFrame(draw);
+}catch(e){window.gpuResult={passed:false,error:String(e)};document.getElementById('result').textContent=String(e);document.getElementById('result').dataset.complete='true';document.title='Trames RTX WebGL2 FAILED';}
+</script>

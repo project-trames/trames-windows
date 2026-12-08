@@ -22,3 +22,36 @@ SDKs are private sysroots with libc headers and link libraries; host packages an
 system loader settings are not changed. Either libc argument may be omitted.
 `TRAMES_GUEST_ASSETS` selects another absolute SDK root. The build manifest records
 all frontend source hashes, the Runtime call stub and produced ELF hashes.
+
+## OpenGL / Firefox through Zink
+
+On a macOS or Linux build host, build the paired Mesa EGL and Gallium libraries
+with the same patches used by the original frontend. Use an Alpine amd64 SDK
+with musl and C++ headers/CRTs, libdrm/expat/zlib/Wayland development libraries,
+Vulkan headers and wayland-protocols pkg-config files. Native build tools need
+Python with Meson/Mako/PyYAML/packaging, Ninja, Bison > 2.3, Flex, pkg-config and
+wayland-scanner; the archiver and symbol tool must support ELF.
+
+```sh
+python3 scripts/build-guest-mesa.py --frontend ../trames \
+  --source /sources/mesa-25.1.9.tar.xz --sysroot /sdk/alpine-amd64 \
+  --scanner /tools/wayland-scanner --linker /tools/ld.lld \
+  --ar /tools/llvm-ar --nm /tools/llvm-nm
+```
+
+The source archive hash and shared patch list are checked before building.
+`--sdk-manifest` optionally records the official SDK package hashes. Output goes
+to `guest/amd64/musl`, with a build record and Mesa notices. Copy this guest SDK
+to the native Windows checkout before the normal `build-gui.ps1 -Release -Install`.
+The signed distro dependencies, including `mesa-gles` for GLES clients, remain
+ordinary guest packages. The builder does not execute a Linux target binary.
+
+Cold startup validates the guest ISA and libc, and installs both app-owned
+libraries under `/usr/local/lib/trames/graphics`. The Runtime rejects incomplete
+pairs and preserves unchanged inodes. With Vulkan enabled, the Windows product
+prepends that directory and selects Zink/native Wayland WSI in the guest session
+environment. With Vulkan disabled, it uses the distro's normal graphics library
+search path; the distro-owned Mesa libraries are never replaced. No Firefox
+force-enable preference, software Vulkan device or GL version override is set.
+The packaged Mesa pair currently targets amd64 musl; a glibc guest can continue
+using the existing Vulkan ICD without this optional OpenGL layer.

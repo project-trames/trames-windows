@@ -1,0 +1,45 @@
+=== Production graphics environment ===
+GALLIUM_DRIVER=zink
+LD_LIBRARY_PATH=/usr/local/lib/trames/graphics
+LIBGL_KOPPER_WAYLAND_NO_DRM=true
+MESA_LOADER_DRIVER_OVERRIDE=zink
+MOZ_ENABLE_WAYLAND=1
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/trames.json
+=== Original signed GLES frontend ===
+(1/10) Installing mesa-gles (25.1.9-r0)
+(2/10) Installing gdbm (1.24-r0)
+(3/10) Installing mpdecimal (4.0.1-r0)
+(4/10) Installing libncursesw (6.5_p20250503-r0)
+(5/10) Installing libpanelw (6.5_p20250503-r0)
+(6/10) Installing readline (8.2.13-r1)
+(7/10) Installing python3 (3.12.16-r0)
+(8/10) Installing python3-pycache-pyc0 (3.12.16-r0)
+(9/10) Installing pyc (3.12.16-r0)
+(10/10) Installing python3-pyc (3.12.16-r0)
+Executing busybox-1.37.0-r20.trigger
+OK: 744 MiB in 175 packages
+=== Paired EGL dependencies ===
+	/lib/ld-musl-x86_64.so.1 (0x40000000)
+	libgallium-25.1.9.so => /usr/local/lib/trames/graphics/libgallium-25.1.9.so (0x1004f000)
+	libexpat.so.1 => /usr/lib/libexpat.so.1 (0x110df000)
+	libwayland-client.so.0 => /usr/lib/libwayland-client.so.0 (0x11104000)
+	libwayland-server.so.0 => /usr/lib/libwayland-server.so.0 (0x11112000)
+	libdrm.so.2 => /usr/lib/libdrm.so.2 (0x11123000)
+	libc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x40000000)
+	libz.so.1 => /usr/lib/libz.so.1 (0x11139000)
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x11153000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x113fc000)
+	libffi.so.8 => /usr/lib/libffi.so.8 (0x11428000)
+=== Original Firefox hardware probe ===
+DRI_DRIVER
+zink
+VENDOR
+Mesa
+RENDERER
+zink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))
+VERSION
+3.2 (Compatibility Profile) Mesa 25.1.9
+TFP
+TRUE
+TEST_TYPE
+EGL

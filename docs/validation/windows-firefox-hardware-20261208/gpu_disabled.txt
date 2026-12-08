@@ -1,0 +1,22 @@
+=== Graphics disabled session environment ===
+MOZ_ENABLE_WAYLAND=1
+=== Unmodified distro and retained app-owned graphics ===
+a12fd25d68ef91f9a7c7ef7563e9b86d263d4a2d39679dcd265bc478cf687105  /usr/lib/libEGL.so.1
+924d4c51a6f4bd3e2f703e23ab681c8efcdc46351ab8e853aec64a599530d83f  /usr/lib/libgallium-25.1.9.so
+e164588adae405143001e7765d596f363a84a2a1aefbc8b2d52273bd4b1c5959  /usr/local/lib/trames/graphics/libEGL.so.1
+a80fd135b0958a25411e0a68813c5ca5b150cb2d004b2540f09f552366759e2e  /usr/local/lib/trames/graphics/libgallium-25.1.9.so
+=== Distro software EGL fallback ===
+DRI_DRIVER
+swrast
+VENDOR
+Mesa
+RENDERER
+llvmpipe (LLVM 20.1.8, 128 bits)
+VERSION
+4.5 (Compatibility Profile) Mesa 25.1.9
+TFP
+TRUE
+MESA_ACCELERATED
+FALSE
+TEST_TYPE
+EGL

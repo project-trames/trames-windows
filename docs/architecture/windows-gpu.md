@@ -11,7 +11,9 @@ worker 上提交真实 Windows Vulkan 驱动。GPU 计算可独立于 WinUI 运�
 
 ## 显存与窗口帧
 
-CPU 可见的 Vulkan 分配继续由原有 Allocation 保留。满足完整页和对齐条件的原生
+Windows 普通 buffer 保留原生驱动的 memoryTypeBits，不自动增加 HOST_ALLOCATION_EXT
+导入标记；NVIDIA 的该标记会排除 CPU 可见的 device-local BAR 类型。CPU 可见的 Vulkan
+分配继续由原有 Allocation 保留。满足完整页和对齐条件的原生
 映射可直接导入 WHPX，按宿主虚拟页复用 canonical GPA 和原有硬件借用门；文件别名
 仍按原生文件身份及偏移合并。重复映射共享原有 SharedPage 借用域，缓存不形成
 Allocation 的强引用环。Vulkan 应用原有 CPU/GPU 同步责任保持不变。
@@ -56,7 +58,12 @@ WinUI 设置提供 Vulkan 的“自动 / 启用 / 禁用”。自动模式按当
 
 当前提供 Runtime 原有 Vulkan profile 的计算、图形和 Wayland WSI，不承诺完整
 Vulkan conformance。真机验收覆盖 Alpine amd64/musl；glibc SDK 已构建并验证 ELF。
-OpenGL/Zink、视频解码和 Windows 原生 ImageFds 扩展不在此批验收范围。GPU 内复制
+可选的 amd64 musl Mesa EGL/Zink 配对库复用共享补丁，经原有 Vulkan profile 执行
+OpenGL。冷启动将它们安装到 guest 的 `/usr/local/lib/trames/graphics`，只有 Vulkan
+启用时才加入会话的库搜索路径与 Zink/Wayland WSI 环境。关闭加速时继续使用原版
+发行版 Mesa；未修改 Firefox 的图形偏好或内容沙箱。构建见 `guest/README.md`。
+
+视频解码和 Windows 原生 ImageFds 扩展尚不包含在这条渲染路径中。GPU 内复制
 与每帧导入的性能优化可在保持现有租约契约的基础上继续推进。
 
 CUDA 的 `/dev/dxg` 路线仍处于研究阶段，实测边界与接入关卡见

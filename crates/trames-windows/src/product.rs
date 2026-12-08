@@ -271,6 +271,7 @@ fn prepare(
     if vulkan {
         trames_distro::prepare_vulkan_icd(&bundle, &mut vfs)?;
     }
+    let zink = vulkan && trames_distro::prepare_zink(&bundle, &mut vfs)?;
     if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
@@ -363,6 +364,15 @@ fn prepare(
             "GDK_BACKEND=wayland".into(),
             "QT_QPA_PLATFORM=wayland".into(),
             "MOZ_ENABLE_WAYLAND=1".into(),
+        ]);
+    }
+    if zink {
+        environment.extend([
+            format!("LD_LIBRARY_PATH={}", trames_distro::ZINK_LIBRARY_PATH),
+            "GALLIUM_DRIVER=zink".into(),
+            "MESA_LOADER_DRIVER_OVERRIDE=zink".into(),
+            "LIBGL_KOPPER_WAYLAND_NO_DRM=true".into(),
+            "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/trames.json".into(),
         ]);
     }
     if systemd {

@@ -41,3 +41,14 @@ frontend that acknowledges every new image with timestamp zero fails this test,
 even if ordinary animation clients keep drawing. It needs Wayland client
 libraries; it does not link the guest Vulkan loader. Import it into the existing
 stopped dev guest and run it with the installed dev presenter attached.
+
+`firefox-webgl2.html` draws a real WebGL2 shader triangle, waits for twelve
+animation callbacks, then reads the pixel and checks for context loss/GL errors.
+RGBA endpoints must match exactly; the half-valued green channel permits one
+UNORM quantization step around 128. The result is shown in the page and serialized
+into its ordinary Wayland window title, which the native acceptance harness can
+read without privileged browser automation. Run the original Firefox with the
+installed dev session's normal environment; no graphics preferences or sandbox
+bypass are needed. Native GPU-frame capture and natural close/CLI exit are
+checked separately. The original `about:support#graphics` page provides the
+browser's compositor/driver report.
