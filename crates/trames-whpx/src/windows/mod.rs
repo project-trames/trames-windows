@@ -6,6 +6,7 @@ mod engine;
 mod writes;
 pub use cpu::{Cpu, Engine};
 mod deadline;
+mod profile;
 #[cfg(test)]
 mod session;
 mod storage;
@@ -112,7 +113,7 @@ impl Partition {
         context::require_profile()?;
         let mut handle: WHV_PARTITION_HANDLE = 0;
         // SAFETY: initialized handle output; guard owns all subsequent failures.
-        check(unsafe { (api.create)(&mut handle) }, "WHvCreatePartition")?;
+        check(unsafe { api.create(&mut handle) }, "WHvCreatePartition")?;
         let partition = Arc::new(Partition {
             api,
             handle,
@@ -122,7 +123,7 @@ impl Partition {
         let set_property = |code, data: *const std::ffi::c_void, bytes| {
             // SAFETY: live partition before setup, exact property buffer.
             check(
-                unsafe { (partition.api.property)(handle, code, data, bytes) },
+                unsafe { partition.api.property(handle, code, data, bytes) },
                 "WHvSetPartitionProperty",
             )
         };
@@ -147,10 +148,7 @@ impl Partition {
             (cpuid.len() * 4) as u32,
         )?;
         // SAFETY: configured cold partition, stable initialized RAM.
-        check(
-            unsafe { (partition.api.setup)(handle) },
-            "WHvSetupPartition",
-        )?;
+        check(unsafe { partition.api.setup(handle) }, "WHvSetupPartition")?;
         let _ = SHARED.set(partition.clone());
         Ok(partition)
     }
@@ -158,7 +156,7 @@ impl Partition {
 impl Drop for Partition {
     fn drop(&mut self) {
         // Only cold construction failures drop this process-owned partition.
-        unsafe { (self.api.delete)(self.handle) };
+        unsafe { self.api.delete(self.handle) };
     }
 }
 struct Processor {
@@ -194,7 +192,7 @@ impl Processor {
         };
         check(
             unsafe {
-                (partition.api.map)(
+                partition.api.map(
                     partition.handle,
                     processor.ram.0.as_ptr().cast(),
                     processor.gpa,
@@ -206,7 +204,7 @@ impl Processor {
         )?;
         processor.mapped = true;
         check(
-            unsafe { (partition.api.create_cpu)(partition.handle, id, 0) },
+            unsafe { partition.api.create_cpu(partition.handle, id, 0) },
             "WHvCreateVirtualProcessor",
         )?;
         processor.created = true;
@@ -218,13 +216,19 @@ impl Drop for Processor {
         // Last lease excludes every run/cancel. On a native teardown failure,
         // retain both this RAM and the ID rather than permit dangling aliases.
         if self.created
-            && unsafe { (self.partition.api.delete_cpu)(self.partition.handle, self.id) } < 0
+            && unsafe {
+                self.partition
+                    .api
+                    .delete_cpu(self.partition.handle, self.id)
+            } < 0
         {
             return;
         }
         if self.mapped
             && unsafe {
-                (self.partition.api.unmap)(self.partition.handle, self.gpa, RAM_BYTES as u64)
+                self.partition
+                    .api
+                    .unmap(self.partition.handle, self.gpa, RAM_BYTES as u64)
             } < 0
         {
             return;
@@ -242,7 +246,12 @@ impl Cancellation {
     pub fn cancel(&self) -> Result<()> {
         // The retained original CPU ID cannot be recycled while this lives.
         check(
-            unsafe { (self.0.partition.api.cancel)(self.0.partition.handle, self.0.id, 0) },
+            unsafe {
+                self.0
+                    .partition
+                    .api
+                    .cancel(self.0.partition.handle, self.0.id, 0)
+            },
             "WHvCancelRunVirtualProcessor",
         )
     }
@@ -322,14 +331,42 @@ pub(super) struct Events {
     pending: bool,
     unsupported: bool,
 }
+#[cfg(test)]
+#[derive(Default)]
+struct RegisterTraffic {
+    gets: std::cell::Cell<u64>,
+    sets: std::cell::Cell<u64>,
+    get_registers: std::cell::Cell<u64>,
+    set_registers: std::cell::Cell<u64>,
+    get_ns: std::cell::Cell<u64>,
+    set_ns: std::cell::Cell<u64>,
+}
+#[cfg(test)]
+impl RegisterTraffic {
+    fn clear(&self) {
+        for cell in [
+            &self.gets,
+            &self.sets,
+            &self.get_registers,
+            &self.set_registers,
+            &self.get_ns,
+            &self.set_ns,
+        ] {
+            cell.set(0);
+        }
+    }
+}
 pub struct Machine {
     partition: Arc<Partition>,
     cpu: Arc<Processor>,
     tables: Tables<Page>,
     users: BTreeMap<u64, (Page, Permissions)>,
     stop: Stop,
+    settled_event_proof: std::cell::Cell<bool>,
     retired_spaces: Vec<AddressSpace>,
     _owner: std::marker::PhantomData<Rc<()>>,
+    #[cfg(test)]
+    register_traffic: RegisterTraffic,
 }
 fn page(cpu: &Arc<Processor>) -> Result<Page> {
     let reused = cpu.control_free.lock().unwrap().pop();
@@ -362,8 +399,11 @@ impl Machine {
             tables,
             users: BTreeMap::new(),
             stop: Stop::Initial,
+            settled_event_proof: std::cell::Cell::new(false),
             retired_spaces: Vec::new(),
             _owner: std::marker::PhantomData,
+            #[cfg(test)]
+            register_traffic: RegisterTraffic::default(),
         };
         machine.configure()?;
         Ok(machine)
@@ -466,6 +506,32 @@ impl Machine {
         }
         Ok(())
     }
+    /// Batch independent 4KiB leaves under Runtime's uniform private RW proof.
+    /// The byte gates still revoke only exact GPA pages. This stopped owner
+    /// checks its checkpoint once; the monitor reloads CR3 before user entry.
+    pub(super) fn map_range(
+        &mut self,
+        address: u64,
+        physical: Option<u64>,
+        length: u64,
+    ) -> Result<()> {
+        self.mutable_checkpoint()?;
+        assert!(address.is_multiple_of(4096) && length.is_multiple_of(4096));
+        for offset in (0..length).step_by(4096) {
+            if let Some(gpa) = physical {
+                unsafe {
+                    self.tables
+                        .map_user(address + offset, gpa + offset, true, false, || {
+                            page(&self.cpu)
+                        })
+                }
+                .map_err(|error| Error(error.to_string()))?;
+            } else {
+                unsafe { self.tables.unmap_user(address + offset) };
+            }
+        }
+        Ok(())
+    }
     pub fn read_user(&self, mut address: u64, output: &mut [u8]) -> Result<()> {
         self.mutable_checkpoint()?;
         if address
@@ -504,12 +570,13 @@ impl Machine {
             return Err(Error("cannot resume failed WHPX machine".into()));
         }
         self.stop = Stop::Failed;
+        self.settled_event_proof.set(false);
         loop {
             let mut exit = WHV_RUN_VP_EXIT_CONTEXT::default();
             // SAFETY: same owner thread, sole vCPU run, no live RAM borrows.
             check(
                 unsafe {
-                    (self.partition.api.run)(
+                    self.partition.api.run(
                         self.partition.handle,
                         self.cpu.id,
                         (&raw mut exit).cast(),
@@ -531,7 +598,7 @@ impl Machine {
                             return Err(Error(format!(
                                 "trusted monitor fault/unknown doorbell {marker:#x} at {:#x}",
                                 exit.VpContext.Rip
-                            )))
+                            )));
                         }
                     };
                     let length = exit.VpContext._bitfield & 15;
@@ -544,7 +611,14 @@ impl Machine {
                             && (io.InstructionByteCount < 2
                                 || io.InstructionBytes[..2] != [0xe6, 0xf4]))
                     {
-                        return Err(Error(format!("unaccepted WHPX OUT: rip={:#x} cs={:#x} port={:#x} access={info:#x} length={length} byte_count={} bytes={:02x?}", exit.VpContext.Rip, exit.VpContext.Cs.Selector, io.PortNumber, io.InstructionByteCount, io.InstructionBytes)));
+                        return Err(Error(format!(
+                            "unaccepted WHPX OUT: rip={:#x} cs={:#x} port={:#x} access={info:#x} length={length} byte_count={} bytes={:02x?}",
+                            exit.VpContext.Rip,
+                            exit.VpContext.Cs.Selector,
+                            io.PortNumber,
+                            io.InstructionByteCount,
+                            io.InstructionBytes
+                        )));
                     }
                     // WHP may omit InstructionBytes for this scalar OUT. The
                     // accepted CPL0 RIP names our immutable RX monitor image.
@@ -553,6 +627,9 @@ impl Machine {
                     self.set64(WHvX64RegisterRip, expected + 2)?;
                     self.stop = Stop::Mailbox;
                     self.after_flush();
+                    if marker == 1 {
+                        profile::syscall(self.cpu.ram.word(MAILBOX + 0xc8));
+                    }
                     return Ok(if marker == 1 {
                         Exit::Syscall
                     } else {
@@ -583,7 +660,7 @@ impl Machine {
                     return Err(Error(format!(
                         "unexpected WHPX exit {other:#x} at {:#x} cs={:#x}",
                         exit.VpContext.Rip, exit.VpContext.Cs.Selector
-                    )))
+                    )));
                 }
             }
         }
@@ -612,17 +689,21 @@ impl Machine {
             WHvRegisterPendingEvent,
             WHvRegisterInterruptState,
         ])?;
+        Ok(Self::events_from_values(&values))
+    }
+    fn events_from_values(values: &[WHV_REGISTER_VALUE]) -> Events {
+        assert_eq!(values.len(), 3);
         let interruption = unsafe { values[0].Reg64 };
         let event = unsafe { values[1].Reg128.Dword[0] };
         let state = unsafe { values[2].Reg64 };
         let pending_interrupt = interruption & 1 != 0;
         let pending_event = event & 1 != 0;
-        Ok(Events {
+        Events {
             pending: pending_interrupt || pending_event,
             unsupported: state != 0
                 || pending_interrupt && (interruption >> 1) & 7 != 3
                 || pending_event && (event >> 1) & 7 != 0,
-        })
+        }
     }
     #[cfg(test)]
     fn root_address(&self) -> u64 {
@@ -643,39 +724,12 @@ impl Machine {
         if location == Location::Saving {
             return Err(Error("incomplete native user save".into()));
         }
-        self.settled()?;
         // Each accepted location proves either a complete mailbox or live CPL3
         // registers. No table/memory assignment is permitted before this proof.
         self.stop = Stop::Mailbox;
         let result = (|| {
-            let mut state = self.checkpoint_user()?;
+            let mut state = self.checkpoint_at(location == Location::User)?;
             if location == Location::User {
-                let names = [
-                    WHvX64RegisterRax,
-                    WHvX64RegisterRbx,
-                    WHvX64RegisterRcx,
-                    WHvX64RegisterRdx,
-                    WHvX64RegisterRsi,
-                    WHvX64RegisterRdi,
-                    WHvX64RegisterRbp,
-                    WHvX64RegisterRsp,
-                    WHvX64RegisterR8,
-                    WHvX64RegisterR9,
-                    WHvX64RegisterR10,
-                    WHvX64RegisterR11,
-                    WHvX64RegisterR12,
-                    WHvX64RegisterR13,
-                    WHvX64RegisterR14,
-                    WHvX64RegisterR15,
-                    WHvX64RegisterRip,
-                    WHvX64RegisterRflags,
-                ];
-                let values = self.get(&names)?;
-                let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[i].Reg64 });
-                // repr(C), exactly eighteen initialized u64 register fields in
-                // the same order as Runtime's fixed amd64 mailbox layout.
-                state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
-                state.orig_rax = u64::MAX;
                 self.after_flush();
             }
             state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
@@ -701,33 +755,61 @@ impl Machine {
     }
     fn set(&self, names: &[WHV_REGISTER_NAME], values: &[WHV_REGISTER_VALUE]) -> Result<()> {
         assert_eq!(names.len(), values.len());
-        check(
-            unsafe {
-                (self.partition.api.set)(
-                    self.partition.handle,
-                    self.cpu.id,
-                    names.as_ptr(),
-                    names.len() as u32,
-                    values.as_ptr(),
-                )
-            },
-            "WHvSetVirtualProcessorRegisters",
-        )
+        if names.iter().any(|name| {
+            [
+                WHvRegisterPendingInterruption,
+                WHvRegisterPendingEvent,
+                WHvRegisterInterruptState,
+            ]
+            .contains(name)
+        }) {
+            self.settled_event_proof.set(false);
+        }
+        #[cfg(test)]
+        let measured = std::time::Instant::now();
+        let result = unsafe {
+            self.partition.api.set(
+                self.partition.handle,
+                self.cpu.id,
+                names.as_ptr(),
+                names.len() as u32,
+                values.as_ptr(),
+            )
+        };
+        #[cfg(test)]
+        {
+            let t = &self.register_traffic;
+            t.sets.set(t.sets.get() + 1);
+            t.set_registers
+                .set(t.set_registers.get() + names.len() as u64);
+            t.set_ns
+                .set(t.set_ns.get() + measured.elapsed().as_nanos() as u64);
+        }
+        check(result, "WHvSetVirtualProcessorRegisters")
     }
     fn get(&self, names: &[WHV_REGISTER_NAME]) -> Result<Vec<WHV_REGISTER_VALUE>> {
         let mut values = vec![WHV_REGISTER_VALUE::default(); names.len()];
-        check(
-            unsafe {
-                (self.partition.api.get)(
-                    self.partition.handle,
-                    self.cpu.id,
-                    names.as_ptr(),
-                    names.len() as u32,
-                    values.as_mut_ptr(),
-                )
-            },
-            "WHvGetVirtualProcessorRegisters",
-        )?;
+        #[cfg(test)]
+        let measured = std::time::Instant::now();
+        let result = unsafe {
+            self.partition.api.get(
+                self.partition.handle,
+                self.cpu.id,
+                names.as_ptr(),
+                names.len() as u32,
+                values.as_mut_ptr(),
+            )
+        };
+        #[cfg(test)]
+        {
+            let t = &self.register_traffic;
+            t.gets.set(t.gets.get() + 1);
+            t.get_registers
+                .set(t.get_registers.get() + names.len() as u64);
+            t.get_ns
+                .set(t.get_ns.get() + measured.elapsed().as_nanos() as u64);
+        }
+        check(result, "WHvGetVirtualProcessorRegisters")?;
         Ok(values)
     }
     fn set64(&self, name: WHV_REGISTER_NAME, value: u64) -> Result<()> {

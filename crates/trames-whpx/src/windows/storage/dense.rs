@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Host-managed canonical page arenas: one native registration for fresh slots.
-//! Bounded Runtime quotas keep the original demand-committed 4KiB allocator.
+//! Canonical page arenas: one native registration for fresh slots.
+//! Host-managed arenas commit their extent; precise arenas commit only owned slots.
 use super::*;
 const LENGTH: usize = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE as usize;
 const SLOTS: usize = LENGTH / PAGE;
@@ -15,7 +15,7 @@ struct Slots {
     arena: Weak<Arena>,
     free: Vec<(usize, bool)>,
 }
-struct Arena(Arc<range::Range>);
+struct Arena(Arc<range::Range>, bool);
 pub(super) struct Page {
     arena: Arc<Arena>,
     slot: usize,
@@ -53,6 +53,19 @@ impl Drop for Page {
 }
 impl Allocator {
     pub(super) fn allocate(&self, vm: &Arc<Partition>) -> std::result::Result<Page, MemoryError> {
+        self.allocate_mode(vm, true)
+    }
+    pub(super) fn allocate_reserved(
+        &self,
+        vm: &Arc<Partition>,
+    ) -> std::result::Result<Page, MemoryError> {
+        self.allocate_mode(vm, false)
+    }
+    fn allocate_mode(
+        &self,
+        vm: &Arc<Partition>,
+        committed: bool,
+    ) -> std::result::Result<Page, MemoryError> {
         let selected = {
             let mut available = self.0.lock().unwrap();
             available.nonfull.first().copied().map(|base| {
@@ -68,7 +81,12 @@ impl Allocator {
         let (arena, slot, premapped) = if let Some(selected) = selected {
             selected
         } else {
-            let arena = Arc::new(Arena(range::Range::new(vm)?));
+            let native = if committed {
+                range::Range::new(vm)?
+            } else {
+                range::Range::reserved(vm)?
+            };
+            let arena = Arc::new(Arena(native, committed));
             let base = arena.0.pointer() as usize;
             let mut available = self.0.lock().unwrap();
             available.arenas.insert(
@@ -87,12 +105,43 @@ impl Allocator {
             allocator: self.clone(),
             premapped,
         };
-        if !premapped
+        if (!page.arena.1 || !premapped)
             && unsafe { VirtualAlloc(page.pointer().cast(), PAGE, MEM_COMMIT, PAGE_READWRITE) }
                 .is_null()
         {
             return Err(MemoryError::BackingIo(12));
         }
         Ok(page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pages_share_reservations_but_reclaim_and_zero_independently() {
+        let vm = Partition::shared().unwrap();
+        let allocator = Allocator::default();
+        let mut pages: Vec<_> = (0..SLOTS)
+            .map(|_| allocator.allocate_reserved(&vm).unwrap())
+            .collect();
+        assert_eq!(allocator.0.lock().unwrap().arenas.len(), 1);
+        assert!(pages.iter().all(|p| Arc::ptr_eq(&p.arena, &pages[0].arena)));
+        let old = pages.remove(7);
+        let address = old.pointer();
+        unsafe { std::ptr::write_bytes(address, 0xa5, PAGE) };
+        drop(old);
+        let replacement = allocator.allocate_reserved(&vm).unwrap();
+        assert_eq!(replacement.pointer(), address);
+        let extra = allocator.allocate_reserved(&vm).unwrap();
+        assert_eq!(allocator.0.lock().unwrap().arenas.len(), 2);
+        let bytes = unsafe { std::slice::from_raw_parts(replacement.pointer(), PAGE) };
+        assert!(bytes.iter().all(|&b| b == 0));
+        assert!(pages.iter().all(|p| p.pointer() != replacement.pointer()));
+        drop(extra);
+        drop(pages);
+        drop(replacement);
+        assert!(allocator.0.lock().unwrap().arenas.is_empty());
+        assert!(allocator.0.lock().unwrap().nonfull.is_empty());
     }
 }

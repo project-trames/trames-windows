@@ -1,0 +1,169 @@
+{
+  "runtime_revision": "80840e69acbe9c08b5ebb17cd1e236b20ee45450",
+  "baseline_product_revision": "504de052baa2f2c5405ba767347824f35f41f44d",
+  "vcpus": 20,
+  "accepted_source_sha256": {
+    "crates/trames-whpx/src/windows/api.rs": "a1ad9c11b4b4733819d881924c7578c90a0e3f3e0fcb2f0043943d17a9a8a56e",
+    "crates/trames-whpx/src/windows/context.rs": "ed9b72971177a078f1b7cec2118671281f6d9216b8c5b170e9f05858152b7646",
+    "crates/trames-whpx/src/windows/engine.rs": "10227781900c00fc4784f25ad7076d6af8c538bc1f3eb88645a3158ce6743cad",
+    "crates/trames-whpx/src/windows/engine/tests.rs": "582899e06a315ce6918643e3cd8a2a237ff1a43c2e1d23998ed822f147671349",
+    "crates/trames-whpx/src/windows/mod.rs": "be3827f3d3951977011dd80a6dd98135bd634a4c04083839e2c273298a6e32e3",
+    "crates/trames-whpx/src/windows/storage.rs": "816a30c966e17435c232113899273ebd9196aedac5ab6798f4bb5d91bd156a66",
+    "crates/trames-whpx/src/windows/storage/dense.rs": "186fc52c6e71b28d2d07d3efee7bb98c059e509c0c65b0226ff65c8b838a924a",
+    "crates/trames-whpx/src/windows/storage/private.rs": "7520fa85be7f6a7fb4375537ff079f322f4a6693cf281d1cb1b918351b0c8305",
+    "crates/trames-whpx/src/windows/storage/range.rs": "4c41423eaadaf74026f600f7534383a9a218e72376aa27e4b7570fb633b60f05",
+    "crates/trames-whpx/src/windows/writes.rs": "57bb00c66b035f07dbd147458340ec4048bf9581d00d5bfd3fa5f748fcd8d55f",
+    "crates/trames-whpx/src/windows/profile.rs": "e11edf9ceee943ddeb80ba82ca42ac975be27e4dab5faa2d50c3b350c214c248",
+    "runtime/crates/trames-vfs/src/file_cache.rs": "267bd8a4e4880fb3da3789cede25dcdee71cc84af5c9a55fd2b0aa9aa50b49d1"
+  },
+  "register_calls_per_warm_syscall": {
+    "before": {
+      "get": 7,
+      "set": 4
+    },
+    "after": {
+      "get": 1,
+      "set": 2
+    }
+  },
+  "whpx_deadline_2ms": {
+    "samples": 40,
+    "median_ms": 2.0102,
+    "p95_ms": 2.5051,
+    "max_ms": 2.5241
+  },
+  "guest_timers_repeat": {
+    "nanosleep_2ms": {
+      "samples": 30,
+      "median_ms": 2.8997,
+      "p95_ms": 3.4288,
+      "max_ms": 3.4921
+    },
+    "futex_wait_2ms": {
+      "samples": 30,
+      "median_ms": 3.022,
+      "p95_ms": 3.7344,
+      "max_ms": 4.5109
+    },
+    "poll_2ms": {
+      "samples": 30,
+      "median_ms": 2.76725,
+      "p95_ms": 3.577,
+      "max_ms": 3.6878
+    },
+    "epoll_wait_2ms": {
+      "samples": 30,
+      "median_ms": 2.951,
+      "p95_ms": 3.4867,
+      "max_ms": 3.5003
+    },
+    "timerfd_read_2ms": {
+      "samples": 30,
+      "median_ms": 2.89725,
+      "p95_ms": 3.4524,
+      "max_ms": 3.6435
+    },
+    "clock_nanosleep_absolute_2ms": {
+      "samples": 30,
+      "median_ms": 2.86485,
+      "p95_ms": 3.3893,
+      "max_ms": 3.3984
+    }
+  },
+  "firefox": {
+    "final-initial": {
+      "wall_start": 1796727267.73243,
+      "whpx_profile": false,
+      "first_window_seconds": 27.366,
+      "first_pass_title_seconds": 44.407,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "exit": 0,
+      "closed": true
+    },
+    "final-warm": {
+      "wall_start": 1796727332.106443,
+      "whpx_profile": false,
+      "first_window_seconds": 18.573,
+      "first_pass_title_seconds": 30.852,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "exit": 0,
+      "closed": true
+    },
+    "shared-cache-initial": {
+      "wall_start": 1796728758.602844,
+      "whpx_profile": false,
+      "first_window_seconds": 14.563,
+      "first_pass_title_seconds": 22.835,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "exit": 0,
+      "closed": true
+    },
+    "shared-cache-warm": {
+      "wall_start": 1796728798.940618,
+      "whpx_profile": false,
+      "first_window_seconds": 18.322,
+      "first_pass_title_seconds": 29.602,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "exit": 0,
+      "closed": true
+    }
+  },
+  "limitations": [
+    "No complete guest Geekbench score",
+    "One Firefox pair per candidate; not a median or a cold-disk experiment",
+    "Firefox remains 22.835/29.602 seconds, above the requested 3-second target",
+    "No TSC/vDSO fast path was shipped"
+  ]
+}

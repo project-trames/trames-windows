@@ -49,6 +49,7 @@ impl Writes {
         }
     }
     pub(crate) fn publish(&self, memory: &View) -> std::result::Result<(), MemoryError> {
+        let _measurement = super::profile::enter("publish");
         memory.mark_hardware_private_writes();
         for (_, epoch) in self.epochs.values() {
             epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

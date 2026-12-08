@@ -1,0 +1,38 @@
+{
+  "nanosleep_2ms": {
+    "samples": 30,
+    "median_ms": 2.8997,
+    "p95_ms": 3.4288,
+    "max_ms": 3.4921
+  },
+  "futex_wait_2ms": {
+    "samples": 30,
+    "median_ms": 3.022,
+    "p95_ms": 3.7344,
+    "max_ms": 4.5109
+  },
+  "poll_2ms": {
+    "samples": 30,
+    "median_ms": 2.76725,
+    "p95_ms": 3.577,
+    "max_ms": 3.6878
+  },
+  "epoll_wait_2ms": {
+    "samples": 30,
+    "median_ms": 2.951,
+    "p95_ms": 3.4867,
+    "max_ms": 3.5003
+  },
+  "timerfd_read_2ms": {
+    "samples": 30,
+    "median_ms": 2.89725,
+    "p95_ms": 3.4524,
+    "max_ms": 3.6435
+  },
+  "clock_nanosleep_absolute_2ms": {
+    "samples": 30,
+    "median_ms": 2.86485,
+    "p95_ms": 3.3893,
+    "max_ms": 3.3984
+  }
+}

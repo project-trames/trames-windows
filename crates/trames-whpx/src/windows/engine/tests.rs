@@ -510,11 +510,30 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     registry.use_hardware();
     let mut e = Executor::new().unwrap();
     load(&mut e, &mut memory, &mut registry, 0);
-    let owner = e.pages[&DATA].owner.upgrade().unwrap();
+    let owner = e.ranges[&DATA].owner.upgrade().unwrap();
+    let faults = e.shadow_faults;
+    let mut bulk_view = memory.parallel_view(&mut registry).unwrap();
+    bulk_view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    for offset in (4096..LENGTH).step_by(4096) {
+        state.regs.rip = CODE;
+        state.regs.rdi = DATA + offset;
+        assert!(matches!(
+            e.run(&mut state, &mut bulk_view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 0);
+    }
+    assert_eq!(
+        e.shadow_faults, faults,
+        "all 512 leaves were admitted by one range fault"
+    );
+    drop(bulk_view);
+    memory.commit_parallel().unwrap();
     let gpa = owner.physical_address();
     assert!(gpa.is_multiple_of(LENGTH));
     assert!(e.vm.known_page(gpa + LENGTH - 4096));
-    owner.begin_host_access();
+    owner.begin_host_page(0);
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
     let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
@@ -538,7 +557,7 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     unsafe {
         owner.pointer().cast::<u64>().write(99);
     }
-    owner.end_host_access();
+    owner.end_host_page(0);
     assert!(wait.ready());
     assert!(matches!(
         e.run(&mut state, &mut view, Duration::from_secs(1)),
@@ -572,4 +591,381 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
         e.run(&mut state, &mut view, Duration::from_secs(1)),
         Outcome::Fault(_)
     ));
+}
+
+#[test]
+fn bulk_range_native_store_is_preserved_by_unmaterialized_fork_and_partial_unmap() {
+    const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+    let store = [0x48, 0x89, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05];
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, &store).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.map(DATA, LENGTH, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    let target = DATA + LENGTH / 2;
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = target;
+    state.regs.rbx = 713;
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert!(e.ranges.contains_key(&DATA));
+    assert!(!e.pages.contains_key(&target));
+    drop(view);
+    memory.commit_parallel().unwrap();
+    // Do not materialize a software page in the parent before the fork.
+    let mut child = memory.clone();
+    assert_eq!(child.read_array::<8>(target).unwrap(), 713u64.to_le_bytes());
+    child.write_array(target, 99u64.to_le_bytes()).unwrap();
+    assert_eq!(
+        memory.read_array::<8>(target).unwrap(),
+        713u64.to_le_bytes()
+    );
+    memory.unmap(target, 4096).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    state.regs.rip = CODE;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Fault(_)
+    ));
+    assert!(!e.ranges.contains_key(&DATA));
+}
+
+#[test]
+fn registered_reservation_never_admits_a_page_beyond_runtime_quota() {
+    let mut memory = Memory::new(8192);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, LOAD).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.map(DATA, 8192, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    load(&mut e, &mut memory, &mut registry, 0);
+    assert!(
+        e.ranges.is_empty(),
+        "bounded mappings keep exact page admission"
+    );
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA + 4096;
+    let event = e.run(&mut state, &mut view, Duration::from_secs(1));
+    assert!(
+        matches!(
+            event,
+            Outcome::Fault(Fault::Memory {
+                error: MemoryError::Limit,
+                ..
+            })
+        ),
+        "{event:?}"
+    );
+    assert!(!e.pages.contains_key(&(DATA + 4096)));
+}
+
+#[test]
+fn warmed_syscall_register_traffic_is_bounded() {
+    let mut memory = memory(&[0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    e.machine.register_traffic.clear();
+    let started = Instant::now();
+    let iterations = 1000;
+    for _ in 0..iterations {
+        state.regs.rip = CODE;
+        state.regs.rax = 39;
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+    }
+    let t = &e.machine.register_traffic;
+    eprintln!(
+        "WHPX_REGISTER_TRAFFIC {{\"iterations\":{iterations},\"gets\":{},\"sets\":{},\"get_registers\":{},\"set_registers\":{},\"get_ns\":{},\"set_ns\":{},\"total_ns\":{}}}",
+        t.gets.get(),
+        t.sets.get(),
+        t.get_registers.get(),
+        t.set_registers.get(),
+        t.get_ns.get(),
+        t.set_ns.get(),
+        started.elapsed().as_nanos()
+    );
+    assert!(
+        t.gets.get() <= iterations && t.sets.get() <= iterations * 2,
+        "ordinary mailbox roundtrip must batch its register transfer"
+    );
+}
+
+#[test]
+#[ignore = "native deadline timing diagnostic; run explicitly without competing tests"]
+fn native_deadline_latency_has_no_15ms_floor() {
+    let mut memory = memory(&[0x49, 0xff, 0xc4, 0xeb, 0xfb]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    let mut samples = Vec::new();
+    for _ in 0..40 {
+        let started = Instant::now();
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_millis(2)),
+            Outcome::Yield { .. }
+        ));
+        samples.push(started.elapsed().as_nanos() as u64);
+    }
+    assert!(state.regs.r12 > 0);
+    samples.sort_unstable();
+    eprintln!(
+        "WHPX_DEADLINE_LATENCY {{\"requested_ns\":2000000,\"median_ns\":{},\"p95_ns\":{},\"max_ns\":{}}}",
+        samples[20], samples[37], samples[39]
+    );
+    assert!(
+        samples[20] < 10_000_000,
+        "2ms deadline must not round to a 15.6ms tick"
+    );
+}
+
+#[test]
+fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_changes() {
+    let mut memory = memory(LOAD);
+    memory
+        .map(DATA + PAGE as u64, 8 * PAGE as u64, Permissions::RW)
+        .unwrap();
+    for i in 0..8u64 {
+        memory
+            .write_array(DATA + i * PAGE as u64, (713 + i).to_le_bytes())
+            .unwrap();
+    }
+    memory
+        .protect(DATA, 8 * PAGE as u64, Permissions::R)
+        .unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut first = Executor::new().unwrap();
+    let mut second = Executor::new().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    for i in 0..8u64 {
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA + i * PAGE as u64;
+        assert!(matches!(
+            first.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 713 + i);
+    }
+    let resident = memory.resident_bytes();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        second.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    let faults = second.shadow_faults;
+    assert_eq!(faults, 2, "one code miss and one retained data miss");
+    for i in 0..8u64 {
+        let address = DATA + i * PAGE as u64;
+        let a = first.pages[&address].owner.upgrade().unwrap();
+        let b = second.pages[&address].owner.upgrade().unwrap();
+        assert_eq!(a.physical_address(), b.physical_address());
+        state.regs.rip = CODE;
+        state.regs.rdi = address;
+        assert!(matches!(
+            second.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 713 + i);
+    }
+    assert_eq!(second.shadow_faults, faults);
+    assert!(!second.pages.contains_key(&(DATA + 8 * PAGE as u64)));
+    assert_eq!(
+        memory.resident_bytes(),
+        resident,
+        "prefill cannot charge untouched pages"
+    );
+    drop(view);
+    memory.commit_parallel().unwrap();
+    memory
+        .protect(DATA + 4 * PAGE as u64, PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory.unmap(DATA + 5 * PAGE as u64, PAGE as u64).unwrap();
+    load(&mut second, &mut memory, &mut registry, 713);
+    assert!(second.pages[&(DATA + 4 * PAGE as u64)].info.writable);
+    assert!(!second.pages.contains_key(&(DATA + 5 * PAGE as u64)));
+}
+
+#[test]
+fn journal_expiry_checks_only_changed_cached_chunks() {
+    const CHANGED: u64 = DATA + RANGE;
+    const COLD: u64 = DATA + 3 * RANGE;
+    let mut memory = memory(LOAD);
+    memory
+        .map(DATA + PAGE as u64, 31 * PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory
+        .map(CHANGED, 32 * PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory.map(COLD, PAGE as u64, Permissions::RW).unwrap();
+    for base in [DATA, CHANGED] {
+        for i in 0..32u64 {
+            memory
+                .write_array(base + i * PAGE as u64, 713u64.to_le_bytes())
+                .unwrap();
+        }
+    }
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    for base in [DATA, CHANGED] {
+        for i in 0..32u64 {
+            let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+            state.regs.rdi = base + i * PAGE as u64;
+            assert!(matches!(
+                e.run(&mut state, &mut view, Duration::from_secs(1)),
+                Outcome::Syscall { .. }
+            ));
+        }
+    }
+    drop(view);
+    memory.commit_parallel().unwrap();
+    let before = e.mapping_inspections;
+    let update_cold = |memory: &mut Memory, registry: &mut Registry| {
+        for i in 0..80 {
+            memory
+                .protect(
+                    COLD,
+                    PAGE as u64,
+                    if i % 2 == 0 {
+                        Permissions::R
+                    } else {
+                        Permissions::RW
+                    },
+                )
+                .unwrap();
+            drop(memory.parallel_view(registry).unwrap());
+            memory.commit_parallel().unwrap();
+        }
+    };
+    update_cold(&mut memory, &mut registry);
+    load(&mut e, &mut memory, &mut registry, 713);
+    assert_eq!(e.mapping_inspections, before);
+    memory
+        .protect(CHANGED, PAGE as u64, Permissions::R)
+        .unwrap();
+    update_cold(&mut memory, &mut registry);
+    load(&mut e, &mut memory, &mut registry, 713);
+    assert_eq!(e.mapping_inspections, before + 32);
+    assert!(!e.pages[&CHANGED].info.writable);
+    memory.unmap(CHANGED, 32 * PAGE as u64).unwrap();
+    update_cold(&mut memory, &mut registry);
+    load(&mut e, &mut memory, &mut registry, 713);
+    assert!(!e.chunks.contains_key(&(CHANGED / RANGE)));
+}
+
+#[test]
+fn batched_register_transfers_preserve_x87_sse_and_mxcsr_across_syscalls_and_preemption() {
+    let mut code = vec![
+        0xd9, 0xe8, // fld1
+        0xd9, 0xeb, // fldpi
+        0x66, 0x0f, 0x6f, 0x07, // movdqa xmm0, [rdi]
+        0x66, 0x44, 0x0f, 0x6f, 0x7f, 0x10, // movdqa xmm15, [rdi+16]
+    ];
+    let syscall = CODE + code.len() as u64;
+    code.extend_from_slice(&[0x0f, 0x05, 0x49, 0xff, 0xc4, 0xeb, 0xfb]);
+    let mut memory = memory(&code);
+    let data: Vec<u8> = (0..32).map(|i| (i * 7 + 3) as u8).collect();
+    memory.write(DATA, &data).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    state.fp.0[24..28].copy_from_slice(&0x3f80u32.to_le_bytes());
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(&state.fp.0[160..176], &data[..16]);
+    assert_eq!(&state.fp.0[400..416], &data[16..]);
+    assert_eq!(&state.fp.0[24..28], &0x3f80u32.to_le_bytes());
+    assert_ne!(state.fp.0[4], 0, "guest x87 stack must be nonempty");
+    let saved = state.fp.clone();
+    for _ in 0..3 {
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_millis(2)),
+            Outcome::Yield { .. }
+        ));
+        assert_eq!(
+            state.fp, saved,
+            "live CPL3 interruption preserves every FP byte"
+        );
+        state.regs.rip = syscall;
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.fp, saved, "mailbox resume preserves every FP byte");
+    }
+}
+
+#[test]
+fn settled_event_proof_expires_on_run_and_explicit_event_register_changes() {
+    use super::super::{WHvRegisterPendingInterruption, WHV_REGISTER_VALUE};
+    let mut e = Executor::new().unwrap();
+    let mut memory = memory(&[0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert!(e.machine.settled_event_proof.get());
+    e.machine.register_traffic.clear();
+    e.machine.restore(&state).unwrap();
+    assert_eq!(e.machine.register_traffic.gets.get(), 0);
+    e.machine
+        .set(
+            &[WHvRegisterPendingInterruption],
+            &[WHV_REGISTER_VALUE { Reg64: 0 }],
+        )
+        .unwrap();
+    assert!(!e.machine.settled_event_proof.get());
+    e.machine.restore(&state).unwrap();
+    assert_eq!(e.machine.register_traffic.gets.get(), 1);
+    state.regs.rip = CODE;
+    e.machine.restore(&state).unwrap();
+    assert!(matches!(e.machine.event().unwrap(), Event::Doorbell(1)));
+    assert!(
+        !e.machine.settled_event_proof.get(),
+        "running withdraws the stopped proof"
+    );
+    e.machine.capture(Location::Restoring).unwrap();
+    assert!(e.machine.settled_event_proof.get());
 }

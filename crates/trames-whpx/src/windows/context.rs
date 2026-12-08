@@ -113,15 +113,15 @@ fn vector_bytes(value: WHV_REGISTER_VALUE, output: &mut [u8]) {
         bytes.copy_from_slice(&word.to_le_bytes());
     }
 }
-fn fp_names() -> Vec<WHV_REGISTER_NAME> {
-    (WHvX64RegisterXmm0..=WHvX64RegisterXmm15)
-        .chain(WHvX64RegisterFpMmx0..=WHvX64RegisterFpMmx7)
-        .chain([
-            WHvX64RegisterFpControlStatus,
-            WHvX64RegisterXmmControlStatus,
-        ])
-        .collect()
+fn fp_names() -> [WHV_REGISTER_NAME; 26] {
+    std::array::from_fn(|i| match i {
+        0..16 => WHvX64RegisterXmm0 + i as i32,
+        16..24 => WHvX64RegisterFpMmx0 + (i - 16) as i32,
+        24 => WHvX64RegisterFpControlStatus,
+        _ => WHvX64RegisterXmmControlStatus,
+    })
 }
+
 impl Machine {
     pub(super) fn configure(&mut self) -> Result<()> {
         let names = [
@@ -191,6 +191,7 @@ impl Machine {
         self.set(&names, &values)
     }
     pub fn restore_user(&mut self, state: &X86_64UserState) -> Result<()> {
+        let _measurement = super::profile::enter("restore");
         self.mutable_checkpoint()?;
         if !checkpoint::restorable(state) {
             return Err(Error(
@@ -200,22 +201,21 @@ impl Machine {
         self.settled()?;
         let mut fp = state.fp.clone();
         fp.sanitize();
-        let mut values = Vec::with_capacity(26);
+        let mut names = Vec::with_capacity(34);
+        names.extend(fp_names());
+        let mut values = Vec::with_capacity(34);
         values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
         values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
         values.push(vector(&fp.0[..16]));
         values.push(vector(&fp.0[16..32]));
-        self.set(&fp_names(), &values)?;
-        self.set(
-            &[WHvX64RegisterFs, WHvX64RegisterGs, WHvX64RegisterCr2],
-            &[
-                segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX),
-                segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX),
-                WHV_REGISTER_VALUE {
-                    Reg64: state.fault_address,
-                },
-            ],
-        )?;
+        names.extend([WHvX64RegisterFs, WHvX64RegisterGs, WHvX64RegisterCr2]);
+        values.extend([
+            segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX),
+            segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX),
+            WHV_REGISTER_VALUE {
+                Reg64: state.fault_address,
+            },
+        ]);
         // SAFETY: repr(C) register struct is 18 initialized u64s, no padding.
         let bytes = unsafe {
             std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
@@ -232,27 +232,36 @@ impl Machine {
         ] {
             self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
         }
-        self.set(
-            &[
-                WHvX64RegisterCs,
-                WHvX64RegisterSs,
-                WHvX64RegisterRip,
-                WHvX64RegisterRsp,
-                WHvX64RegisterRflags,
-            ],
-            &[
-                segment(8, 0, 0xa09b, u32::MAX),
-                segment(16, 0, 0xc093, u32::MAX),
-                WHV_REGISTER_VALUE { Reg64: RESUME },
-                WHV_REGISTER_VALUE {
-                    Reg64: monitor::STACK_TOP,
-                },
-                WHV_REGISTER_VALUE { Reg64: 2 },
-            ],
-        )
+        names.extend([
+            WHvX64RegisterCs,
+            WHvX64RegisterSs,
+            WHvX64RegisterRip,
+            WHvX64RegisterRsp,
+            WHvX64RegisterRflags,
+        ]);
+        values.extend([
+            segment(8, 0, 0xa09b, u32::MAX),
+            segment(16, 0, 0xc093, u32::MAX),
+            WHV_REGISTER_VALUE { Reg64: RESUME },
+            WHV_REGISTER_VALUE {
+                Reg64: monitor::STACK_TOP,
+            },
+            WHV_REGISTER_VALUE { Reg64: 2 },
+        ]);
+        self.set(&names, &values)
     }
+
     pub(super) fn settled(&self) -> Result<()> {
-        let events = self.events()?;
+        // A complete snapshot already validated this stopped processor. No
+        // guest/hardware event can appear until run(), and event-register sets
+        // explicitly withdraw this proof. Cancellation alone injects no event.
+        if !self.settled_event_proof.get() {
+            Self::require_settled(self.events()?)?;
+            self.settled_event_proof.set(true);
+        }
+        Ok(())
+    }
+    fn require_settled(events: Events) -> Result<()> {
         if events.pending || events.unsupported {
             return Err(Error(
                 "pending/unsupported hardware event prevents a complete user checkpoint".into(),
@@ -261,12 +270,54 @@ impl Machine {
         Ok(())
     }
     pub fn checkpoint_user(&self) -> Result<X86_64UserState> {
+        self.checkpoint_at(false)
+    }
+    pub(super) fn checkpoint_at(&self, live_user: bool) -> Result<X86_64UserState> {
+        let _measurement = super::profile::enter("checkpoint");
         if self.stop != Stop::Mailbox {
             return Err(Error(
                 "checkpoint requires accepted syscall/exception OUT".into(),
             ));
         }
-        self.settled()?;
+        // One stopped-vCPU snapshot proves pending-event safety and captures
+        // FP/TLS/fault state together. Ordinary OUT checkpoints use mailbox
+        // GPRs; a live CPL3 interruption includes its 18 GPRs in this same get.
+        let mut names = Vec::with_capacity(51);
+        names.extend(fp_names());
+        names.extend([
+            WHvX64RegisterFs,
+            WHvX64RegisterGs,
+            WHvX64RegisterRip,
+            WHvX64RegisterCr2,
+            WHvRegisterPendingInterruption,
+            WHvRegisterPendingEvent,
+            WHvRegisterInterruptState,
+        ]);
+        if live_user {
+            names.extend([
+                WHvX64RegisterRax,
+                WHvX64RegisterRbx,
+                WHvX64RegisterRcx,
+                WHvX64RegisterRdx,
+                WHvX64RegisterRsi,
+                WHvX64RegisterRdi,
+                WHvX64RegisterRbp,
+                WHvX64RegisterRsp,
+                WHvX64RegisterR8,
+                WHvX64RegisterR9,
+                WHvX64RegisterR10,
+                WHvX64RegisterR11,
+                WHvX64RegisterR12,
+                WHvX64RegisterR13,
+                WHvX64RegisterR14,
+                WHvX64RegisterR15,
+                WHvX64RegisterRip,
+                WHvX64RegisterRflags,
+            ]);
+        }
+        let values = self.get(&names)?;
+        Self::require_settled(Self::events_from_values(&values[30..33]))?;
+        self.settled_event_proof.set(true);
         let mut state = X86_64UserState::default();
         // SAFETY: exclusive local plain-u64 output, no reference into guest RAM.
         let output = unsafe {
@@ -276,7 +327,6 @@ impl Machine {
             )
         };
         self.cpu.ram.copy(MAILBOX, output);
-        let values = self.get(&fp_names())?;
         for i in 0..16 {
             vector_bytes(values[i], &mut state.fp.0[160 + i * 16..176 + i * 16]);
         }
@@ -286,15 +336,14 @@ impl Machine {
         vector_bytes(values[24], &mut state.fp.0[..16]);
         vector_bytes(values[25], &mut state.fp.0[16..32]);
         state.fp.sanitize();
-        let tls = self.get(&[WHvX64RegisterFs, WHvX64RegisterGs])?;
         // SAFETY: requested SDK segment registers.
-        let (fs, gs) = unsafe { (tls[0].Segment, tls[1].Segment) };
+        let (fs, gs) = unsafe { (values[26].Segment, values[27].Segment) };
         state.fs_base = fs.Base;
         state.gs_base = gs.Base;
         state.fs_selector = fs.Selector;
         state.gs_selector = gs.Selector;
         let exception =
-            self.get64(WHvX64RegisterRip)? == monitor::VIRTUAL_BASE + monitor::EXCEPTION_OFFSET;
+            unsafe { values[28].Reg64 } == monitor::VIRTUAL_BASE + monitor::EXCEPTION_OFFSET;
         state.cs = if exception {
             self.cpu.ram.word(MAILBOX + 0x90) as u16
         } else {
@@ -316,7 +365,13 @@ impl Machine {
         } else {
             0
         };
-        state.fault_address = self.get64(WHvX64RegisterCr2)?;
+        state.fault_address = unsafe { values[29].Reg64 };
+        if live_user {
+            let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[33 + i].Reg64 });
+            // repr(C), exactly the original eighteen mailbox-order u64 fields.
+            state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
+            state.orig_rax = u64::MAX;
+        }
         Ok(state)
     }
 }

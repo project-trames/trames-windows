@@ -5,6 +5,7 @@ use super::writes::Writes;
 use super::{AddressSpace as Root, Event, Machine, Partition as Vm};
 use crate::{Error, Result};
 const PAGE: usize = 4096;
+const RANGE: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Weak},
@@ -12,13 +13,22 @@ use std::{
 };
 use trames_engine::{CpuFault, SliceOutcome};
 use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
-use trames_kernel::signal::x86_64::{Exception, classify_exception};
+use trames_kernel::signal::x86_64::{classify_exception, Exception};
 use trames_memory::{
-    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, MemoryError, parallel::View,
+    parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareRange, HardwareStorage,
+    HardwareWait, MemoryError,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
+struct NativeRange {
+    owner: Weak<dyn HardwareRange>,
+    version: Option<u64>,
+}
+struct CachedChunk {
+    pages: usize,
+    version: Option<u64>,
+}
 struct Page {
     owner: Weak<dyn HardwareStorage>,
     info: HardwarePageInfo,
@@ -29,6 +39,8 @@ const CACHED_PAGES: usize = 131072;
 struct AddressSpace {
     root: Root,
     pages: BTreeMap<u64, Page>,
+    chunks: BTreeMap<u64, CachedChunk>,
+    ranges: BTreeMap<u64, NativeRange>,
     writes: Writes,
     version: Option<(u64, u64)>,
     used: u64,
@@ -42,6 +54,8 @@ pub(crate) struct Executor {
     budget: Option<(Instant, Deadline)>,
     deadline: Option<Instant>,
     pages: BTreeMap<u64, Page>,
+    chunks: BTreeMap<u64, CachedChunk>,
+    ranges: BTreeMap<u64, NativeRange>,
     writes: Writes,
     memory_id: u64,
     spaces: BTreeMap<u64, AddressSpace>,
@@ -50,6 +64,8 @@ pub(crate) struct Executor {
     shadow_faults: usize,
     #[cfg(test)]
     write_frame_queries: usize,
+    #[cfg(test)]
+    mapping_inspections: usize,
     version: Option<(u64, u64)>,
     wait: Option<Arc<HardwareWait>>,
 }
@@ -68,6 +84,8 @@ impl Executor {
             budget: None,
             deadline: None,
             pages: BTreeMap::new(),
+            chunks: BTreeMap::new(),
+            ranges: BTreeMap::new(),
             writes: Writes::default(),
             memory_id: 0,
             spaces: BTreeMap::new(),
@@ -76,6 +94,8 @@ impl Executor {
             shadow_faults: 0,
             #[cfg(test)]
             write_frame_queries: 0,
+            #[cfg(test)]
+            mapping_inspections: 0,
             version: None,
             wait: None,
         })
@@ -108,6 +128,13 @@ impl Executor {
             .filter(|p| p.owner.strong_count() != 0)
             .count()
             * PAGE
+            + self
+                .ranges
+                .values()
+                .chain(self.spaces.values().flat_map(|space| space.ranges.values()))
+                .filter(|range| range.owner.strong_count() != 0)
+                .count()
+                * RANGE as usize
     }
     pub fn slot_count(&self) -> usize {
         self.vm.slot_count()
@@ -127,15 +154,19 @@ impl Executor {
         }
     }
     fn synchronize(&mut self, memory: &View) -> std::result::Result<(), Fault> {
+        let _measurement = super::profile::enter("synchronize");
         let id = memory.instruction_identity().0;
         let version = memory.hardware_view_version();
         if self.memory_id != id {
+            let _measurement = super::profile::enter("switch");
             if self.memory_id != 0 {
                 let next = match self.spaces.remove(&id) {
                     Some(space) => space,
                     None => AddressSpace {
                         root: self.machine.new_address_space().map_err(Self::host)?,
                         pages: BTreeMap::new(),
+                        chunks: BTreeMap::new(),
+                        ranges: BTreeMap::new(),
                         writes: Writes::default(),
                         version: None,
                         used: 0,
@@ -149,6 +180,8 @@ impl Executor {
                 let old = AddressSpace {
                     root,
                     pages: std::mem::replace(&mut self.pages, next.pages),
+                    chunks: std::mem::replace(&mut self.chunks, next.chunks),
+                    ranges: std::mem::replace(&mut self.ranges, next.ranges),
                     writes: std::mem::replace(&mut self.writes, next.writes),
                     version: std::mem::replace(&mut self.version, next.version),
                     used: self.clock,
@@ -160,10 +193,13 @@ impl Executor {
             // Unchanged cached roots keep their canonical bindings and version.
             while self.spaces.len() + 1 > CACHED_SPACES
                 || self.pages.len()
+                    + self.ranges.len() * (RANGE as usize / PAGE)
                     + self
                         .spaces
                         .values()
-                        .map(|space| space.pages.len())
+                        .map(|space| {
+                            space.pages.len() + space.ranges.len() * (RANGE as usize / PAGE)
+                        })
                         .sum::<usize>()
                     > CACHED_PAGES
             {
@@ -171,8 +207,29 @@ impl Executor {
                 else {
                     break;
                 };
+                let _measurement = super::profile::enter("evict");
                 let old = self.spaces.remove(&oldest).unwrap();
                 self.machine.retire_address_space(old.root);
+            }
+        }
+        // The same Runtime chunk/COW stamps used by the ARM backends retire
+        // bulk leaves before any partial mapping edit can reenter hardware.
+        if self.version.map(|v| v.0) != Some(version.0) || !memory.hardware_ranges_enabled() {
+            let retired: Vec<_> = self
+                .ranges
+                .iter()
+                .filter_map(|(&base, range)| {
+                    (!memory.hardware_ranges_enabled()
+                        || range.owner.strong_count() == 0
+                        || range.version != memory.hardware_mapping_chunk_version(base))
+                    .then_some(base)
+                })
+                .collect();
+            for base in retired {
+                self.machine
+                    .map_range(base, None, RANGE)
+                    .map_err(Self::host)?;
+                self.ranges.remove(&base);
             }
         }
         let mut refresh_writes = std::collections::BTreeSet::new();
@@ -182,19 +239,42 @@ impl Executor {
             refresh_writes.extend(self.writes.bindings.keys().copied());
         }
         if self.version.map(|v| v.0) != Some(version.0) {
-            let addresses: Vec<_> = if let Some(ranges) = self
+            let (addresses, chunks): (Vec<_>, Vec<_>) = if let Some(ranges) = self
                 .version
                 .and_then(|v| memory.hardware_mapping_ranges(v.0))
             {
                 let mut selected = std::collections::BTreeSet::new();
+                let mut chunks = std::collections::BTreeSet::new();
                 for range in ranges {
                     selected.extend(self.pages.range(range.start..range.end).map(|(&va, _)| va));
+                    let first = range.start / RANGE;
+                    let last = (range.end - 1) / RANGE;
+                    chunks.extend(self.chunks.range(first..=last).map(|(&key, _)| key));
                 }
-                selected.into_iter().collect()
+                (selected.into_iter().collect(), chunks.into_iter().collect())
             } else {
-                self.pages.keys().copied().collect()
+                // A parked/migrated worker can miss the bounded journal. Its
+                // persistent chunk stamps still avoid a whole-mm leaf scan.
+                let chunks: Vec<_> = self
+                    .chunks
+                    .iter()
+                    .filter_map(|(&key, chunk)| {
+                        (chunk.version != memory.hardware_mapping_chunk_version(key * RANGE))
+                            .then_some(key)
+                    })
+                    .collect();
+                let mut addresses = Vec::new();
+                for &key in &chunks {
+                    let base = key * RANGE;
+                    addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
+                }
+                (addresses, chunks)
             };
             for va in addresses {
+                #[cfg(test)]
+                {
+                    self.mapping_inspections += 1;
+                }
                 let page = &self.pages[&va];
                 if let Some((owner, info)) = page
                     .owner
@@ -203,7 +283,9 @@ impl Executor {
                     .zip(memory.hardware_page_info(va).ok())
                 {
                     if info == page.info {
-                        refresh_writes.insert(va);
+                        if info.writable {
+                            refresh_writes.insert(va);
+                        }
                         continue;
                     }
                     // Mapping-only changes can keep the original canonical
@@ -220,25 +302,38 @@ impl Executor {
                                 .publish_code(owner.physical_address(), owner.pointer())
                                 .map_err(Self::host)?;
                         }
-                        self.machine
-                            .map(
-                                va,
-                                Some((
-                                    owner.physical_address(),
-                                    info.writable,
-                                    info.permissions.execute,
-                                )),
-                            )
-                            .map_err(Self::host)?;
-                        refresh_writes.insert(va);
+                        if (info.writable, info.permissions.execute)
+                            != (page.info.writable, page.info.permissions.execute)
+                        {
+                            self.machine
+                                .map(
+                                    va,
+                                    Some((
+                                        owner.physical_address(),
+                                        info.writable,
+                                        info.permissions.execute,
+                                    )),
+                                )
+                                .map_err(Self::host)?;
+                        }
+                        if info.writable {
+                            refresh_writes.insert(va);
+                        } else {
+                            refresh_writes.remove(&va);
+                            self.writes.replace(va, None);
+                        }
                         self.pages.get_mut(&va).unwrap().info = info;
                         continue;
                     }
                 }
                 self.machine.map(va, None).map_err(Self::host)?;
-                self.pages.remove(&va);
+                self.remove_page(va);
                 refresh_writes.remove(&va);
-                self.writes.replace(va, None);
+            }
+            for key in chunks {
+                if let Some(chunk) = self.chunks.get_mut(&key) {
+                    chunk.version = memory.hardware_mapping_chunk_version(key * RANGE);
+                }
             }
         }
         for va in refresh_writes {
@@ -266,6 +361,7 @@ impl Executor {
         access: Access,
         state: &X86_64UserState,
     ) -> std::result::Result<(), Fault> {
+        let _measurement = super::profile::enter("admission");
         #[cfg(test)]
         {
             self.shadow_faults += 1;
@@ -278,24 +374,54 @@ impl Executor {
             // Keep 4KiB PTEs and exact page byte gates after native GPA admission.
             unsafe { memory.export_hardware_range(va, || vm.range()) }
                 .map_err(|error| Self::memory(state, error))?;
+            // export_range may return an older extent after a fork. The
+            // separate Runtime proof also checks COW and uniform private RW.
+            if let Some(range) = memory.hardware_block_range(va) {
+                let base = va & !(RANGE - 1);
+                self.machine
+                    .map_range(base, Some(range.physical_address()), RANGE)
+                    .map_err(Self::host)?;
+                let sparse: Vec<_> = self
+                    .pages
+                    .range(base..base + RANGE)
+                    .map(|(&address, _)| address)
+                    .collect();
+                for address in sparse {
+                    self.remove_page(address);
+                }
+                self.ranges.insert(
+                    base,
+                    NativeRange {
+                        owner: Arc::downgrade(&range),
+                        version: memory.hardware_mapping_chunk_version(base),
+                    },
+                );
+                memory.mark_hardware_private_writes();
+                return Ok(());
+            }
         }
         memory
             .check(address, 1, access)
             .map_err(|error| Self::memory(state, error))?;
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
+        let created = std::cell::Cell::new(false);
         let (owner, info) = unsafe {
             memory.export_hardware_page_with_mapping(
                 va,
                 access,
                 |bytes| {
+                    created.set(true);
                     if memory.hardware_ranges_enabled() {
                         vm.dense_page(bytes)
                     } else {
                         vm.page(bytes)
                     }
                 },
-                |mapping| vm.import(mapping),
+                |mapping| {
+                    created.set(true);
+                    vm.import(mapping)
+                },
             )
         }
         .map_err(|error| Self::memory(state, error))?;
@@ -321,8 +447,53 @@ impl Executor {
                 "amd64 fault on an already current hardware mapping",
             ));
         }
+        self.install_page(memory, va, &owner, info, state)?;
+        if !created.get() && !info.permissions.write {
+            // Reuse only already resident/exported canonical bytes, as HVF
+            // does for a migrated task. Limit this to read-only leaves so
+            // unused writable bindings cannot expand publication work.
+            // No source load, quota charge, byte
+            // borrow or speculative COW is permitted for these neighbors.
+            const WINDOW: u64 = 64 * 1024;
+            let start = va & !(WINDOW - 1);
+            for address in (start..start + WINDOW).step_by(PAGE) {
+                if self.pages.contains_key(&address)
+                    || self.ranges.contains_key(&(address & !(RANGE - 1)))
+                {
+                    continue;
+                }
+                if let Some((owner, info)) = memory.retained_hardware_page(address) {
+                    if info.permissions.read && !info.permissions.write && owner.is_live() {
+                        self.install_page(memory, address, &owner, info, state)?;
+                        let _measurement = super::profile::enter("neighbor");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn remove_page(&mut self, va: u64) {
+        if self.pages.remove(&va).is_some() {
+            let key = va / RANGE;
+            let chunk = self.chunks.get_mut(&key).expect("cached page chunk");
+            chunk.pages -= 1;
+            if chunk.pages == 0 {
+                self.chunks.remove(&key);
+            }
+            self.writes.replace(va, None);
+        }
+    }
+    fn install_page(
+        &mut self,
+        memory: &View,
+        va: u64,
+        owner: &Arc<dyn HardwareStorage>,
+        info: HardwarePageInfo,
+        state: &X86_64UserState,
+    ) -> std::result::Result<(), Fault> {
         if info.permissions.execute {
-            vm.publish_code(owner.physical_address(), owner.pointer())
+            self.vm
+                .publish_code(owner.physical_address(), owner.pointer())
                 .map_err(Self::host)?;
         }
         #[cfg(test)]
@@ -345,13 +516,23 @@ impl Executor {
             )
             .map_err(Self::host)?;
         self.writes.replace(va, write);
-        self.pages.insert(
+        let old = self.pages.insert(
             va,
             Page {
-                owner: Arc::downgrade(&owner),
+                owner: Arc::downgrade(owner),
                 info,
             },
         );
+        if old.is_none() {
+            self.chunks
+                .entry(va / RANGE)
+                .or_insert_with(|| CachedChunk {
+                    pages: 0,
+                    version: memory.hardware_mapping_chunk_version(va),
+                })
+                .pages += 1;
+        }
+        // One leaf installation cannot acknowledge changes to other leaves.
         Ok(())
     }
     fn finish_save(&mut self) -> Result<u8> {
@@ -659,6 +840,7 @@ impl Executor {
 }
 impl Drop for Executor {
     fn drop(&mut self) {
+        super::profile::flush();
         self.finish_assignment();
         self.interrupt.retire();
     }

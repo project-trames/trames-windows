@@ -1,0 +1,56 @@
+{
+  "mode": "webgl",
+  "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=404973a193e04c3581a05db51e46ea53",
+  "automation": false,
+  "wall_start": 1796728758.602844,
+  "whpx_profile": false,
+  "first_window_seconds": 14.563,
+  "first_pass_title_seconds": 22.835,
+  "webgl": {
+    "glError": 0,
+    "passed": true,
+    "pixel": [
+      255,
+      127,
+      0,
+      255
+    ],
+    "frames": 12,
+    "contextLost": false,
+    "version": "WebGL 2.0",
+    "renderer": "GeForce GTX 980, or similar"
+  },
+  "windows": [
+    {
+      "hwnd": 2368380,
+      "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} \u2014 Mozilla Firefox",
+      "visible": true,
+      "children": [
+        2165946,
+        5317802,
+        8265560,
+        1254328
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-memory-fix-20261208\\firefox-shared-cache-initial-gpu-210cba.bgra",
+      "metadata": {
+        "device": "NVIDIA GeForce RTX 4070 SUPER",
+        "device_type": 2,
+        "frame": 41,
+        "gpu_planes": 1,
+        "height": 1384,
+        "surfaces": 2,
+        "vendor": 4318,
+        "width": 2024
+      }
+    }
+  ],
+  "ready_seconds": 24.842,
+  "exit": 0,
+  "closed": true,
+  "seconds": 38.03,
+  "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n[Parent 7, Main Thread] WARNING: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n: 'glib warning', file /home/buildozer/aports/community/firefox/src/firefox-142.0/toolkit/xre/nsSigHandlers.cpp:201\n\n** (firefox:7): WARNING **: 11:19:29.546: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n\n"
+}

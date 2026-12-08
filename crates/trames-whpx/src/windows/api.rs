@@ -63,12 +63,19 @@ impl Drop for Module {
 }
 
 macro_rules! api {
-    ($($field:ident: $export:literal ($($arg:ty),*) ),* $(,)?) => {
+    ($($field:ident: $export:literal ($($name:ident: $arg:ty),*) ),* $(,)?) => {
         pub(super) struct Api {
             $(pub $field: unsafe extern "system" fn($($arg),*) -> HRESULT,)*
             _module: Module,
         }
         impl Api {
+            $(
+                pub unsafe fn $field(&self, $($name: $arg),*) -> HRESULT {
+                    let _measurement = super::profile::enter(stringify!($field));
+                    // SAFETY: forwards the caller's original SDK pointer/handle contract.
+                    unsafe { (self.$field)($($name),*) }
+                }
+            )*
             pub fn load() -> Result<Self> {
                 let name: Vec<u16> = "WinHvPlatform.dll\0".encode_utf16().collect();
                 // SAFETY: terminated UTF-16 name, system directory only.
@@ -92,19 +99,19 @@ macro_rules! api {
     };
 }
 api! {
-    capability: "WHvGetCapability" (WHV_CAPABILITY_CODE, *mut c_void, u32, *mut u32),
-    create: "WHvCreatePartition" (*mut WHV_PARTITION_HANDLE),
-    delete: "WHvDeletePartition" (WHV_PARTITION_HANDLE),
-    property: "WHvSetPartitionProperty" (WHV_PARTITION_HANDLE, WHV_PARTITION_PROPERTY_CODE, *const c_void, u32),
-    setup: "WHvSetupPartition" (WHV_PARTITION_HANDLE),
-    create_cpu: "WHvCreateVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
-    delete_cpu: "WHvDeleteVirtualProcessor" (WHV_PARTITION_HANDLE, u32),
-    map: "WHvMapGpaRange" (WHV_PARTITION_HANDLE, *const c_void, u64, u64, WHV_MAP_GPA_RANGE_FLAGS),
-    unmap: "WHvUnmapGpaRange" (WHV_PARTITION_HANDLE, u64, u64),
-    set: "WHvSetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *const RegisterValue),
-    get: "WHvGetVirtualProcessorRegisters" (WHV_PARTITION_HANDLE, u32, *const WHV_REGISTER_NAME, u32, *mut RegisterValue),
-    run: "WHvRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, *mut c_void, u32),
-    cancel: "WHvCancelRunVirtualProcessor" (WHV_PARTITION_HANDLE, u32, u32),
+    capability: "WHvGetCapability" (arg0: WHV_CAPABILITY_CODE, arg1: *mut c_void, arg2: u32, arg3: *mut u32),
+    create: "WHvCreatePartition" (arg0: *mut WHV_PARTITION_HANDLE),
+    delete: "WHvDeletePartition" (arg0: WHV_PARTITION_HANDLE),
+    property: "WHvSetPartitionProperty" (arg0: WHV_PARTITION_HANDLE, arg1: WHV_PARTITION_PROPERTY_CODE, arg2: *const c_void, arg3: u32),
+    setup: "WHvSetupPartition" (arg0: WHV_PARTITION_HANDLE),
+    create_cpu: "WHvCreateVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: u32),
+    delete_cpu: "WHvDeleteVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32),
+    map: "WHvMapGpaRange" (arg0: WHV_PARTITION_HANDLE, arg1: *const c_void, arg2: u64, arg3: u64, arg4: WHV_MAP_GPA_RANGE_FLAGS),
+    unmap: "WHvUnmapGpaRange" (arg0: WHV_PARTITION_HANDLE, arg1: u64, arg2: u64),
+    set: "WHvSetVirtualProcessorRegisters" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: *const WHV_REGISTER_NAME, arg3: u32, arg4: *const RegisterValue),
+    get: "WHvGetVirtualProcessorRegisters" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: *const WHV_REGISTER_NAME, arg3: u32, arg4: *mut RegisterValue),
+    run: "WHvRunVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: *mut c_void, arg3: u32),
+    cancel: "WHvCancelRunVirtualProcessor" (arg0: WHV_PARTITION_HANDLE, arg1: u32, arg2: u32),
 }
 impl Api {
     pub fn require_hypervisor(&self) -> Result<()> {
@@ -113,7 +120,7 @@ impl Api {
         // SAFETY: initialized BOOL output and exact SDK size.
         check(
             unsafe {
-                (self.capability)(
+                self.capability(
                     WHvCapabilityCodeHypervisorPresent,
                     (&raw mut present).cast(),
                     size_of::<i32>() as u32,

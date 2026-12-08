@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Opt-in cumulative WHP call timings. No sampler, worker, or guest-byte access.
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        OnceLock,
+    },
+    time::Instant,
+};
+const OPERATIONS: [&str; 22] = [
+    "capability",
+    "create",
+    "delete",
+    "property",
+    "setup",
+    "create_cpu",
+    "delete_cpu",
+    "map",
+    "unmap",
+    "set",
+    "get",
+    "run",
+    "cancel",
+    "synchronize",
+    "admission",
+    "publish",
+    "restore",
+    "checkpoint",
+    "switch",
+    "evict",
+    "neighbor",
+    "other",
+];
+#[derive(Default)]
+struct Counter {
+    calls: AtomicU64,
+    ns: AtomicU64,
+}
+struct Profile {
+    path: PathBuf,
+    start: Instant,
+    next_ns: AtomicU64,
+    reporting: AtomicBool,
+    counters: [Counter; 22],
+    syscalls: [AtomicU64; 512],
+}
+static PROFILE: OnceLock<Option<Profile>> = OnceLock::new();
+pub(super) struct Measurement {
+    profile: &'static Profile,
+    operation: usize,
+    start: Instant,
+}
+impl Drop for Measurement {
+    fn drop(&mut self) {
+        let counter = &self.profile.counters[self.operation];
+        counter.calls.fetch_add(1, Relaxed);
+        counter
+            .ns
+            .fetch_add(self.start.elapsed().as_nanos() as u64, Relaxed);
+        self.profile.report(false);
+    }
+}
+pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
+    let profile = PROFILE
+        .get_or_init(|| {
+            let path = std::env::var_os("TRAMES_WHPX_PROFILE").filter(|p| !p.is_empty())?;
+            Some(Profile {
+                path: path.into(),
+                start: Instant::now(),
+                next_ns: AtomicU64::new(1_000_000_000),
+                reporting: AtomicBool::new(false),
+                counters: std::array::from_fn(|_| Counter::default()),
+                syscalls: std::array::from_fn(|_| AtomicU64::new(0)),
+            })
+        })
+        .as_ref()?;
+    let operation = OPERATIONS
+        .iter()
+        .position(|name| *name == operation)
+        .unwrap_or(OPERATIONS.len() - 1);
+    Some(Measurement {
+        profile,
+        operation,
+        start: Instant::now(),
+    })
+}
+pub(super) fn syscall(number: u64) {
+    if let Some(Some(profile)) = PROFILE.get() {
+        let slot = usize::try_from(number)
+            .ok()
+            .filter(|n| *n < 511)
+            .unwrap_or(511);
+        profile.syscalls[slot].fetch_add(1, Relaxed);
+    }
+}
+pub(super) fn flush() {
+    if let Some(Some(profile)) = PROFILE.get() {
+        profile.report(true);
+    }
+}
+impl Profile {
+    fn report(&self, force: bool) {
+        let elapsed = self.start.elapsed().as_nanos() as u64;
+        if !force && elapsed < self.next_ns.load(Relaxed) {
+            return;
+        }
+        // Diagnostic writers never wait for each other. There is no lock or
+        // atomic read-modify-write in the ordinary, disabled execution path.
+        if self.reporting.swap(true, Relaxed) {
+            return;
+        }
+        self.next_ns
+            .store(elapsed.saturating_add(1_000_000_000), Relaxed);
+        let mut line = format!(
+            "{{\"pid\":{},\"elapsed_ns\":{elapsed},\"calls\":{{",
+            std::process::id()
+        );
+        for (i, (name, counter)) in OPERATIONS.iter().zip(&self.counters).enumerate() {
+            if i != 0 {
+                line.push(',');
+            }
+            line.push_str(&format!(
+                "\"{name}\":{{\"count\":{},\"ns\":{}}}",
+                counter.calls.load(Relaxed),
+                counter.ns.load(Relaxed)
+            ));
+        }
+        line.push_str("},\"syscalls\":{");
+        let mut separator = "";
+        for (number, counter) in self.syscalls.iter().enumerate() {
+            let count = counter.load(Relaxed);
+            if count != 0 {
+                line.push_str(&format!("{separator}\"{number}\":{count}"));
+                separator = ",";
+            }
+        }
+        line.push_str("}}\n");
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
+        self.reporting.store(false, Relaxed);
+    }
+}

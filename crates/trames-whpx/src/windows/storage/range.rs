@@ -20,6 +20,7 @@ pub(super) struct Range {
     gpa: u64,
     gates: Mutex<Gates>,
     mapped: bool,
+    accounted_slots: usize,
 }
 // SAFETY: VirtualAlloc retains initialized, stable private bytes. Exact native
 // GPA withdrawal completes before a host borrow; no Rust slice spans execution.
@@ -29,7 +30,7 @@ impl Range {
     fn map(&self, offset: usize, len: usize) -> Result<()> {
         check(
             unsafe {
-                (self.partition.api.map)(
+                self.partition.api.map(
                     self.partition.handle,
                     (self.pointer + offset) as *const _,
                     self.gpa + offset as u64,
@@ -43,7 +44,7 @@ impl Range {
     fn unmap(&self, offset: usize, len: usize) {
         assert!(
             unsafe {
-                (self.partition.api.unmap)(
+                self.partition.api.unmap(
                     self.partition.handle,
                     self.gpa + offset as u64,
                     len as u64,
@@ -203,11 +204,13 @@ impl Drop for Range {
     fn drop(&mut self) {
         let ok = !self.mapped
             || unsafe {
-                (self.partition.api.unmap)(self.partition.handle, self.gpa, LENGTH as u64)
+                self.partition
+                    .api
+                    .unmap(self.partition.handle, self.gpa, LENGTH as u64)
             } >= 0;
         let mut addresses = self.partition.storage.addresses.lock().unwrap();
         addresses.ranges.remove(&self.gpa);
-        addresses.live -= LENGTH / PAGE;
+        addresses.live -= self.accounted_slots;
         if ok {
             addresses.free_ranges.push(self.gpa);
         }
@@ -220,11 +223,22 @@ impl Drop for Range {
 }
 impl Range {
     pub(super) fn new(partition: &Arc<Partition>) -> std::result::Result<Arc<Self>, MemoryError> {
+        Self::allocate(partition, true)
+    }
+    pub(super) fn reserved(
+        partition: &Arc<Partition>,
+    ) -> std::result::Result<Arc<Self>, MemoryError> {
+        Self::allocate(partition, false)
+    }
+    fn allocate(
+        partition: &Arc<Partition>,
+        committed: bool,
+    ) -> std::result::Result<Arc<Self>, MemoryError> {
         let pointer = unsafe {
             VirtualAlloc(
                 std::ptr::null(),
                 LENGTH,
-                MEM_RESERVE | MEM_COMMIT,
+                MEM_RESERVE | if committed { MEM_COMMIT } else { 0 },
                 PAGE_READWRITE,
             )
         };
@@ -251,10 +265,12 @@ impl Range {
             gpa,
             gates: Default::default(),
             mapped: false,
+            accounted_slots: if committed { LENGTH / PAGE } else { 0 },
         });
-        // Publish only once all native pages exist. User page-table leaves
-        // still require Runtime's retained canonical page/range admission.
-        partition.storage.addresses.lock().unwrap().live += LENGTH / PAGE;
+        // WHP retains a source VA range, including reserved/uncommitted pages.
+        // A reserved arena commits only exact Storage slots after Runtime's
+        // admission. No user PTE can name the other uncommitted GPA slots.
+        partition.storage.addresses.lock().unwrap().live += range.accounted_slots;
         if range.map(0, LENGTH).is_err() {
             return Err(MemoryError::BackingIo(12));
         }

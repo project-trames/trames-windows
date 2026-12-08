@@ -108,11 +108,25 @@ Apple/Linux 构建检查不能代替 WHPX 真机验收。项目按 GPL-3.0-or-la
 原生契约参见 Microsoft [WHP 文档](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/hypervisor-platform)。
 
 
-WHPX 私有 RAM 以 1 MiB 区域预留宿主地址，仍逐 4 KiB 提交、计费和处理字节借用。
+WHPX 私有 RAM 以 2 MiB 区域预留并一次登记宿主地址；精确预算路径仍逐 4 KiB
+提交、计费和处理字节借用，未使用槽不提交物理页。
 最多 63 个已无人持有的私有页可等待下一批相邻 GPA 解除映射；解除成功后才释放宿主
 内存并复用 GPA。文件/GPU 导入映射即时释放，避免小页延迟保留整个驱动分配。
 共享 Runtime 在原有匿名页分片锁外按 guest 地址释放回收对象，保留 View 与 COW 的
 生命周期规则。
+
+统一私有 RW 匿名范围通过 Runtime 准入后，批量建立 4 KiB 影子叶映射。迁移到另一
+worker 时，只补充 64 KiB 范围内已驻留且已导出的只读相邻页面；不加载或计费未访问页面。持久的
+2 MiB chunk 版本用于日志过期后的增量复查；只读页不收集写入令牌，未变的 PTE 权限不重复写入。
+COW、权限修改与宿主逐页字节门保持原有责任。
+普通 syscall 的寄存器传输合并为 1 次 Get / 2 次 Set，保留完整 FP/TLS 与 pending-event 校验。停止区间内复用已完成的事件校验；运行或修改事件寄存器时失效。
+
+需要诊断 WHPX 时，可在**启动尚未运行的 dev 环境之前**设置宿主环境变量
+`TRAMES_WHPX_PROFILE` 为已有目录下的绝对 JSONL 文件路径。默认关闭；启用时原有调用线程
+每秒追加累计 API / 内存准入 / 映射同步计时及原始 syscall 编号频次，worker 退出时补记，不创建采样线程。
+记录包含 PID 和进程内耗时；多 worker 的耗时可重叠，阶段计时包含其内部 API，不能相加
+作为墙钟时间。syscall 的 511 桶包含更大或无效编号。测量启动性能时关闭该变量，
+环境已运行时设置不会改变其采样状态。
 
 `tests/windows_gvisor.py` 默认使用 4 GiB，以容纳原始超过 2 GiB 的 readv vector。
 Windows 的 readv 大缓冲区和 5,000 次 fork/reap 竞态分别保留 600 秒、60 秒等待时限，

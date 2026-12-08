@@ -63,10 +63,13 @@ impl Storage {
             Backing::Imported(mapping) => mapping.pointer() as usize,
         };
         let dense = match &backing {
-            Backing::Dense(page) => Some((page.gpa(), page.premapped)),
+            Backing::Private(page) | Backing::Dense(page) => Some((page.gpa(), page.premapped)),
             _ => None,
         };
         let gpa = if let Some((gpa, _)) = dense {
+            if matches!(&backing, Backing::Private(_)) {
+                partition.storage.addresses.lock().unwrap().live += 1;
+            }
             gpa
         } else {
             let mut addresses = partition.storage.addresses.lock().unwrap();
@@ -117,7 +120,7 @@ impl Storage {
             | if writable { WHvMapGpaRangeFlagWrite } else { 0 };
         check(
             unsafe {
-                (self.partition.api.map)(
+                self.partition.api.map(
                     self.partition.handle,
                     self.pointer as *const _,
                     self.gpa,
@@ -132,8 +135,11 @@ impl Storage {
         let mut hosts = self.hosts.lock().unwrap();
         if hosts.count == 0 {
             assert!(
-                unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
-                    >= 0,
+                unsafe {
+                    self.partition
+                        .api
+                        .unmap(self.partition.handle, self.gpa, PAGE as u64)
+                } >= 0,
                 "cannot revoke WHPX byte access"
             );
         }
@@ -173,11 +179,15 @@ impl Drop for Storage {
         let backing = unsafe { ManuallyDrop::take(&mut self.backing) };
         let mapped = self.mapped && !self.retired.load(std::sync::atomic::Ordering::Relaxed);
         let dense = matches!(&backing, Backing::Dense(_));
+        let arena_owned = matches!(&backing, Backing::Private(_) | Backing::Dense(_));
         let batch = mapped && matches!(&backing, Backing::Private(_) | Backing::Dense(_));
         if mapped
             && !batch
-            && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
-                < 0
+            && unsafe {
+                self.partition
+                    .api
+                    .unmap(self.partition.handle, self.gpa, PAGE as u64)
+            } < 0
         {
             std::mem::forget(backing);
             return;
@@ -196,7 +206,7 @@ impl Drop for Storage {
                 // partition destruction. Never free/reuse GPA/backing early.
                 (addresses.retired.len() >= 64).then(|| std::mem::take(&mut addresses.retired))
             } else {
-                if !dense {
+                if !arena_owned {
                     addresses.free.push(self.gpa);
                 }
                 drop(addresses);
@@ -212,7 +222,6 @@ impl Drop for Storage {
 impl Partition {
     fn retire_pages(&self, retired: BTreeMap<u64, Backing>) {
         let mut pages = retired.into_iter().peekable();
-        let mut free = Vec::new();
         while let Some(first) = pages.next() {
             let base = first.0;
             let mut run = vec![first];
@@ -224,13 +233,11 @@ impl Partition {
             }
             // The SDK permits one range to revoke adjacent mappings. Byte
             // gates still revoke/restore one live page; only dead owners batch.
-            let ok = unsafe { (self.api.unmap)(self.handle, base, (run.len() * PAGE) as u64) } >= 0;
+            let ok = unsafe { self.api.unmap(self.handle, base, (run.len() * PAGE) as u64) } >= 0;
             for (gpa, backing) in run {
                 if ok {
-                    if matches!(&backing, Backing::Private(_)) {
-                        free.push(gpa);
-                    }
-                    // Dense page GPAs belong to their retained arena.
+                    let _ = gpa;
+                    // All private page GPAs belong to their retained arena.
                     // Never hold allocation/cache locks during owner teardown.
                     drop(backing);
                 } else {
@@ -240,7 +247,6 @@ impl Partition {
                 }
             }
         }
-        self.storage.addresses.lock().unwrap().free.extend(free);
     }
 }
 // SAFETY: each export retains its exact original pointer and the shared native
@@ -308,7 +314,7 @@ impl Partition {
         self: &Arc<Self>,
         bytes: Option<&[u8]>,
     ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
-        let page = self.storage.private.allocate()?;
+        let page = self.storage.private.allocate(self)?;
         let pointer = page.pointer();
         if let Some(bytes) = bytes {
             assert_eq!(bytes.len(), PAGE);
@@ -595,6 +601,68 @@ mod tests {
             reused,
             "retired slots should be reusable within their original arena"
         );
+        drop(survivors);
+        drop(replacements);
+    }
+    #[test]
+    fn registered_private_slots_commit_only_owned_pages_and_reuse_zeroes() {
+        use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION};
+        let vm = Partition::shared().unwrap();
+        let allocator = private::Allocator::default();
+        let allocate = || {
+            let slot = allocator.allocate(&vm).unwrap();
+            Storage::new(&vm, Backing::Private(slot)).unwrap()
+        };
+        let mut pages: Vec<_> = (0..128).map(|_| allocate()).collect();
+        let base = pages[0].gpa;
+        assert!(base.is_multiple_of(trames_memory::HARDWARE_MAPPING_CHUNK_SIZE));
+        for (i, page) in pages.iter().enumerate() {
+            assert_eq!(page.gpa, base + (i * PAGE) as u64);
+            assert_eq!(page.pointer, pages[0].pointer + i * PAGE);
+        }
+        let mut state = MEMORY_BASIC_INFORMATION::default();
+        assert_ne!(
+            unsafe {
+                VirtualQuery(
+                    (pages[0].pointer + 128 * PAGE) as _,
+                    &mut state,
+                    std::mem::size_of_val(&state),
+                )
+            },
+            0
+        );
+        assert_eq!(
+            state.State, MEM_RESERVE,
+            "GPA registration must not commit unused quota slots"
+        );
+        pages[0].begin();
+        pages[1].begin();
+        let a = vm.wait_for_lease(pages[0].gpa).unwrap().0.unwrap();
+        let b = vm.wait_for_lease(pages[1].gpa).unwrap().0.unwrap();
+        pages[0].end();
+        assert!(a.ready());
+        assert!(!b.ready());
+        pages[1].end();
+        assert!(b.ready());
+        let old: BTreeSet<_> = pages[..64].iter().map(|p| p.gpa).collect();
+        for page in &pages[..64] {
+            page.begin();
+            unsafe {
+                page.pointer().cast::<u64>().write(713);
+            }
+            page.end();
+        }
+        let survivors = pages.split_off(64);
+        drop(pages);
+        let replacements: Vec<_> = (0..128).map(|_| allocate()).collect();
+        let mut reused = false;
+        for page in &replacements {
+            reused |= old.contains(&page.gpa);
+            page.begin();
+            assert_eq!(unsafe { page.pointer().cast::<u64>().read() }, 0);
+            page.end();
+        }
+        assert!(reused);
         drop(survivors);
         drop(replacements);
     }

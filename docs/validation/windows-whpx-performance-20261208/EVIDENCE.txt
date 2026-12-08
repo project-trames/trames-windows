@@ -1,0 +1,24 @@
+Evidence layout / 2026-12-08
+
+results/accepted-whpx-tests.log (34 passed, 1 ignored) and accepted-deadline.log
+(the ignored native timing diagnostic run independently) cover the accepted source.
+results/candidate-source.json records normalized LF SHA256s of that exact source.
+
+Stage names are historical: register-final-tests is an earlier 2-get candidate;
+accepted-whpx-tests contains the final 1-get/2-set result. firefox-final is the
+pre-shared-cache ordinary candidate; firefox-shared-cache is the accepted ordinary
+Firefox pair. *-profile and *-etw runs are diagnostics, not ordinary performance
+measurements. Their nested CPU/phase timings cannot be added as wall time.
+
+register-baseline.log deliberately fails the new traffic bound on the old path.
+bulk-first-tests contains the initial short-interrupt timing flake, followed by
+passing accepted reruns. clock-contract-test.log is a failed research assumption
+about reference-time to guest-TSC conversion. That experiment was removed from
+production/tests before final acceptance; its source is preserved only here.
+timer-resolution-invalid-manual-reset.json has invalid stale-signaled-event
+samples. Use timer-resolution-complete.json, whose corrected probe rearms the
+timer before registering the wait. No global timer resolution was changed.
+
+The captured full-system ETL/ETLX, NGEN symbols, raw BGRA captures, binaries, and
+proprietary Geekbench input are excluded. firefox-cpu-owned.json filters samples
+to the Trames resident PID during the target startup interval.
