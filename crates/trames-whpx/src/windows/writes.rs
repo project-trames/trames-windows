@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use trames_memory::{parallel::View, HardwareWriteFrame, MemoryError};
 /// Current writable bindings, with the same joined-epoch publication contract
 /// as HVF. Membership changes only while this worker's page tables are stopped.
 /// Tokens/epochs retain metadata, never the physical guest allocation.
 #[derive(Default)]
 pub(crate) struct Writes {
-    pub(crate) bindings: BTreeMap<u64, HardwareWriteFrame>,
-    words: BTreeMap<usize, u64>,
+    pub(crate) bindings: HashMap<u64, HardwareWriteFrame>,
+    words: HashMap<usize, u64>,
     #[cfg(test)]
     regroupings: usize,
-    epochs: BTreeMap<usize, (usize, Arc<std::sync::atomic::AtomicU64>)>,
+    epochs: HashMap<usize, (usize, Arc<std::sync::atomic::AtomicU64>)>,
 }
 impl Writes {
     pub(crate) fn replace(&mut self, va: u64, write: Option<HardwareWriteFrame>) {

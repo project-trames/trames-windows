@@ -570,6 +570,7 @@ impl Machine {
         // Non-present admissions need no flush, provided every preceding removal
         // remains in pending/inflight until invalidated (Intel SDM 5.10.4.3).
         let present = self.tables.contains_user(address);
+        let large = self.tables.is_user_2m(address);
         let result = if let Some((gpa, write, execute)) = physical {
             unsafe {
                 self.tables
@@ -578,15 +579,17 @@ impl Machine {
             .map_err(|error| Error(error.to_string()))
         } else {
             unsafe {
-                self.tables.unmap_user(address);
+                self.tables
+                    .unmap_user_range(address, 4096, || page(&self.cpu))
             }
-            Ok(())
+            .map(|_| ())
+            .map_err(|error| Error(error.to_string()))
         };
         if present {
             self.tlb_pending = self.tlb_pending.merge(TlbFlush::Single(address));
         }
         // Includes table allocation rollback: detached parents stay retained.
-        if self.tables.retired_pages() != 0 {
+        if large || self.tables.retired_pages() != 0 {
             self.tlb_pending = TlbFlush::Full;
         }
         result
@@ -643,13 +646,47 @@ impl Machine {
         self.mutable_checkpoint()?;
         self.after_flush();
         assert!(address.is_multiple_of(4096) && length.is_multiple_of(4096));
-        for offset in (0..length).step_by(4096) {
-            self.edit_mapping(
-                address + offset,
-                physical.map(|gpa| (gpa + offset, true, false)),
-            )?;
+        let block = trames_x86_64::paging::BLOCK_SIZE;
+        let present = self.tables.contains_user_range(address, length);
+        let end = address
+            .checked_add(length)
+            .filter(|&end| end <= 1 << 47)
+            .ok_or_else(|| Error("invalid user mapping range".into()))?;
+        let large = (address & !(block - 1)..end)
+            .step_by(block as usize)
+            .any(|base| self.tables.is_user_2m(base));
+        let result = if let Some(gpa) = physical {
+            if address.is_multiple_of(block) && gpa.is_multiple_of(block) && length == block {
+                unsafe {
+                    self.tables
+                        .map_user_2m(address, gpa, true, false, || page(&self.cpu))
+                }
+                .map_err(|error| Error(error.to_string()))
+            } else {
+                for offset in (0..length).step_by(4096) {
+                    self.edit_mapping(address + offset, Some((gpa + offset, true, false)))?;
+                }
+                Ok(())
+            }
+        } else {
+            unsafe {
+                self.tables
+                    .unmap_user_range(address, length, || page(&self.cpu))
+            }
+            .map(|_| ())
+            .map_err(|error| Error(error.to_string()))
+        };
+        if present {
+            self.tlb_pending = self.tlb_pending.merge(if length == 4096 {
+                TlbFlush::Single(address)
+            } else {
+                TlbFlush::Full
+            });
         }
-        Ok(())
+        if large || self.tables.retired_pages() != 0 {
+            self.tlb_pending = TlbFlush::Full;
+        }
+        result
     }
     pub fn read_user(&self, mut address: u64, output: &mut [u8]) -> Result<()> {
         self.mutable_checkpoint()?;

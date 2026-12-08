@@ -16,7 +16,7 @@ use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
 use trames_kernel::signal::x86_64::{classify_exception, Exception};
 use trames_memory::{
     parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareRange, HardwareStorage,
-    HardwareWait, MemoryError,
+    HardwareWait, HardwareWriteFrame, MemoryError,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -153,6 +153,10 @@ pub(crate) struct Executor {
     version: Option<(u64, u64)>,
     publication: Option<trames_memory::HardwarePublication>,
     wait: Option<Arc<HardwareWait>>,
+    // Worker-local metadata only; capacity survives joined admissions.
+    selected_scratch: Vec<u64>,
+    chunks_scratch: Vec<u64>,
+    refresh_scratch: Vec<u64>,
 }
 impl Executor {
     pub fn set_processor(&self, processor: u32) -> Result<()> {
@@ -200,6 +204,9 @@ impl Executor {
             version: None,
             publication: None,
             wait: None,
+            selected_scratch: Vec::new(),
+            chunks_scratch: Vec::new(),
+            refresh_scratch: Vec::new(),
         })
     }
     pub fn begin_assignment(&mut self) -> Result<()> {
@@ -395,7 +402,8 @@ impl Executor {
             .publication
             .as_ref()
             .is_none_or(|token| !memory.hardware_publication_matches(token));
-        let mut refresh_writes = std::collections::BTreeSet::new();
+        let mut refresh_writes = std::mem::take(&mut self.refresh_scratch);
+        refresh_writes.clear();
         if publication_changed {
             // Joined publication changes only need the retained provider/code
             // memberships. Ordinary canonical RAM has one VM-private dirty bit.
@@ -403,38 +411,35 @@ impl Executor {
         }
         if self.version.map(|v| v.0) != Some(version.0) {
             let _measurement = super::profile::enter("sync_page_scan");
-            let (addresses, chunks): (Vec<_>, Vec<_>) = if let Some(ranges) = self
+            let mut addresses = std::mem::take(&mut self.selected_scratch);
+            let mut chunks = std::mem::take(&mut self.chunks_scratch);
+            addresses.clear();
+            chunks.clear();
+            if let Some(ranges) = self
                 .version
                 .and_then(|v| memory.hardware_mapping_ranges(v.0))
             {
-                let mut selected = std::collections::BTreeSet::new();
-                let mut chunks = std::collections::BTreeSet::new();
                 for range in ranges {
-                    selected.extend(self.pages.range(range.start..range.end).map(|(&va, _)| va));
+                    addresses.extend(self.pages.range(range.start..range.end).map(|(&va, _)| va));
                     let first = range.start / RANGE;
                     let last = (range.end - 1) / RANGE;
                     chunks.extend(self.chunks.range(first..=last).map(|(&key, _)| key));
                 }
-                (selected.into_iter().collect(), chunks.into_iter().collect())
             } else {
-                // A parked/migrated worker can miss the bounded journal. Its
-                // persistent chunk stamps still avoid a whole-mm leaf scan.
-                let chunks: Vec<_> = self
-                    .chunks
-                    .iter()
-                    .filter_map(|(&key, chunk)| {
-                        (chunk.version != memory.hardware_mapping_chunk_version(key * RANGE))
-                            .then_some(key)
-                    })
-                    .collect();
-                let mut addresses = Vec::new();
+                chunks.extend(self.chunks.iter().filter_map(|(&key, chunk)| {
+                    (chunk.version != memory.hardware_mapping_chunk_version(key * RANGE))
+                        .then_some(key)
+                }));
                 for &key in &chunks {
                     let base = key * RANGE;
                     addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
                 }
-                (addresses, chunks)
-            };
-            for va in addresses {
+            }
+            addresses.sort_unstable();
+            addresses.dedup();
+            chunks.sort_unstable();
+            chunks.dedup();
+            for &va in &addresses {
                 #[cfg(test)]
                 {
                     self.mapping_inspections += 1;
@@ -448,7 +453,7 @@ impl Executor {
                 {
                     if info == page.info {
                         if info.writable {
-                            refresh_writes.insert(va);
+                            refresh_writes.push(va);
                         }
                         continue;
                     }
@@ -481,9 +486,8 @@ impl Executor {
                                 .map_err(Self::host)?;
                         }
                         if info.writable {
-                            refresh_writes.insert(va);
+                            refresh_writes.push(va);
                         } else {
-                            refresh_writes.remove(&va);
                             self.writes.replace(va, None);
                         }
                         self.pages.get_mut(&va).unwrap().info = info;
@@ -492,17 +496,22 @@ impl Executor {
                 }
                 self.machine.map(va, None).map_err(Self::host)?;
                 self.remove_page(va);
-                refresh_writes.remove(&va);
             }
-            for key in chunks {
+            for &key in &chunks {
                 if let Some(chunk) = self.chunks.get_mut(&key) {
                     chunk.version = memory.hardware_mapping_chunk_version(key * RANGE);
                 }
             }
+            addresses.clear();
+            chunks.clear();
+            self.selected_scratch = addresses;
+            self.chunks_scratch = chunks;
         }
         {
             let _measurement = super::profile::enter("sync_write_refresh");
-            for va in refresh_writes {
+            refresh_writes.sort_unstable();
+            refresh_writes.dedup();
+            for &va in &refresh_writes {
                 let write = if self.pages.get(&va).is_some_and(|page| page.info.writable) {
                     #[cfg(test)]
                     {
@@ -515,6 +524,8 @@ impl Executor {
                 self.writes.replace(va, write);
             }
         }
+        refresh_writes.clear();
+        self.refresh_scratch = refresh_writes;
         if self.version != Some(version) {
             self.writes.publish(memory).map_err(Self::host)?;
         }
@@ -637,30 +648,86 @@ impl Executor {
             ));
         }
         self.install_page(memory, va, &owner, info, pc)?;
-        if !created.get() && !info.permissions.write {
-            // Reuse only already resident/exported canonical bytes, as HVF
-            // does for a migrated task. Limit this to read-only leaves so
-            // unused writable bindings cannot expand publication work.
-            // No source load, quota charge, byte
-            // borrow or speculative COW is permitted for these neighbors.
-            const WINDOW: u64 = 64 * 1024;
-            let start = va & !(WINDOW - 1);
-            for address in (start..start + WINDOW).step_by(PAGE) {
-                if self.pages.contains_key(&address)
-                    || self
-                        .ranges
-                        .get(&(address & !(RANGE - 1)))
-                        .is_some_and(|range| range.contains(address))
-                {
-                    continue;
+        if !created.get()
+            && (!info.permissions.write || (info.writable && !info.permissions.execute))
+        {
+            let window = if !info.permissions.write {
+                512 * 1024
+            } else {
+                64 * 1024
+            };
+            let start = va & !(window - 1);
+            // Extend from the fault, stopping at the first missing/changed
+            // neighbor in each direction. A wider window must not install
+            // scattered distant bindings that will never be used this epoch.
+            self.prefill(
+                memory,
+                info,
+                (va + PAGE as u64..start + window).step_by(PAGE),
+            )?;
+            let before = ((va - start) / PAGE as u64) as usize;
+            self.prefill(
+                memory,
+                info,
+                (0..before).map(|index| va - (index as u64 + 1) * PAGE as u64),
+            )?;
+        }
+        Ok(())
+    }
+    fn prefill(
+        &mut self,
+        memory: &View,
+        info: HardwarePageInfo,
+        addresses: impl Iterator<Item = u64>,
+    ) -> std::result::Result<(), Fault> {
+        let readonly = !info.permissions.write;
+        for address in addresses {
+            if self
+                .ranges
+                .get(&(address & !(RANGE - 1)))
+                .is_some_and(|range| range.contains(address))
+            {
+                if readonly {
+                    break;
                 }
-                if let Some((owner, info)) = memory.retained_hardware_page(address) {
-                    if info.permissions.read && !info.permissions.write && owner.is_live() {
-                        self.install_page(memory, address, &owner, info, pc)?;
-                        let _measurement = super::profile::enter("neighbor");
-                    }
-                }
+                continue;
             }
+            if let Some(page) = self.pages.get(&address) {
+                if page.info.permissions != info.permissions {
+                    break;
+                }
+                continue;
+            }
+            // No IO, byte borrow, resident charge or speculative COW.
+            let Some((owner, neighbor)) = memory.retained_hardware_page(address) else {
+                break;
+            };
+            if !neighbor.permissions.read
+                || neighbor.permissions != info.permissions
+                || !owner.is_live()
+            {
+                break;
+            }
+            let write = if readonly {
+                None
+            } else {
+                if !neighbor.writable || neighbor.permissions.execute {
+                    break;
+                }
+                #[cfg(test)]
+                {
+                    self.write_frame_queries += 1;
+                }
+                let Ok(token) = memory.hardware_write_frame(address) else {
+                    break;
+                };
+                if token.needs_publication() {
+                    break;
+                }
+                Some(token)
+            };
+            self.bind_page(memory, address, &owner, neighbor, write)?;
+            let _measurement = super::profile::enter("neighbor");
         }
         Ok(())
     }
@@ -683,11 +750,6 @@ impl Executor {
         info: HardwarePageInfo,
         pc: u64,
     ) -> std::result::Result<(), Fault> {
-        if info.permissions.execute {
-            self.vm
-                .publish_code(owner.physical_address(), owner.pointer())
-                .map_err(Self::host)?;
-        }
         #[cfg(test)]
         if info.writable {
             self.write_frame_queries += 1;
@@ -697,6 +759,21 @@ impl Executor {
             .then(|| memory.hardware_write_frame(va))
             .transpose()
             .map_err(|error| Self::memory(pc, error))?;
+        self.bind_page(memory, va, owner, info, write)
+    }
+    fn bind_page(
+        &mut self,
+        memory: &View,
+        va: u64,
+        owner: &Arc<dyn HardwareStorage>,
+        info: HardwarePageInfo,
+        write: Option<HardwareWriteFrame>,
+    ) -> std::result::Result<(), Fault> {
+        if info.permissions.execute {
+            self.vm
+                .publish_code(owner.physical_address(), owner.pointer())
+                .map_err(Self::host)?;
+        }
         self.machine
             .map(
                 va,

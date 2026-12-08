@@ -742,6 +742,10 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
         ));
     }
     assert_eq!(e.ranges[&DATA].pages(), 512);
+    assert!(
+        e.machine.tables.is_user_2m(DATA),
+        "bulk admission must install a real PS PDE"
+    );
     let original = e.ranges[&DATA].owner.upgrade().unwrap().physical_address();
     // Reconcile an inactive root, not only the current address space.
     let mut b = memory(LOAD);
@@ -759,6 +763,10 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
     let range = &e.ranges[&DATA];
     assert_eq!(range.owner.upgrade().unwrap().physical_address(), original);
     assert_eq!(range.pages(), 510);
+    assert!(
+        !e.machine.tables.is_user_2m(DATA),
+        "partial invalidation must split the large PDE"
+    );
     assert!(!range.contains(hole) && !range.contains(readonly) && range.contains(neighbor));
     let (outcome, _) = step(&mut e, &mut a, &mut registry, readonly, Some(999));
     assert!(
@@ -921,17 +929,18 @@ fn native_deadline_latency_has_no_15ms_floor() {
 
 #[test]
 fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_changes() {
+    const PAGES: u64 = 96;
     let mut memory = memory(LOAD);
     memory
-        .map(DATA + PAGE as u64, 8 * PAGE as u64, Permissions::RW)
+        .map(DATA + PAGE as u64, PAGES * PAGE as u64, Permissions::RW)
         .unwrap();
-    for i in 0..8u64 {
+    for i in 0..PAGES {
         memory
             .write_array(DATA + i * PAGE as u64, (713 + i).to_le_bytes())
             .unwrap();
     }
     memory
-        .protect(DATA, 8 * PAGE as u64, Permissions::R)
+        .protect(DATA, PAGES * PAGE as u64, Permissions::R)
         .unwrap();
     let mut registry = Registry::default();
     registry.use_hardware();
@@ -939,7 +948,7 @@ fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_
     let mut second = Executor::new().unwrap();
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
-    for i in 0..8u64 {
+    for i in 0..PAGES {
         let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
         state.regs.rdi = DATA + i * PAGE as u64;
         assert!(matches!(
@@ -957,7 +966,7 @@ fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_
     ));
     let faults = second.shadow_faults;
     assert_eq!(faults, 2, "one code miss and one retained data miss");
-    for i in 0..8u64 {
+    for i in 0..PAGES {
         let address = DATA + i * PAGE as u64;
         let a = first.pages[&address].owner.upgrade().unwrap();
         let b = second.pages[&address].owner.upgrade().unwrap();
@@ -971,7 +980,7 @@ fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_
         assert_eq!(state.regs.rbx, 713 + i);
     }
     assert_eq!(second.shadow_faults, faults);
-    assert!(!second.pages.contains_key(&(DATA + 8 * PAGE as u64)));
+    assert!(!second.pages.contains_key(&(DATA + PAGES * PAGE as u64)));
     assert_eq!(
         memory.resident_bytes(),
         resident,
@@ -986,6 +995,67 @@ fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_
     load(&mut second, &mut memory, &mut registry, 713);
     assert!(second.pages[&(DATA + 4 * PAGE as u64)].info.writable);
     assert!(!second.pages.contains_key(&(DATA + 5 * PAGE as u64)));
+}
+
+#[test]
+fn migrated_worker_prefills_writable_ram_without_enrolling_an_external_epoch() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let revision = Arc::new(AtomicU64::new(0));
+    let mut memory = memory(LOAD);
+    memory
+        .map(DATA + PAGE as u64, 15 * PAGE as u64, Permissions::RW)
+        .unwrap();
+    for index in 0..8u64 {
+        memory
+            .write_array(DATA + index * PAGE as u64, (713 + index).to_le_bytes())
+            .unwrap();
+    }
+    let external = DATA + 8 * PAGE as u64;
+    let file = trames_shared::SharedFile::anonymous().unwrap();
+    file.set_len(PAGE).unwrap();
+    let mapping =
+        unsafe { trames_memory::SharedMapping::from_shared_file(file.map(0, PAGE).unwrap()) }
+            .with_external_revision(revision.clone());
+    memory
+        .import_mapping(external, PAGE as u64, mapping)
+        .unwrap();
+    memory.write_array(external, 99u64.to_le_bytes()).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut first = Executor::new().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    for index in 0..=8u64 {
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA + index * PAGE as u64;
+        assert!(matches!(
+            first.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+    }
+    let resident = memory.resident_bytes();
+    let before = revision.load(Relaxed);
+    let mut second = Executor::new().unwrap();
+    for index in 0..8u64 {
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA + index * PAGE as u64;
+        assert!(matches!(
+            second.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 713 + index);
+    }
+    assert_eq!(
+        second.shadow_faults, 2,
+        "only one code and one retained RAM miss"
+    );
+    assert_eq!(second.pages.len(), 9);
+    assert!(!second.pages.contains_key(&external));
+    assert!(!second.pages.contains_key(&(external + PAGE as u64)));
+    assert!(second.writes.bindings.is_empty());
+    assert_eq!(revision.load(Relaxed), before);
+    assert_eq!(memory.resident_bytes(), resident);
 }
 
 #[test]
@@ -1441,6 +1511,49 @@ fn cancelled_full_flush_retains_detached_tables_until_monitor_acknowledges() {
         0,
         "real full flush permits retirement"
     );
+}
+
+#[test]
+fn cancelled_large_replacement_keeps_detached_pt_until_actual_full_ack() {
+    use super::super::{Exit, TlbFlush};
+    let mut machine = Machine::new().unwrap();
+    machine
+        .map_page(CODE, LOAD, super::super::Permissions::RX)
+        .unwrap();
+    let backing = machine.partition.range().unwrap();
+    machine
+        .map_range(DATA, Some(backing.physical_address()), RANGE)
+        .unwrap();
+    assert!(machine.tables.is_user_2m(DATA));
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+    machine
+        .map(
+            DATA + PAGE as u64,
+            Some((backing.physical_address() + PAGE as u64, true, false)),
+        )
+        .unwrap();
+    assert!(!machine.tables.is_user_2m(DATA));
+    assert_eq!(machine.tlb_pending, TlbFlush::Full);
+    machine
+        .map_range(DATA, Some(backing.physical_address()), RANGE)
+        .unwrap();
+    assert!(machine.tables.is_user_2m(DATA));
+    let retired = machine.tables.retired_pages();
+    assert_eq!(retired, 1, "the replaced PT remains a retained walk owner");
+    machine.restore_user(&state).unwrap();
+    machine.cancellation().cancel().unwrap();
+    assert!(matches!(machine.run().unwrap(), Exit::Canceled));
+    machine.after_flush();
+    assert_eq!(machine.tables.retired_pages(), retired);
+    assert_eq!(machine.location().unwrap(), Some(Location::Restoring));
+    machine.capture(Location::Restoring).unwrap();
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+    assert_eq!(machine.tables.retired_pages(), 0);
+    assert_eq!(machine.tlb_inflight, TlbFlush::None);
 }
 
 #[test]
