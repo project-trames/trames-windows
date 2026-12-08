@@ -187,5 +187,67 @@
     "hardware_video_decode": "not included"
   },
   "stable_modified": false,
-  "evidence_sha256": "ce95ea693defefd1e862e634001cd3a0af206de813caeaa2b4dcc5374b56c6a7"
+  "evidence_sha256": "ce95ea693defefd1e862e634001cd3a0af206de813caeaa2b4dcc5374b56c6a7",
+  "installed_build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "01fc460795b36938e5f9e4ee9e5a7a6848554155",
+    "runtime_revision": "bc5c4e850efca4bea0f6758b62fe6d26a8575c40",
+    "dirty": false,
+    "built_utc": "2026-12-08T05:28:49.2274166Z"
+  },
+  "installed_verification": {
+    "egl": {
+      "args": [
+        "env",
+        "exec",
+        "alpine-native",
+        "--no-pty",
+        "--",
+        "/usr/lib/firefox/glxtest",
+        "--wayland"
+      ],
+      "code": 0,
+      "seconds": 0.693,
+      "stdout": "DRI_DRIVER\nzink\nVENDOR\nMesa\nRENDERER\nzink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nVERSION\n3.2 (Compatibility Profile) Mesa 25.1.9\nTFP\nTRUE\nTEST_TYPE\nEGL\n",
+      "stderr": ""
+    },
+    "vkcube": {
+      "args": [
+        "env",
+        "exec",
+        "alpine-native",
+        "--no-pty",
+        "--",
+        "vkcube",
+        "--wsi",
+        "wayland",
+        "--width",
+        "320",
+        "--height",
+        "240",
+        "--c",
+        "60"
+      ],
+      "code": 0,
+      "seconds": 1.261,
+      "stdout": "",
+      "stderr": "Selected GPU 0: NVIDIA GeForce RTX 4070 SUPER, type: DiscreteGpu\n",
+      "guest_frames_requested": 60
+    },
+    "source_clean": true,
+    "stable_unchanged": true,
+    "all_guests_stopped": true,
+    "mesa_files": {
+      "libEGL.so.1": "e164588adae405143001e7765d596f363a84a2a1aefbc8b2d52273bd4b1c5959",
+      "libgallium-25.1.9.so": "a80fd135b0958a25411e0a68813c5ca5b150cb2d004b2540f09f552366759e2e"
+    },
+    "records": {
+      "installed-components.json": "8c410a0236296a55b9c832a9520a2bb429649f25b8b6916daac75b9597a7a184",
+      "installed-smoke.json": "dc06d80ef6fe42f1b31548626d495671d2b58b1d1214438f5d5b0e6d33e37088",
+      "final-build-install.txt": "fd9b8a568c56594fd8d559b76ab2c827b2e63142c15237cf46d96e536e6ccdaa",
+      "final-install-check.py": "f9176456fc961afa4c5a224afd5195e03349cfe80e626d0025e91d6595b20509"
+    }
+  }
 }

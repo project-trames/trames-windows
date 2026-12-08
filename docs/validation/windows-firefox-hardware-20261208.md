@@ -59,6 +59,22 @@ nsIGfxInfo 的完整特性 JSON，不把它们写成 WebRender 内部状态验�
 没有扩展为完整 OpenGL/Vulkan conformance。启动仍较慢。视频解码不在此批支持内。
 Stable 的原有组件哈希保持一致；未创建第三套安装、registry 或 guest 克隆。
 
+## 最终 dev 安装复验
+
+已从干净源码构建并安装到既有 dev：产品 `01fc460795b36938e5f9e4ee9e5a7a6848554155`，
+Runtime `bc5c4e850efca4bea0f6758b62fe6d26a8575c40`，构建元数据 dirty=false。
+最终包与上面的 Firefox 验收使用相同生产源码和配对 Mesa 产物；纯记录提交不重建。
+安装后的原版 EGL 探测 0.693 s、退出 0，仍识别 RTX 4070 SUPER；vkcube 请求
+60 帧，1.261 s、退出 0。冷启动安装的 Mesa 库和随包构建配方哈希核对通过。
+Rust 构建保留既有依赖告警；WinUI 构建 0 警告、0 错误。
+
+Stable 原有组件逐项哈希一致；测试后两个既有 dev guest 均已停止，
+任务专用交互 presenter 已停止、计划任务已移除。
+[最终安装组件](windows-firefox-hardware-20261208/installed-components.json)、
+[安装后复验](windows-firefox-hardware-20261208/installed-smoke.json)、
+[构建安装日志](windows-firefox-hardware-20261208/final-build-install.txt) 与
+[复验脚本](windows-firefox-hardware-20261208/final-install-check.py) 保留供复核。
+
 ![普通 Firefox 的实际 GPU 输出](windows-firefox-hardware-20261208/firefox-gpu.png)
 
 [结构化结果](windows-firefox-hardware-20261208/summary.json)、
