@@ -60,3 +60,7 @@ copy_read/copy_write已经走raw_lock；不会修改fixture冒充生产借用优
 [源码SHA-256、测试/构建日志、完整profiler、Firefox JSON和脚本](windows-whpx-warm-gpa-20261209/evidence.zip)。
 以上为核对5份源码SHA后的dev构建测试；正式clean提交安装将在独立凭据补充。
 只使用既有dev数据，stable未更新，无第三套部署/registry。
+
+正式安装核验：clean dev `03d5e46d388bf535b396d9860b96cc81c16196b8` / Runtime70，
+5份源码SHA与Mesa recipe/files相符；EGL/RTX、60帧Vulkan、timer probe通过。
+cpus=all、全部guest已停止，stable组件SHA-256未变。见installed-smoke/components与timer CSV。
