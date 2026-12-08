@@ -79,6 +79,23 @@ sum=5050 与完整 Canvas 棋盘。不是用浏览器外壳或黑色 XAML underl
 已有 guest HTTPS curl 验收复用：example.com 返回 577 字节。浏览器网页验证使用
 受控离线 HTML，不将其扩展为任意联网网站、视频或 OS 键鼠输入验收。
 
+## 最终 dev 安装
+
+使用正常 `scripts/build-gui.ps1 -Release -Install` 构建并安装到既有 dev。
+安装记录为 product `67486d5b95e95de93bbaa327008ceaecb37cc074`、Runtime
+`505bb385ce0d2bdd61b3251922dc3c00b34a1380`，channel=dev，dirty=false。
+后续只有验收记录更新，不为文档提交重复重建已验收源码。
+
+正式安装后的真实 Wayland fixture 再次通过，8 次回调时间为 2201、2236、2273、
+2311、2347、2384、2421、2457 ms，返回 0。Stable 的 CLI、WinUI exe/DLL、GPU DLL
+与 build record 哈希均与修复前相同。测试 presenter 和一次性计划任务已清理，
+现有两个 dev guest 均已正常停止；其镜像、已装软件与本轮配置保留。
+
+[安装组件哈希](windows-app-fixes-20261208/installed-components.json)、
+[最终冒烟结果](windows-app-fixes-20261208/installed-smoke.json)、
+[验证脚本](windows-app-fixes-20261208/installed-smoke.py) 与
+[构建安装日志](windows-app-fixes-20261208/installed-build.log) 可复核。
+
 ## 回归与限制
 
 Windows namespace 146 项通过，最终四路径回归另 1 项通过；timer_io 8 项及原生
@@ -90,7 +107,8 @@ x86_64 Linux musl 的 trames-host 检查通过。WinUI Release 构建 0 warning 
 本轮最终验收固定为 4 vCPU。原 all 配置的候选运行超出过早期观测预算，
 但修复版本和缓存状态也不同，未完成全核心性能复测，不据此归因或计算加速比。
 先前的 32 核说法是把实现上限误当实测；真机实际报告 20 个逻辑核，已更正。
-Firefox 仍报告 glxtest 探测超时与无 PCI GPU；headless 使用软件渲染。
+Firefox 仍报告 glxtest 探测超时与无 PCI GPU；guest Firefox 当前使用软件渲染，
+宿主窗口由 RTX 的 Vulkan 合成。启动仍较慢，未宣称浏览器硬件加速验收完成。
 主机系统时间未被修改，因此未实测真实时钟跳变通知的交付延迟。
 
 ![Firefox 原生页面](windows-app-fixes-20261208/firefox-native.png)

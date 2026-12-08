@@ -342,5 +342,41 @@
     "transport_code": 0,
     "stderr_tail": ""
   },
-  "evidence_source": "candidate a21b587 plus frame clock patch; final published deployment recorded separately"
+  "evidence_source": "candidate a21b587 plus frame clock patch; final published deployment recorded separately",
+  "installed_build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "67486d5b95e95de93bbaa327008ceaecb37cc074",
+    "runtime_revision": "505bb385ce0d2bdd61b3251922dc3c00b34a1380",
+    "dirty": false,
+    "built_utc": "2026-12-08T03:47:29.1944226Z"
+  },
+  "installed_frame_clock": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "/tmp/trames-frame-clock-final"
+    ],
+    "code": 0,
+    "stdout": "frame=0 milliseconds=2201\nframe=1 milliseconds=2236\nframe=2 milliseconds=2273\nframe=3 milliseconds=2311\nframe=4 milliseconds=2347\nframe=5 milliseconds=2384\nframe=6 milliseconds=2421\nframe=7 milliseconds=2457\nFRAME_CLOCK_PASS callbacks=8\n",
+    "stderr": "",
+    "seconds": 0.768,
+    "timestamps": [
+      2201,
+      2236,
+      2273,
+      2311,
+      2347,
+      2384,
+      2421,
+      2457
+    ]
+  },
+  "installed_components_file": "installed-components.json",
+  "final_test_guests_stopped": true,
+  "installed_source_clean": true
 }

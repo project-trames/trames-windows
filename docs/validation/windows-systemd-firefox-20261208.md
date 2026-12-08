@@ -1,5 +1,8 @@
 # Windows systemd and Firefox status — 2026-12-08
 
+> Historical baseline. The subsequent fixes and successful identified dev acceptance
+> are recorded in [Windows application fixes](windows-app-fixes-20261208.md).
+
 This is an assessment of the **existing installed dev**, not acceptance of the
 latest Runtime source. No CUDA work, backend/frontend rebuild or installation,
 third deployment, private registry or TRAMES_HOME override was performed. Tests
