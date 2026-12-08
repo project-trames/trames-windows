@@ -22,6 +22,9 @@ struct Addresses {
 }
 #[derive(Default)]
 struct Leases {
+    // True only after a successful registration; a borrow/map failure or an
+    // unfinished byte gate cannot produce a premapped warm slot.
+    gpa_mapped: bool,
     count: usize,
     generation: u64,
     waiters: Vec<Arc<HardwareWait>>,
@@ -104,6 +107,7 @@ impl Storage {
             })?;
         }
         storage.mapped = true;
+        storage.hosts.get_mut().unwrap().gpa_mapped = true;
         let storage = Arc::new(storage);
         partition
             .storage
@@ -141,6 +145,7 @@ impl Storage {
     fn begin(&self) {
         let mut hosts = self.hosts.lock().unwrap();
         if hosts.count == 0 {
+            hosts.gpa_mapped = false;
             assert!(
                 unsafe {
                     let _measurement = super::profile::enter("unmap_borrow");
@@ -163,6 +168,7 @@ impl Storage {
             if !self.retired.load(std::sync::atomic::Ordering::Relaxed) {
                 self.map("map_borrow_restore")
                     .expect("cannot restore WHPX byte access");
+                hosts.gpa_mapped = true;
             }
             let waiters = std::mem::take(&mut hosts.waiters);
             drop(hosts);
@@ -185,8 +191,32 @@ impl Drop for Storage {
                 imports.remove(&key);
             }
         }
-        let backing = unsafe { ManuallyDrop::take(&mut self.backing) };
+        let mut backing = unsafe { ManuallyDrop::take(&mut self.backing) };
         let mapped = self.mapped && !self.retired.load(std::sync::atomic::Ordering::Relaxed);
+        // Only private stable allocations may keep their GPA registration.
+        // Relocated storage was already withdrawn and must remain a cold slot;
+        // imported mappings retain their immediate owner-release contract.
+        let known_mapped = self
+            .hosts
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .gpa_mapped;
+        let recycle = mapped
+            && known_mapped
+            && match &mut backing {
+                Backing::Private(page) | Backing::Dense(page) => page.try_recycle(),
+                Backing::Imported(_) => false,
+            };
+        if recycle {
+            let mut addresses = self.partition.storage.addresses.lock().unwrap();
+            addresses.owners.remove(&self.gpa);
+            if matches!(&backing, Backing::Private(_)) {
+                addresses.live -= 1;
+            }
+            drop(addresses);
+            drop(backing);
+            return;
+        }
         let dense = matches!(&backing, Backing::Dense(_));
         let arena_owned = matches!(&backing, Backing::Private(_) | Backing::Dense(_));
         let batch = mapped && matches!(&backing, Backing::Private(_) | Backing::Dense(_));
@@ -678,5 +708,162 @@ mod tests {
         assert!(reused);
         drop(survivors);
         drop(replacements);
+    }
+    #[test]
+    fn warm_private_reuse_zeroes_bytes_without_native_map_or_unmap() {
+        use crate::windows::profile::test_calls;
+        let vm = Partition::shared().unwrap();
+        let pending = std::mem::take(&mut vm.storage.addresses.lock().unwrap().retired);
+        vm.retire_pages(pending);
+        let allocator = dense::Allocator::with_warm_limit(8);
+        let allocate = || {
+            Storage::new(
+                &vm,
+                Backing::Private(allocator.allocate_reserved(&vm).unwrap()),
+            )
+            .unwrap()
+        };
+        let live_before = vm.slot_count();
+        let maps_before = test_calls("map");
+        let anchor = allocate();
+        assert_eq!(
+            test_calls("map"),
+            maps_before + 1,
+            "the real fresh 2 MiB registration is counted"
+        );
+        let first = allocate();
+        let gpa = first.gpa;
+        unsafe {
+            first.pointer().write_bytes(0xa5, PAGE);
+        }
+        drop(first);
+        assert_eq!(
+            vm.slot_count(),
+            live_before + 1,
+            "warm free pages are not live Runtime slots"
+        );
+        let maps = test_calls("map");
+        let unmaps = test_calls("unmap");
+        for _ in 0..1000 {
+            let page = allocate();
+            assert_eq!(page.gpa, gpa);
+            // This owner has never been installed in a user PTE. No other byte actor
+            // or Rust reference exists; exercise the real retained native bytes.
+            for offset in [0, 1, 31, 2048, PAGE - 1] {
+                assert_eq!(unsafe { page.pointer().add(offset).read() }, 0);
+            }
+            unsafe {
+                page.pointer().write_bytes(0x77, PAGE);
+            }
+            drop(page);
+        }
+        assert_eq!(
+            test_calls("map"),
+            maps,
+            "warm recycling must not re-register 4 KiB slots"
+        );
+        assert_eq!(
+            test_calls("unmap"),
+            unmaps,
+            "warm recycling must not shoot down EPT"
+        );
+        assert_eq!(vm.slot_count(), live_before + 1);
+        drop(anchor);
+        assert_eq!(
+            test_calls("unmap"),
+            unmaps + 1,
+            "empty arena revokes its one 2 MiB registration"
+        );
+        assert_eq!(vm.slot_count(), live_before);
+        assert!(!vm.known_page(gpa));
+    }
+
+    #[test]
+    fn warm_limit_preserves_the_original_coalesced_cold_batch() {
+        use crate::windows::profile::test_calls;
+        let vm = Partition::shared().unwrap();
+        let pending = std::mem::take(&mut vm.storage.addresses.lock().unwrap().retired);
+        vm.retire_pages(pending);
+        let allocator = dense::Allocator::with_warm_limit(2);
+        let allocate = || {
+            Storage::new(
+                &vm,
+                Backing::Private(allocator.allocate_reserved(&vm).unwrap()),
+            )
+            .unwrap()
+        };
+        let before = vm.slot_count();
+        let anchor = allocate();
+        let pages: Vec<_> = (0..66).map(|_| allocate()).collect();
+        for page in &pages {
+            unsafe {
+                page.pointer().write_bytes(0xcc, PAGE);
+            }
+        }
+        let unmaps = test_calls("unmap");
+        drop(pages);
+        assert_eq!(
+            test_calls("unmap"),
+            unmaps + 1,
+            "64 adjacent over-budget slots retain one native withdrawal"
+        );
+        assert!(vm.storage.addresses.lock().unwrap().retired.is_empty());
+        assert_eq!(vm.slot_count(), before + 1);
+        let maps = test_calls("map");
+        let replacements: Vec<_> = (0..66).map(|_| allocate()).collect();
+        assert_eq!(
+            test_calls("map"),
+            maps + 64,
+            "two warm slots remain mapped; 64 cold slots are mapped only after recommit"
+        );
+        for page in &replacements {
+            assert_eq!(unsafe { page.pointer().cast::<u64>().read() }, 0);
+        }
+        drop(replacements);
+        drop(anchor);
+        assert_eq!(vm.slot_count(), before);
+    }
+    #[test]
+    fn revoked_private_slot_is_remapped_or_quarantined_before_reuse() {
+        use crate::windows::profile::test_calls;
+        let vm = Partition::shared().unwrap();
+        let pending = std::mem::take(&mut vm.storage.addresses.lock().unwrap().retired);
+        vm.retire_pages(pending);
+        for relocated in [false, true] {
+            let allocator = dense::Allocator::with_warm_limit(8);
+            let allocate = || {
+                Storage::new(
+                    &vm,
+                    Backing::Private(allocator.allocate_reserved(&vm).unwrap()),
+                )
+                .unwrap()
+            };
+            let anchor = allocate();
+            let old = allocate();
+            let gpa = old.gpa;
+            old.begin();
+            if relocated {
+                // No user PTE or external byte actor exists for this fresh owner.
+                assert!(unsafe { old.retire_for_relocation() });
+                old.end();
+            }
+            // The other case intentionally aborts a byte gate by dropping its
+            // unobserved owner. Neither case has a known live GPA registration.
+            drop(old);
+            let pending = std::mem::take(&mut vm.storage.addresses.lock().unwrap().retired);
+            vm.retire_pages(pending);
+            let maps = test_calls("map");
+            let replacement = allocate();
+            if replacement.gpa == gpa {
+                assert_eq!(
+                    test_calls("map"),
+                    maps + 1,
+                    "a withdrawn slot cannot be called premapped"
+                );
+            }
+            assert_eq!(unsafe { replacement.pointer().cast::<u64>().read() }, 0);
+            drop(replacement);
+            drop(anchor);
+        }
     }
 }

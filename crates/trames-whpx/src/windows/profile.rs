@@ -59,8 +59,21 @@ const OPERATIONS: &[&str] = &[
     "sync_range_retire",
     "sync_page_scan",
     "sync_write_refresh",
+    "warm_page_reuse",
+    "warm_page_release",
+    "cold_page_release",
     "other",
 ];
+#[cfg(test)]
+static TEST_CALLS: [AtomicU64; OPERATIONS.len()] = [const { AtomicU64::new(0) }; OPERATIONS.len()];
+#[cfg(test)]
+pub(super) fn test_calls(operation: &str) -> u64 {
+    TEST_CALLS[OPERATIONS
+        .iter()
+        .position(|name| *name == operation)
+        .unwrap()]
+    .load(Relaxed)
+}
 #[derive(Default)]
 struct Counter {
     calls: AtomicU64,
@@ -99,6 +112,12 @@ impl Drop for Measurement {
     }
 }
 pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
+    #[cfg(test)]
+    TEST_CALLS[OPERATIONS
+        .iter()
+        .position(|name| *name == operation)
+        .unwrap_or(OPERATIONS.len() - 1)]
+    .fetch_add(1, Relaxed);
     let profile = PROFILE
         .get_or_init(|| {
             let path = std::env::var_os("TRAMES_WHPX_PROFILE").filter(|p| !p.is_empty())?;

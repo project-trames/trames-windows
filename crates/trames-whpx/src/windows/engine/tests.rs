@@ -1694,3 +1694,86 @@ fn deferred_tls_observation_and_context_syscall_take_the_complete_path() {
     assert_eq!(&state.fp.0[160..164], &0x99aabbccu32.to_le_bytes());
     e.finish_assignment();
 }
+
+#[test]
+fn retained_old_view_excludes_its_physical_slot_from_warm_reuse() {
+    let mut m = memory(LOAD);
+    m.write_array(DATA, 11u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut old = m.parallel_view(&mut registry).unwrap();
+    old.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        e.run(&mut state, &mut old, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    let owner = e.pages[&DATA].owner.clone();
+    let original_gpa = owner.upgrade().unwrap().physical_address();
+    // The owning Memory can disappear while this frozen View still owns its
+    // frames. No mapping mutation or concurrent hardware entry is performed.
+    drop(m);
+    let replacement = e.vm.page(None).unwrap();
+    assert!(
+        owner.upgrade().is_some(),
+        "the actual frozen View retains the old hardware owner"
+    );
+    assert_ne!(
+        replacement.physical_address(),
+        original_gpa,
+        "an old View's bytes cannot become a warm free slot"
+    );
+    assert_eq!(old.read_array::<8>(DATA).unwrap(), 11u64.to_le_bytes());
+    drop(old);
+    assert!(owner.upgrade().is_none());
+}
+
+#[test]
+fn recycled_gpa_cannot_leak_through_an_inactive_root_or_expired_journal() {
+    for updates in [0, 40] {
+        let mut a = memory(LOAD);
+        a.write_array(DATA, 11u64.to_le_bytes()).unwrap();
+        let mut b = memory(LOAD);
+        b.write_array(DATA, 22u64.to_le_bytes()).unwrap();
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut e = Executor::new().unwrap();
+        load(&mut e, &mut a, &mut registry, 11);
+        let old = e.pages[&DATA].owner.clone();
+        let gpa = old.upgrade().unwrap().physical_address();
+        load(&mut e, &mut b, &mut registry, 22); // A's old shadow root is now inactive.
+        a.unmap(DATA, PAGE as u64).unwrap();
+        let view = a.parallel_view(&mut registry).unwrap();
+        drop(view);
+        a.commit_parallel().unwrap();
+        assert!(old.upgrade().is_none());
+        let replacement = e.vm.page(None).unwrap();
+        assert_eq!(
+            replacement.physical_address(),
+            gpa,
+            "test must reuse the exact old GPA while its shadow root exists"
+        );
+        unsafe {
+            replacement.pointer().cast::<u64>().write(77);
+        }
+        for _ in 0..updates {
+            a.protect(CODE, PAGE as u64, Permissions::R).unwrap();
+            let view = a.parallel_view(&mut registry).unwrap();
+            drop(view);
+            a.commit_parallel().unwrap();
+            a.protect(CODE, PAGE as u64, Permissions::RX).unwrap();
+            let view = a.parallel_view(&mut registry).unwrap();
+            drop(view);
+            a.commit_parallel().unwrap();
+        }
+        let (outcome, state) = execute(&mut e, &mut a, &mut registry, CODE);
+        assert!(
+            matches!(outcome, Outcome::Fault(Fault::Memory { .. })),
+            "old root read another owner's bytes: {outcome:?}"
+        );
+        assert_eq!(state.regs.rip, CODE);
+        load(&mut e, &mut b, &mut registry, 22);
+    }
+}
