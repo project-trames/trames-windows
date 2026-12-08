@@ -34,3 +34,7 @@ checkpoint+restore=3.778s，map=2.424s，unmap=7.975s；为嵌套、多worker累
 Runtime配对提交af703e1d；未引入新部署、registry、guest或服务线程。
 [请求摘要](windows-whpx-tlb-20261209/summary.json)、
 [完整证据](windows-whpx-tlb-20261209/evidence.zip)。
+
+配对干净主线36c3a89 / Runtimeaf703e1d已标准安装dev，dirty=false。安装后RTX EGL、
+60帧Wayland Vulkan、时钟、cpus=all和源码/Mesa哈希核验通过，guest全部停止；stable
+组件哈希保持原值。记录见同目录installed-smoke.json和installed-components.json。
