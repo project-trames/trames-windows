@@ -414,6 +414,8 @@ pub struct Machine {
     stop: Stop,
     pending_io: Option<u64>,
     mailbox_exception: bool,
+    loaded_context: std::cell::RefCell<Option<context::LoadedContext>>,
+    kernel_ready: std::cell::Cell<bool>,
     settled_event_proof: std::cell::Cell<bool>,
     retired_spaces: Vec<AddressSpace>,
     tlb_pending: TlbFlush,
@@ -455,6 +457,8 @@ impl Machine {
             stop: Stop::Initial,
             pending_io: None,
             mailbox_exception: false,
+            loaded_context: std::cell::RefCell::new(None),
+            kernel_ready: std::cell::Cell::new(false),
             settled_event_proof: std::cell::Cell::new(false),
             retired_spaces: Vec::new(),
             tlb_pending: TlbFlush::Full,
@@ -681,6 +685,10 @@ impl Machine {
         }
         // Direct users may run again without restore_user. Complete only that
         // accepted OUT here; normal executor restores replace RIP in one batch.
+        // Guest execution can change every FP/TLS field; only a later complete
+        // snapshot can repopulate this stopped-vCPU writeback cache.
+        self.loaded_context.borrow_mut().take();
+        self.kernel_ready.set(false);
         // A partial monitor interruption continues its existing command. A
         // complete/restarted mailbox merges any unacknowledged invalidation.
         self.after_flush();
@@ -749,6 +757,10 @@ impl Machine {
                     self.pending_io = Some(expected + 2);
                     self.mailbox_exception = marker == 2;
                     self.stop = Stop::Mailbox;
+                    // The immutable entry has reset RSP and cleared DF. SS may
+                    // be a valid long-mode null kernel selector after a fault;
+                    // RESUME needs a valid kernel stack, not canonical FLAGS=2.
+                    self.kernel_ready.set(true);
                     self.after_flush();
                     if marker == 1 {
                         profile::syscall(self.cpu.ram.word(MAILBOX + 0xc8));
@@ -929,6 +941,18 @@ impl Machine {
     }
     fn set(&self, names: &[WHV_REGISTER_NAME], values: &[WHV_REGISTER_VALUE]) -> Result<()> {
         assert_eq!(names.len(), values.len());
+        self.loaded_context.borrow_mut().take();
+        if names.iter().any(|name| {
+            [
+                WHvX64RegisterCs,
+                WHvX64RegisterSs,
+                WHvX64RegisterRsp,
+                WHvX64RegisterRflags,
+            ]
+            .contains(name)
+        }) {
+            self.kernel_ready.set(false);
+        }
         if names.iter().any(|name| {
             [
                 WHvRegisterPendingInterruption,

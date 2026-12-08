@@ -3,6 +3,15 @@ use super::*;
 use trames_execution::X86_64FpState;
 use trames_x86_64::checkpoint;
 
+/// Values observed on this stopped processor. No task or guest-byte ownership;
+/// execution and explicit register writes withdraw the observation.
+pub(super) struct LoadedContext {
+    fp: X86_64FpState,
+    fs: (u16, u64),
+    gs: (u16, u64),
+    cr2: u64,
+}
+
 pub(super) fn require_profile() -> Result<()> {
     let basic = core::arch::x86_64::__cpuid(1);
     let extended = core::arch::x86_64::__cpuid(0x8000_0001);
@@ -211,21 +220,54 @@ impl Machine {
         self.settled()?;
         let mut fp = state.fp.clone();
         fp.sanitize();
+        let fs = segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX);
+        let gs = segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX);
+        // This is the existing LP64-only profile: FS/GS selector and base
+        // affect guest execution, while hidden limit/attributes do not (Intel
+        // SDM 3A, 3.4.4). WHP may normalize those hidden fields on execution;
+        // comparing their raw representation would force an unnecessary set.
+        let fs_key = (state.fs_selector, state.fs_base);
+        let gs_key = (state.gs_selector, state.gs_base);
         let mut names = Vec::with_capacity(34);
-        names.extend(fp_names());
         let mut values = Vec::with_capacity(34);
-        values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
-        values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
-        values.push(vector(&fp.0[..16]));
-        values.push(vector(&fp.0[16..32]));
-        names.extend([WHvX64RegisterFs, WHvX64RegisterGs, WHvX64RegisterCr2]);
-        values.extend([
-            segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX),
-            segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX),
-            WHV_REGISTER_VALUE {
-                Reg64: state.fault_address,
-            },
-        ]);
+        {
+            let loaded = self.loaded_context.borrow();
+            if loaded.as_ref().is_none_or(|old| old.fp.0 != fp.0) {
+                names.extend(fp_names());
+                values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
+                values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
+                values.push(vector(&fp.0[..16]));
+                values.push(vector(&fp.0[16..32]));
+            }
+            for (name, value, key, old) in [
+                (
+                    WHvX64RegisterFs,
+                    fs,
+                    fs_key,
+                    loaded.as_ref().map(|old| old.fs),
+                ),
+                (
+                    WHvX64RegisterGs,
+                    gs,
+                    gs_key,
+                    loaded.as_ref().map(|old| old.gs),
+                ),
+            ] {
+                if old != Some(key) {
+                    names.push(name);
+                    values.push(value);
+                }
+            }
+            if loaded
+                .as_ref()
+                .is_none_or(|old| old.cr2 != state.fault_address)
+            {
+                names.push(WHvX64RegisterCr2);
+                values.push(WHV_REGISTER_VALUE {
+                    Reg64: state.fault_address,
+                });
+            }
+        }
         // SAFETY: repr(C) register struct is 18 initialized u64s, no padding.
         let bytes = unsafe {
             std::slice::from_raw_parts((&raw const state.regs).cast(), size_of::<X86_64Registers>())
@@ -242,23 +284,32 @@ impl Machine {
         ] {
             self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
         }
-        names.extend([
-            WHvX64RegisterCs,
-            WHvX64RegisterSs,
-            WHvX64RegisterRip,
-            WHvX64RegisterRsp,
-            WHvX64RegisterRflags,
-        ]);
-        values.extend([
-            segment(8, 0, 0xa09b, u32::MAX),
-            segment(16, 0, 0xc093, u32::MAX),
-            WHV_REGISTER_VALUE { Reg64: RESUME },
-            WHV_REGISTER_VALUE {
-                Reg64: monitor::STACK_TOP,
-            },
-            WHV_REGISTER_VALUE { Reg64: 2 },
-        ]);
+        if !self.kernel_ready.get() {
+            names.extend([
+                WHvX64RegisterCs,
+                WHvX64RegisterSs,
+                WHvX64RegisterRsp,
+                WHvX64RegisterRflags,
+            ]);
+            values.extend([
+                segment(8, 0, 0xa09b, u32::MAX),
+                segment(16, 0, 0xc093, u32::MAX),
+                WHV_REGISTER_VALUE {
+                    Reg64: monitor::STACK_TOP,
+                },
+                WHV_REGISTER_VALUE { Reg64: 2 },
+            ]);
+        }
+        names.push(WHvX64RegisterRip);
+        values.push(WHV_REGISTER_VALUE { Reg64: RESUME });
         self.set(&names, &values)?;
+        self.loaded_context.replace(Some(LoadedContext {
+            fp,
+            fs: fs_key,
+            gs: gs_key,
+            cr2: state.fault_address,
+        }));
+        self.kernel_ready.set(true);
         self.pending_io = None;
         self.mailbox_exception = false;
         Ok(())
@@ -383,6 +434,12 @@ impl Machine {
             state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
             state.orig_rax = u64::MAX;
         }
+        self.loaded_context.replace(Some(LoadedContext {
+            fp: state.fp.clone(),
+            fs: (state.fs_selector, state.fs_base),
+            gs: (state.gs_selector, state.gs_base),
+            cr2: state.fault_address,
+        }));
         Ok(state)
     }
 }

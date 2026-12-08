@@ -726,6 +726,10 @@ fn warmed_syscall_register_traffic_is_bounded() {
         t.gets.get() <= iterations && t.sets.get() <= iterations,
         "ordinary mailbox roundtrip must batch its register transfer"
     );
+    assert!(
+        t.set_registers.get() == iterations,
+        "unchanged syscall context must omit FP/kernel register writes"
+    );
 }
 
 #[test]
@@ -1326,4 +1330,76 @@ fn legacy_monitor_protocol_keeps_unconditional_cr3_invalidation() {
             ..
         }
     ));
+}
+
+#[test]
+fn stopped_context_cache_tracks_task_changes_and_explicit_register_writes() {
+    use super::super::{
+        WHvX64RegisterFs, WHV_REGISTER_VALUE, WHV_X64_SEGMENT_REGISTER, WHV_X64_SEGMENT_REGISTER_0,
+    };
+    let mut machine = Machine::new().unwrap();
+    // mov rbx,fs:[0]; getpid
+    machine
+        .map_page(
+            CODE,
+            &[
+                0x64, 0x48, 0x8b, 0x1c, 0x25, 0, 0, 0, 0, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+            ],
+            super::super::Permissions::RX,
+        )
+        .unwrap();
+    machine
+        .map_page(DATA, &11u64.to_le_bytes(), super::super::Permissions::RW)
+        .unwrap();
+    machine
+        .map_page(
+            DATA + PAGE as u64,
+            &22u64.to_le_bytes(),
+            super::super::Permissions::RW,
+        )
+        .unwrap();
+    let mut a = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    a.fs_base = DATA;
+    a.fp.0[176..192].fill(0x11);
+    let mut b = a.clone();
+    b.fs_base += PAGE as u64;
+    b.fp.0[176..192].fill(0x22);
+    for state in [&a, &b, &a, &a, &b] {
+        machine.restore_user(state).unwrap();
+        assert!(matches!(
+            machine.run().unwrap(),
+            super::super::Exit::Syscall
+        ));
+        let actual = machine.checkpoint_user().unwrap();
+        assert_eq!(actual.regs.rbx, if state.fs_base == DATA { 11 } else { 22 });
+        assert_eq!(&actual.fp.0[176..192], &state.fp.0[176..192]);
+    }
+    machine.register_traffic.clear();
+    machine.restore_user(&b).unwrap();
+    assert_eq!(machine.register_traffic.sets.get(), 1);
+    assert_eq!(machine.register_traffic.set_registers.get(), 1);
+    machine
+        .set(
+            &[WHvX64RegisterFs],
+            &[WHV_REGISTER_VALUE {
+                Segment: WHV_X64_SEGMENT_REGISTER {
+                    Base: DATA,
+                    Limit: u32::MAX,
+                    Selector: 0,
+                    Anonymous: WHV_X64_SEGMENT_REGISTER_0 { Attributes: 0xc0f3 },
+                },
+            }],
+        )
+        .unwrap();
+    assert!(machine.loaded_context.borrow().is_none());
+    machine.restore_user(&b).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    assert_eq!(
+        machine.checkpoint_user().unwrap().regs.rbx,
+        22,
+        "explicit hardware writes invalidate the cache"
+    );
 }
