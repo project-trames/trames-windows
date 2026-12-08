@@ -346,6 +346,23 @@ enum Stop {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TlbFlush {
+    None,
+    Single(u64),
+    Full,
+}
+impl TlbFlush {
+    fn merge(self, next: Self) -> Self {
+        match (self, next) {
+            (Self::Full, _) | (_, Self::Full) => Self::Full,
+            (Self::None, other) | (other, Self::None) => other,
+            (Self::Single(a), Self::Single(b)) if a == b => Self::Single(a),
+            _ => Self::Full,
+        }
+    }
+}
+
 /// Thread-affine native CPU and private monitor roots. Linux user bytes are
 /// admitted and owned by Runtime HardwareStorage; fixture mappings stay private.
 pub(super) struct AddressSpace(Tables<Page>);
@@ -399,6 +416,8 @@ pub struct Machine {
     mailbox_exception: bool,
     settled_event_proof: std::cell::Cell<bool>,
     retired_spaces: Vec<AddressSpace>,
+    tlb_pending: TlbFlush,
+    tlb_inflight: TlbFlush,
     _owner: std::marker::PhantomData<Rc<()>>,
     #[cfg(test)]
     register_traffic: RegisterTraffic,
@@ -438,11 +457,17 @@ impl Machine {
             mailbox_exception: false,
             settled_event_proof: std::cell::Cell::new(false),
             retired_spaces: Vec::new(),
+            tlb_pending: TlbFlush::Full,
+            tlb_inflight: TlbFlush::None,
             _owner: std::marker::PhantomData,
             #[cfg(test)]
             register_traffic: RegisterTraffic::default(),
         };
         machine.configure()?;
+        machine.cpu.ram.put(
+            MAILBOX + monitor::TLB_PROTOCOL_OFFSET as usize,
+            &monitor::TLB_PROTOCOL_VERSION.to_le_bytes(),
+        );
         Ok(machine)
     }
     fn new_tables(cpu: &Arc<Processor>) -> Result<Tables<Page>> {
@@ -477,17 +502,85 @@ impl Machine {
     }
     pub(super) fn switch_address_space(&mut self, space: AddressSpace) -> Result<AddressSpace> {
         self.mutable_checkpoint()?;
+        self.after_flush();
         self.set64(WHvX64RegisterCr3, space.0.root_address())?;
+        self.tlb_pending = TlbFlush::Full;
         Ok(AddressSpace(std::mem::replace(&mut self.tables, space.0)))
     }
     pub(super) fn retire_address_space(&mut self, space: AddressSpace) {
+        self.after_flush();
         self.retired_spaces.push(space);
+        self.tlb_pending = TlbFlush::Full;
     }
     fn after_flush(&mut self) {
-        unsafe {
-            self.tables.after_flush();
+        // Only the trusted monitor clears this word, after executing the flush.
+        // Reconcile BEFORE any table/root mutation, so an older acknowledgement
+        // cannot free tables detached by a newer, still-unflushed edit.
+        if self.tlb_inflight != TlbFlush::None
+            && self
+                .cpu
+                .ram
+                .word(MAILBOX + monitor::TLB_MODE_OFFSET as usize)
+                == 0
+        {
+            let completed = std::mem::replace(&mut self.tlb_inflight, TlbFlush::None);
+            if completed == TlbFlush::Full {
+                let _measurement = profile::enter("tlb_ack_full");
+                unsafe {
+                    self.tables.after_flush();
+                }
+                self.retired_spaces.clear();
+            }
         }
-        self.retired_spaces.clear();
+    }
+    fn prepare_tlb_entry(&mut self) {
+        self.after_flush();
+        let mut request = self.tlb_pending.merge(self.tlb_inflight);
+        if self.tables.retired_pages() != 0 || !self.retired_spaces.is_empty() {
+            request = TlbFlush::Full;
+        }
+        let (mode, address, category) = match request {
+            TlbFlush::None => (0u64, 0u64, "tlb_request_none"),
+            TlbFlush::Single(va) => (1, va, "tlb_request_single"),
+            TlbFlush::Full => (2, 0, "tlb_request_full"),
+        };
+        let _measurement = profile::enter(category);
+        self.cpu.ram.put(
+            MAILBOX + monitor::TLB_ADDRESS_OFFSET as usize,
+            &address.to_le_bytes(),
+        );
+        self.cpu.ram.put(
+            MAILBOX + monitor::TLB_MODE_OFFSET as usize,
+            &mode.to_le_bytes(),
+        );
+        self.tlb_inflight = request;
+        self.tlb_pending = TlbFlush::None;
+    }
+    fn edit_mapping(&mut self, address: u64, physical: Option<(u64, bool, bool)>) -> Result<()> {
+        // The enclosing stopped owner has already reconciled old acknowledgments.
+        // Non-present admissions need no flush, provided every preceding removal
+        // remains in pending/inflight until invalidated (Intel SDM 5.10.4.3).
+        let present = self.tables.contains_user(address);
+        let result = if let Some((gpa, write, execute)) = physical {
+            unsafe {
+                self.tables
+                    .map_user(address, gpa, write, execute, || page(&self.cpu))
+            }
+            .map_err(|error| Error(error.to_string()))
+        } else {
+            unsafe {
+                self.tables.unmap_user(address);
+            }
+            Ok(())
+        };
+        if present {
+            self.tlb_pending = self.tlb_pending.merge(TlbFlush::Single(address));
+        }
+        // Includes table allocation rollback: detached parents stay retained.
+        if self.tables.retired_pages() != 0 {
+            self.tlb_pending = TlbFlush::Full;
+        }
+        result
     }
     pub fn cancellation(&self) -> Cancellation {
         Cancellation(self.cpu.clone())
@@ -501,6 +594,7 @@ impl Machine {
     }
     pub fn map_page(&mut self, address: u64, bytes: &[u8], permissions: Permissions) -> Result<()> {
         self.mutable_checkpoint()?;
+        self.after_flush();
         if address & 4095 != 0
             || address >= 1 << 47
             || bytes.len() > 4096
@@ -512,19 +606,14 @@ impl Machine {
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage.storage.pointer(), bytes.len());
         }
-        // SAFETY: all hardware users stopped at accepted checkpoint. Pages
-        // remain in this partition's monotonic arena until partition deletion.
-        // The shared monitor reloads CR3 before every subsequent user entry.
-        unsafe {
-            self.tables.map_user(
-                address,
+        self.edit_mapping(
+            address,
+            Some((
                 storage.physical_address(),
                 permissions.write,
                 permissions.execute,
-                || page(&self.cpu),
-            )
-        }
-        .map_err(|e| Error(e.to_string()))?;
+            )),
+        )?;
         self.users.insert(address, (storage, permissions));
         Ok(())
     }
@@ -532,20 +621,10 @@ impl Machine {
     /// while any execution can use this stopped root, matching TablePage's lease.
     pub(super) fn map(&mut self, address: u64, physical: Option<(u64, bool, bool)>) -> Result<()> {
         self.mutable_checkpoint()?;
-        if let Some((gpa, write, execute)) = physical {
-            unsafe {
-                self.tables
-                    .map_user(address, gpa, write, execute, || page(&self.cpu))
-            }
-            .map_err(|error| Error(error.to_string()))?;
-        } else {
-            unsafe { self.tables.unmap_user(address) };
-        }
-        Ok(())
+        self.after_flush();
+        self.edit_mapping(address, physical)
     }
-    /// Batch independent 4KiB leaves under Runtime's uniform private RW proof.
-    /// The byte gates still revoke only exact GPA pages. This stopped owner
-    /// checks its checkpoint once; the monitor reloads CR3 before user entry.
+    /// Batch independent leaves under Runtime's uniform private RW proof.
     pub(super) fn map_range(
         &mut self,
         address: u64,
@@ -553,19 +632,13 @@ impl Machine {
         length: u64,
     ) -> Result<()> {
         self.mutable_checkpoint()?;
+        self.after_flush();
         assert!(address.is_multiple_of(4096) && length.is_multiple_of(4096));
         for offset in (0..length).step_by(4096) {
-            if let Some(gpa) = physical {
-                unsafe {
-                    self.tables
-                        .map_user(address + offset, gpa + offset, true, false, || {
-                            page(&self.cpu)
-                        })
-                }
-                .map_err(|error| Error(error.to_string()))?;
-            } else {
-                unsafe { self.tables.unmap_user(address + offset) };
-            }
+            self.edit_mapping(
+                address + offset,
+                physical.map(|gpa| (gpa + offset, true, false)),
+            )?;
         }
         Ok(())
     }
@@ -608,6 +681,12 @@ impl Machine {
         }
         // Direct users may run again without restore_user. Complete only that
         // accepted OUT here; normal executor restores replace RIP in one batch.
+        // A partial monitor interruption continues its existing command. A
+        // complete/restarted mailbox merges any unacknowledged invalidation.
+        self.after_flush();
+        if matches!(self.stop, Stop::Initial | Stop::Mailbox) {
+            self.prepare_tlb_entry();
+        }
         let pending_io = self.pending_io.take();
         self.stop = Stop::Failed;
         self.settled_event_proof.set(false);
@@ -822,9 +901,7 @@ impl Machine {
         self.mailbox_exception = location == Location::Exception;
         let result = (|| {
             let mut state = self.checkpoint_at(location == Location::User)?;
-            if location == Location::User {
-                self.after_flush();
-            }
+            self.after_flush();
             state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
             state.error_code = self.cpu.ram.word(MAILBOX + 0xa0);
             Ok(state)

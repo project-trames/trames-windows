@@ -1,0 +1,8 @@
+{
+  "crates/trames-whpx/src/windows/engine/tests.rs": "8b7b90b1d8aec921827a162b8579005c54f904b6bc78626951b3153636b1ba51",
+  "crates/trames-whpx/src/windows/mod.rs": "3418e78b85fffd7b3dd92dbbdb1cb7af7f31bc946d46d53e3f24ea99ea0eb3aa",
+  "crates/trames-whpx/src/windows/profile.rs": "64ae3e5f96e5721a0425914e56640c5a171e53b9beaaefe861096e7f7940c186",
+  "runtime/crates/trames-x86_64/src/layout.h": "37a1586663f7b9bf1ad7fb91bf4127b4809eb75d011f02d63e4f9cf7f2cf4505",
+  "runtime/crates/trames-x86_64/src/monitor.S": "2e8b4d024eec72163c938757093499e2e4b96d8927ad3b1c7793650f1b21dd40",
+  "runtime/crates/trames-x86_64/src/paging.rs": "4e5d9e87f2ece5112bfcf53c543e4cab5d21017078179f1d1fc18ea037256f60"
+}

@@ -11,6 +11,10 @@ use std::{
     time::Instant,
 };
 const OPERATIONS: &[&str] = &[
+    "tlb_request_none",
+    "tlb_request_single",
+    "tlb_request_full",
+    "tlb_ack_full",
     "capability",
     "create",
     "delete",

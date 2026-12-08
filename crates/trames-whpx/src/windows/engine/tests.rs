@@ -1175,3 +1175,155 @@ fn internal_fault_retries_preserve_fp_tls_and_materialize_only_at_handoff() {
         );
     }
 }
+
+#[test]
+fn conditional_tlb_none_and_single_invalidation_preserve_immediate_protection() {
+    use super::super::TlbFlush;
+    let mut machine = Machine::new().unwrap();
+    machine
+        .map_page(
+            CODE,
+            &[0x48, 0xff, 0x07, 0xb8, 39, 0, 0, 0, 0x0f, 0x05],
+            super::super::Permissions::RX,
+        )
+        .unwrap();
+    machine
+        .map_page(DATA, &41u64.to_le_bytes(), super::super::Permissions::RW)
+        .unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    assert_eq!(
+        machine.tlb_inflight,
+        TlbFlush::None,
+        "initial full flush acknowledged"
+    );
+    machine.restore_user(&state).unwrap();
+    assert_eq!(
+        machine.tlb_pending,
+        TlbFlush::None,
+        "ordinary syscall does not edit tables"
+    );
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    let gpa = machine.users[&DATA].0.storage.physical_address();
+    machine.map(DATA, Some((gpa, false, false))).unwrap();
+    assert_eq!(machine.tlb_pending, TlbFlush::Single(DATA));
+    machine.restore_user(&state).unwrap();
+    assert!(
+        matches!(machine.run().unwrap(), super::super::Exit::Exception { vector: 14, address: DATA, error } if error & 7 == 7)
+    );
+    assert_eq!(machine.tlb_inflight, TlbFlush::None);
+    let mut bytes = [0; 8];
+    machine.read_user(DATA, &mut bytes).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(bytes),
+        43,
+        "downgraded access must not retire a write"
+    );
+}
+
+#[test]
+fn cancelled_full_flush_retains_detached_tables_until_monitor_acknowledges() {
+    use super::super::TlbFlush;
+    let mut machine = Machine::new().unwrap();
+    machine
+        .map_page(CODE, &[0x0f, 0x05], super::super::Permissions::RX)
+        .unwrap();
+    machine
+        .map_page(DATA, &[7], super::super::Permissions::RW)
+        .unwrap();
+    let state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    machine.map(DATA, None).unwrap();
+    let retired = machine.tables.retired_pages();
+    assert!(retired > 0);
+    assert_eq!(machine.tlb_pending, TlbFlush::Full);
+    machine.restore_user(&state).unwrap();
+    machine.cancellation().cancel().unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Canceled
+    ));
+    assert_eq!(
+        machine
+            .cpu
+            .ram
+            .word(super::super::MAILBOX + trames_x86_64::monitor::TLB_MODE_OFFSET as usize),
+        2
+    );
+    machine.after_flush();
+    assert_eq!(
+        machine.tables.retired_pages(),
+        retired,
+        "an entry/cancel is no flush proof"
+    );
+    assert_eq!(machine.location().unwrap(), Some(Location::Restoring));
+    machine.capture(Location::Restoring).unwrap();
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    assert_eq!(machine.tlb_inflight, TlbFlush::None);
+    assert_eq!(
+        machine.tables.retired_pages(),
+        0,
+        "real full flush permits retirement"
+    );
+}
+
+#[test]
+fn legacy_monitor_protocol_keeps_unconditional_cr3_invalidation() {
+    use super::super::TlbFlush;
+    let mut machine = Machine::new().unwrap();
+    machine.cpu.ram.put(
+        super::super::MAILBOX + trames_x86_64::monitor::TLB_PROTOCOL_OFFSET as usize,
+        &0u64.to_le_bytes(),
+    );
+    machine
+        .map_page(
+            CODE,
+            &[0x48, 0xff, 0x07, 0x0f, 0x05],
+            super::super::Permissions::RX,
+        )
+        .unwrap();
+    machine
+        .map_page(DATA, &41u64.to_le_bytes(), super::super::Permissions::RW)
+        .unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    let gpa = machine.users[&DATA].0.storage.physical_address();
+    // Model old transports: stopped PTE edit, no conditional protocol request.
+    unsafe {
+        machine
+            .tables
+            .map_user(DATA, gpa, false, false, || super::super::page(&machine.cpu))
+    }
+    .unwrap();
+    assert_eq!(machine.tlb_pending, TlbFlush::None);
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Exception {
+            vector: 14,
+            address: DATA,
+            ..
+        }
+    ));
+}

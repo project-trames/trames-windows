@@ -1,0 +1,56 @@
+{
+  "mode": "webgl",
+  "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=92c6070314474bba9b18f464c8491b8a",
+  "automation": false,
+  "wall_start": 1796756363.6158202,
+  "whpx_profile": true,
+  "first_window_seconds": 13.539,
+  "first_pass_title_seconds": 25.32,
+  "webgl": {
+    "glError": 0,
+    "passed": true,
+    "pixel": [
+      255,
+      127,
+      0,
+      255
+    ],
+    "frames": 12,
+    "contextLost": false,
+    "version": "WebGL 2.0",
+    "renderer": "GeForce GTX 980, or similar"
+  },
+  "windows": [
+    {
+      "hwnd": 3547382,
+      "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} \u2014 Mozilla Firefox",
+      "visible": true,
+      "children": [
+        1974212,
+        3875906,
+        3482398,
+        5120072
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-memory-fix-20261208\\firefox-tlb-profile-initial-gpu-1e1fc4.bgra",
+      "metadata": {
+        "device": "NVIDIA GeForce RTX 4070 SUPER",
+        "device_type": 2,
+        "frame": 57,
+        "gpu_planes": 1,
+        "height": 1384,
+        "surfaces": 2,
+        "vendor": 4318,
+        "width": 2024
+      }
+    }
+  ],
+  "ready_seconds": 27.329,
+  "exit": 0,
+  "closed": true,
+  "seconds": 38.36,
+  "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n[Parent 7, Main Thread] WARNING: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n: 'glib warning', file /home/buildozer/aports/community/firefox/src/firefox-142.0/toolkit/xre/nsSigHandlers.cpp:201\n\n** (firefox:7): WARNING **: 18:59:33.659: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n\n"
+}
