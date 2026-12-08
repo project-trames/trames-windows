@@ -261,5 +261,20 @@
   "unresolved": [
     "One normal WM_CLOSE -> CLI wait exceeded120s; three later same-binary runs passed, blocked-state root cause unknown."
   ],
-  "evidence_sha256": "25af25162360ec9c8d2771f780fbaaad413332c65d31fad6088410b0d1f415a6"
+  "evidence_sha256": "25af25162360ec9c8d2771f780fbaaad413332c65d31fad6088410b0d1f415a6",
+  "installed_build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "e6eb27d19b1b38dd1a8814a04e33f781612fb48c",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "dirty": false,
+    "built_utc": "2026-12-08T07:47:45.0910098Z"
+  },
+  "installed_smoke": {
+    "egl_seconds": 0.696,
+    "vkcube_60_frames_seconds": 1.306,
+    "stable_unchanged": true,
+    "guests_stopped": true
+  }
 }

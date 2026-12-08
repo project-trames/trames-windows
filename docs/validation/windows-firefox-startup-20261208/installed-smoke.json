@@ -1,0 +1,386 @@
+{
+  "build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "e6eb27d19b1b38dd1a8814a04e33f781612fb48c",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "dirty": false,
+    "built_utc": "2026-12-08T07:47:45.0910098Z"
+  },
+  "mesa_files": {
+    "libEGL.so.1": "e164588adae405143001e7765d596f363a84a2a1aefbc8b2d52273bd4b1c5959",
+    "libgallium-25.1.9.so": "a80fd135b0958a25411e0a68813c5ca5b150cb2d004b2540f09f552366759e2e"
+  },
+  "source_clean": true,
+  "accepted_production_source_sha256": {
+    "crates/trames-whpx/Cargo.toml": "a186620efc190b855a09b2659bf295a65f992e25487aa0a33ff7bd4d0b8a33ab",
+    "crates/trames-whpx/src/windows/engine.rs": "67c1e5e69fe21f27e5ec16bf23ada18c5e2efe50238fa27abcc72e5f4332cce3",
+    "crates/trames-whpx/src/windows/storage.rs": "0139d6a3ce2b5f06ae2cce3fc325d40c467744eef7d93a344a2d1e3457010a48",
+    "crates/trames-whpx/src/windows/storage/range.rs": "1af677ac18da3ad84b6e4dec8c2c9bc436edea6a5d1715eaa90a8ec4fb8fffd5",
+    "crates/trames-whpx/src/windows/storage/dense.rs": "3a82a524a2b7b10654c7405a2b75ea7ffb12fd2d9e74f8d296ae6877329a7c24",
+    "runtime/crates/trames-session/src/lib.rs": "8f3ec3280002fe891e8e10fddab6d65d9557373f671d209e9702a523deca5aa1"
+  },
+  "egl": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "/usr/lib/firefox/glxtest",
+      "--wayland"
+    ],
+    "code": 0,
+    "seconds": 0.696,
+    "stdout": "DRI_DRIVER\nzink\nVENDOR\nMesa\nRENDERER\nzink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nVERSION\n3.2 (Compatibility Profile) Mesa 25.1.9\nTFP\nTRUE\nTEST_TYPE\nEGL\n",
+    "stderr": ""
+  },
+  "vkcube": {
+    "args": [
+      "env",
+      "exec",
+      "alpine-native",
+      "--no-pty",
+      "--",
+      "vkcube",
+      "--wsi",
+      "wayland",
+      "--width",
+      "320",
+      "--height",
+      "240",
+      "--c",
+      "60"
+    ],
+    "code": 0,
+    "seconds": 1.306,
+    "stdout": "",
+    "stderr": "Selected GPU 0: NVIDIA GeForce RTX 4070 SUPER, type: DiscreteGpu\n",
+    "guest_frames_requested": 60
+  },
+  "shutdown": {
+    "args": [
+      "env",
+      "stop",
+      "alpine-native"
+    ],
+    "code": 0,
+    "seconds": 0.676,
+    "stdout": "Stopped alpine-native\n",
+    "stderr": ""
+  },
+  "environments": {
+    "capabilities": [],
+    "channel": "dev",
+    "environments": [
+      {
+        "config": {
+          "boot": {
+            "mode": "shell"
+          },
+          "components": {
+            "audio": false,
+            "audio_input": false,
+            "thunking": "auto",
+            "vaapi": "auto",
+            "vulkan": "auto"
+          },
+          "display": {
+            "windows": true
+          },
+          "environment": {
+            "name": "alpine-native",
+            "type": "linux",
+            "uuid": "52563795-e4fc-4272-99dd-f21a5e052efd"
+          },
+          "flags": {
+            "interpreter_cached_extensions": true,
+            "interpreter_cooperative": true,
+            "interpreter_data_tlb": true,
+            "interpreter_fusion": true,
+            "jit_stats": false,
+            "native_stub_fusion": true
+          },
+          "image": {
+            "distribution": "alpine",
+            "sha256": "27694aaa55fd7a9e3ef596e0ad4eb66802308bb20172b17030cd5f4d8ae9bac2",
+            "source": null
+          },
+          "interop": {
+            "clipboard": {
+              "enabled": true
+            },
+            "files": {
+              "enabled": true
+            },
+            "host_cli": {
+              "enabled": true
+            },
+            "host_exec": {
+              "enabled": true
+            },
+            "host_ui": {
+              "enabled": true
+            },
+            "mounts": {
+              "enabled": true
+            },
+            "ports": {
+              "enabled": true
+            }
+          },
+          "kernel": {
+            "sysctl": {}
+          },
+          "mounts": [],
+          "network": {
+            "bridge": null,
+            "mode": "host",
+            "publish": []
+          },
+          "resources": {
+            "cpus": 4,
+            "memory": "auto",
+            "memory_limit": null
+          },
+          "session": {
+            "cwd": "",
+            "shell": [],
+            "user": "root"
+          },
+          "version": 1
+        },
+        "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\994846739b7ea056e65fd85a1d126ba4.gui",
+        "error": null,
+        "path": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev\\environments\\52563795-e4fc-4272-99dd-f21a5e052efd",
+        "revision": "32476e66dd449d1655f5ebaee4022040afcfb35b8971836dca2b48902a2f4e21",
+        "running": false
+      },
+      {
+        "config": {
+          "boot": {
+            "mode": "systemd"
+          },
+          "components": {
+            "audio": false,
+            "audio_input": false,
+            "thunking": "auto",
+            "vaapi": "auto",
+            "vulkan": false
+          },
+          "display": {
+            "windows": false
+          },
+          "environment": {
+            "name": "cts",
+            "type": "linux",
+            "uuid": "a57f5ed9-adf6-4752-b4b0-7ea86f8f6096"
+          },
+          "flags": {
+            "interpreter_cached_extensions": true,
+            "interpreter_cooperative": true,
+            "interpreter_data_tlb": true,
+            "interpreter_fusion": true,
+            "jit_stats": false,
+            "native_stub_fusion": true
+          },
+          "image": {
+            "distribution": "custom",
+            "sha256": "fd0b6d758415e62f0614314aecff233684eea4a95288b9994cdf26cebe30e0ed",
+            "source": null
+          },
+          "interop": {
+            "clipboard": {
+              "enabled": false
+            },
+            "files": {
+              "enabled": false
+            },
+            "host_cli": {
+              "enabled": false
+            },
+            "host_exec": {
+              "enabled": false
+            },
+            "host_ui": {
+              "enabled": false
+            },
+            "mounts": {
+              "enabled": false
+            },
+            "ports": {
+              "enabled": false
+            }
+          },
+          "kernel": {
+            "sysctl": {}
+          },
+          "mounts": [],
+          "network": {
+            "bridge": null,
+            "mode": "host",
+            "publish": []
+          },
+          "resources": {
+            "cpus": 4,
+            "memory": "4096MiB",
+            "memory_limit": null
+          },
+          "session": {
+            "cwd": "",
+            "shell": [],
+            "user": "root"
+          },
+          "version": 1
+        },
+        "control": "C:\\Users\\a123e\\AppData\\Local\\Temp\\trames\\8b2f504b73f68384c9e5d70241bc3a70.gui",
+        "error": null,
+        "path": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev\\environments\\a57f5ed9-adf6-4752-b4b0-7ea86f8f6096",
+        "revision": "4e6d0feb8c54ff99cfbfae88ada2c9f6d5270a6f35e86eea95f01bdddaa1484e",
+        "running": false
+      }
+    ],
+    "fields": [
+      {
+        "kind": "cpu",
+        "path": "resources.cpus",
+        "title": "CPU \u6838\u5fc3"
+      },
+      {
+        "kind": "text",
+        "path": "resources.memory",
+        "title": "\u5185\u5b58"
+      },
+      {
+        "kind": "optional",
+        "path": "resources.memory_limit",
+        "title": "\u989d\u5916\u5185\u5b58\u4e0a\u9650"
+      },
+      {
+        "kind": "text",
+        "path": "session.user",
+        "title": "\u767b\u5f55\u7528\u6237"
+      },
+      {
+        "kind": "text",
+        "path": "session.cwd",
+        "title": "\u5de5\u4f5c\u76ee\u5f55"
+      },
+      {
+        "kind": "switch",
+        "path": "components.vulkan",
+        "title": "Vulkan GPU"
+      },
+      {
+        "kind": "bool",
+        "path": "display.windows",
+        "title": "\u5e94\u7528\u7a97\u53e3"
+      },
+      {
+        "kind": "text",
+        "path": "network.mode",
+        "title": "\u7f51\u7edc\uff08host / none\uff09"
+      },
+      {
+        "kind": "text",
+        "path": "boot.mode",
+        "title": "\u542f\u52a8\u6a21\u5f0f\uff08shell / systemd\uff09"
+      }
+    ],
+    "global": {
+      "default_environment": "default",
+      "defaults": {
+        "boot": {
+          "mode": "shell"
+        },
+        "components": {
+          "audio": false,
+          "audio_input": false,
+          "thunking": "auto",
+          "vaapi": "auto",
+          "vulkan": "auto"
+        },
+        "display": {
+          "windows": true
+        },
+        "environment": {
+          "name": "",
+          "type": "linux",
+          "uuid": ""
+        },
+        "flags": {
+          "interpreter_cached_extensions": true,
+          "interpreter_cooperative": true,
+          "interpreter_data_tlb": true,
+          "interpreter_fusion": true,
+          "jit_stats": false,
+          "native_stub_fusion": true
+        },
+        "image": {
+          "distribution": "alpine",
+          "sha256": "",
+          "source": null
+        },
+        "interop": {
+          "clipboard": {
+            "enabled": true
+          },
+          "files": {
+            "enabled": true
+          },
+          "host_cli": {
+            "enabled": true
+          },
+          "host_exec": {
+            "enabled": true
+          },
+          "host_ui": {
+            "enabled": true
+          },
+          "mounts": {
+            "enabled": true
+          },
+          "ports": {
+            "enabled": true
+          }
+        },
+        "kernel": {
+          "sysctl": {}
+        },
+        "mounts": [],
+        "network": {
+          "bridge": null,
+          "mode": "host",
+          "publish": []
+        },
+        "resources": {
+          "cpus": "all",
+          "memory": "auto",
+          "memory_limit": null
+        },
+        "session": {
+          "cwd": "",
+          "shell": [],
+          "user": "root"
+        },
+        "version": 1
+      },
+      "permission_defaults": {
+        "clipboard": true,
+        "files": true,
+        "host_cli": true,
+        "host_exec": true,
+        "host_ui": true,
+        "mounts": true,
+        "ports": true,
+        "shares": {}
+      },
+      "version": 1
+    },
+    "product": "Trames",
+    "registry": "\\\\?\\C:\\Users\\a123e\\AppData\\Local\\TramesDev",
+    "version": 1
+  },
+  "stable_unchanged": true
+}

@@ -88,3 +88,21 @@ Mesa 的 VK_EXT_custom_border_color 缺失、PCI/VA-API 探测告警仍存在；
 [最终浏览器数据](windows-firefox-startup-20261208/accept.json)、
 [测试与源码哈希摘要](windows-firefox-startup-20261208/summary.json)、
 [原始证据及诊断脚本](windows-firefox-startup-20261208/evidence.zip) 保留供复核。
+
+
+## 最终 dev 安装
+
+已从干净产品 `e6eb27d19b1b38dd1a8814a04e33f781612fb48c` 与 Runtime
+`599c5467ee46d5a96022a550d6ab06ea1706917c` 构建并安装，dirty=false。
+核对六份生产源码的规范化 SHA256 与浏览器验收完全一致，复用未改动构建产物；
+没有为更新记录重复执行全套 Firefox 或 CPU 验收。
+
+安装后原版 EGL 探测 0.696 s、退出 0，识别 Zink / RTX 4070 SUPER；vkcube
+请求 60 帧，1.306 s、退出 0。随包 Mesa 库和构建配方逐项哈希一致。
+Stable 原有组件逐项哈希不变，两个既有 dev guest 均停止；任务 presenter 已停止，
+任务专用计划任务已移除。纯安装记录提交不再重建相同生产代码。
+
+[安装组件哈希](windows-firefox-startup-20261208/installed-components.json)、
+[最终安装冒烟结果](windows-firefox-startup-20261208/installed-smoke.json)、
+[构建安装日志](windows-firefox-startup-20261208/final-build-install.txt) 与
+[安装检查脚本](windows-firefox-startup-20261208/final-install-check.py) 可复核。
