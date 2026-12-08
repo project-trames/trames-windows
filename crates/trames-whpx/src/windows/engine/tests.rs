@@ -496,3 +496,80 @@ fn native_registered_private_page_retires_old_gpa_before_hardware_reentry() {
         memory.commit_parallel().unwrap();
     }
 }
+
+#[test]
+fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
+    const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, LOAD).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.map(DATA, LENGTH, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    load(&mut e, &mut memory, &mut registry, 0);
+    let owner = e.pages[&DATA].owner.upgrade().unwrap();
+    let gpa = owner.physical_address();
+    assert!(gpa.is_multiple_of(LENGTH));
+    assert!(e.vm.known_page(gpa + LENGTH - 4096));
+    owner.begin_host_access();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA + 4096;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(
+        state.regs.rbx, 0,
+        "another page remains executable while this page is borrowed"
+    );
+    state.regs.rip = CODE;
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Yield { .. }
+    ));
+    let wait = e.take_wait().unwrap();
+    assert!(!wait.ready());
+    unsafe {
+        owner.pointer().cast::<u64>().write(99);
+    }
+    owner.end_host_access();
+    assert!(wait.ready());
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 99);
+    drop(view);
+    memory.commit_parallel().unwrap();
+    assert_eq!(memory.read_array::<8>(DATA).unwrap(), 99u64.to_le_bytes());
+    let mut child = memory.clone();
+    child.write_array(DATA, 713u64.to_le_bytes()).unwrap();
+    child.prepare_hardware().unwrap();
+    load(&mut e, &mut child, &mut registry, 713);
+    load(&mut e, &mut memory, &mut registry, 99);
+    memory
+        .protect(
+            DATA + 4096,
+            4096,
+            Permissions {
+                read: false,
+                write: false,
+                execute: false,
+            },
+        )
+        .unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    state.regs.rip = CODE;
+    state.regs.rdi = DATA + 4096;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Fault(_)
+    ));
+}

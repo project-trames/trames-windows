@@ -1,0 +1,52 @@
+{
+  "mode": "webgl",
+  "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=2985794424fd4636b9d43c2756b5a2ce",
+  "automation": false,
+  "webgl": {
+    "glError": 0,
+    "passed": true,
+    "pixel": [
+      255,
+      127,
+      0,
+      255
+    ],
+    "frames": 12,
+    "contextLost": false,
+    "version": "WebGL 2.0",
+    "renderer": "GeForce GTX 980, or similar"
+  },
+  "windows": [
+    {
+      "hwnd": 3875646,
+      "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} \u2014 Mozilla Firefox",
+      "visible": true,
+      "children": [
+        2630428,
+        5907918,
+        6234922,
+        4531090
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-firefox-followup-20261208\\early-close-gpu-28231c.bgra",
+      "metadata": {
+        "device": "NVIDIA GeForce RTX 4070 SUPER",
+        "device_type": 2,
+        "frame": 77,
+        "gpu_planes": 1,
+        "height": 1384,
+        "surfaces": 2,
+        "vendor": 4318,
+        "width": 2024
+      }
+    }
+  ],
+  "ready_seconds": 53.652,
+  "exit": 0,
+  "closed": true,
+  "seconds": 74.21,
+  "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n"
+}

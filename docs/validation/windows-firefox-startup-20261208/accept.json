@@ -1,0 +1,603 @@
+{
+  "build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "4c159f125bc4fd0ca35cbedfd7370fbbdf5ce622",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "dirty": true,
+    "built_utc": "2026-12-08T07:20:02.4378865Z"
+  },
+  "samples": [
+    {
+      "seconds": 5.008,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 10.01,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 15.011,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 20.012,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 25.016,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 30.017,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 35.018,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 5645774,
+          "title": "Temp Window",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5514018,
+          "title": "Mozilla Firefox",
+          "visible": true,
+          "children": [
+            4334482,
+            3548182,
+            3482546,
+            4268822
+          ]
+        },
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 4399952,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 2433820,
+          "title": "MSCTFIME UI",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 40.019,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 5645774,
+          "title": "Temp Window",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5514018,
+          "title": "Mozilla Firefox",
+          "visible": true,
+          "children": [
+            4334482,
+            3548182,
+            3482546,
+            4268822
+          ]
+        },
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 4399952,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 2433820,
+          "title": "MSCTFIME UI",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 45.021,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 5645774,
+          "title": "Temp Window",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5514018,
+          "title": "Mozilla Firefox",
+          "visible": true,
+          "children": [
+            4334482,
+            3548182,
+            3482546,
+            4268822
+          ]
+        },
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 4399952,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 2433820,
+          "title": "MSCTFIME UI",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 50.022,
+      "browser": null,
+      "client": null,
+      "windows": [
+        {
+          "hwnd": 5645774,
+          "title": "Temp Window",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5514018,
+          "title": "Troubleshooting Information \u2014 Mozilla Firefox",
+          "visible": true,
+          "children": [
+            4334482,
+            3548182,
+            3482546,
+            4268822
+          ]
+        },
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 4399952,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 2433820,
+          "title": "MSCTFIME UI",
+          "visible": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "seconds": 55.023,
+      "browser": null,
+      "client": 0,
+      "windows": [
+        {
+          "hwnd": 5645774,
+          "title": "Temp Window",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5514018,
+          "title": "Troubleshooting Information \u2014 Mozilla Firefox",
+          "visible": true,
+          "children": [
+            4334482,
+            3548182,
+            3482546,
+            4268822
+          ]
+        },
+        {
+          "hwnd": 3417006,
+          "title": "",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 5710630,
+          "title": "Trames presentation host",
+          "visible": false,
+          "children": [
+            2958256,
+            3482482,
+            4662098
+          ]
+        },
+        {
+          "hwnd": 3548072,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 4399952,
+          "title": "Default IME",
+          "visible": false,
+          "children": []
+        },
+        {
+          "hwnd": 2433820,
+          "title": "MSCTFIME UI",
+          "visible": false,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "candidate_source_sha256": {
+    "crates/trames-whpx/Cargo.toml": "a186620efc190b855a09b2659bf295a65f992e25487aa0a33ff7bd4d0b8a33ab",
+    "crates/trames-whpx/src/windows/engine.rs": "67c1e5e69fe21f27e5ec16bf23ada18c5e2efe50238fa27abcc72e5f4332cce3",
+    "crates/trames-whpx/src/windows/storage.rs": "0139d6a3ce2b5f06ae2cce3fc325d40c467744eef7d93a344a2d1e3457010a48",
+    "crates/trames-whpx/src/windows/storage/range.rs": "1af677ac18da3ad84b6e4dec8c2c9bc436edea6a5d1715eaa90a8ec4fb8fffd5",
+    "crates/trames-whpx/src/windows/storage/dense.rs": "3a82a524a2b7b10654c7405a2b75ea7ffb12fd2d9e74f8d296ae6877329a7c24",
+    "runtime/crates/trames-session/src/lib.rs": "8f3ec3280002fe891e8e10fddab6d65d9557373f671d209e9702a523deca5aa1"
+  },
+  "client_exit": 0,
+  "inspection": {
+    "hello": {
+      "applicationType": "gecko",
+      "marionetteProtocol": 3
+    },
+    "connected_seconds": 16.56,
+    "session": {
+      "sessionId": "87ba45c5-129a-4031-ba5d-1e9403720bf3",
+      "capabilities": {
+        "acceptInsecureCerts": false,
+        "browserName": "firefox",
+        "browserVersion": "142.0",
+        "platformName": "linux",
+        "unhandledPromptBehavior": "dismiss and notify",
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0",
+        "moz:buildID": "20250826121415",
+        "moz:headless": false,
+        "moz:platformVersion": "6.0.0-trames",
+        "moz:processID": 6,
+        "moz:profile": "/tmp/trames-support-firefox/wayland-profile",
+        "moz:shutdownTimeout": 60000,
+        "pageLoadStrategy": "none",
+        "timeouts": {
+          "implicit": 0,
+          "pageLoad": 300000,
+          "script": 30000
+        },
+        "setWindowRect": true,
+        "strictFileInteractability": false,
+        "moz:accessibilityChecks": false,
+        "moz:webdriverClick": true,
+        "moz:windowless": false,
+        "proxy": {}
+      }
+    },
+    "session_seconds": 40.512,
+    "chrome": {
+      "features": {
+        "compositor": "webrender",
+        "hwCompositing": {
+          "status": "available"
+        },
+        "gpuProcess": {
+          "status": "unused"
+        },
+        "webrender": {
+          "status": "available"
+        },
+        "wrCompositor": {
+          "status": "blocklisted:FEATURE_FAILURE_WEBRENDER_COMPOSITOR_DISABLED"
+        },
+        "openglCompositing": {
+          "status": "available"
+        },
+        "omtp": {
+          "status": "unused"
+        }
+      },
+      "startup": {
+        "process": "2026-12-08T07:22:28.050Z",
+        "start": "2026-12-08T07:22:38.858Z",
+        "main": "2026-12-08T07:22:43.352Z",
+        "selectProfile": "2026-12-08T07:22:46.204Z",
+        "afterProfileLocked": "2026-12-08T07:22:48.883Z",
+        "startupCrashDetectionBegin": "2026-12-08T07:22:51.098Z",
+        "firstPaint": "2026-12-08T07:23:01.946Z",
+        "firstPaint2": "2026-12-08T07:23:01.945Z",
+        "sessionRestoreInit": "2026-12-08T07:22:53.648Z",
+        "sessionRestored": "2026-12-08T07:23:02.268Z",
+        "createTopLevelWindow": "2026-12-08T07:22:54.102Z",
+        "firstLoadURI": "2026-12-08T07:23:01.964Z"
+      },
+      "contentSandboxLevel": 6,
+      "graphicsPreferences": [
+        {
+          "name": "gfx.webrender.all",
+          "user": false,
+          "value": false
+        },
+        {
+          "name": "gfx.webrender.software",
+          "user": false,
+          "value": false
+        },
+        {
+          "name": "gfx.webrender.force-disabled",
+          "user": false,
+          "value": false
+        },
+        {
+          "name": "layers.acceleration.force-enabled",
+          "user": false,
+          "value": false
+        },
+        {
+          "name": "webgl.force-enabled",
+          "user": false,
+          "value": false
+        },
+        {
+          "name": "webgl.disabled",
+          "user": false,
+          "value": false
+        }
+      ]
+    },
+    "document": {
+      "uri": "about:support#graphics",
+      "title": "Troubleshooting Information",
+      "ready": "complete",
+      "textLength": 27919,
+      "text": "Troubleshooting Information\nThis page contains technical information that might be useful when you\u2019re trying to solve a problem. If you are looking for answers to common questions about Firefox, check out our support website.\nCopy raw data to clipboard Copy text to clipboard\nDiagnose issues\nTroubleshoot Mode\u2026\nTry clearing the startup cache\nClear startup cache\u2026\nApplication Basics\nName\tFirefox\nVersion\t142.0\nBuild ID\t20250826121415\nDistribution ID\talpinelinux\nUser Agent\tMozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0\nOS\tLinux 6.0.0-trames #1 Trames compatibility runtime\nOS Theme\tAdwaita / Adwaita\nApplication Binary\t/usr/lib/firefox/firefox\nProfile Directory\tOpen Directory /tmp/trames-support-firefox/wayland-profile\nBuild Configuration\tabout:buildconfig\nMemory Use\tabout:memory\nPerformance\tabout:processes\nRegistered Service Workers\tabout:serviceworkers\nMultiprocess Windows\t1/1\nFission Windows\t1/1 Enabled by default\nRemote Processes\t4\nEnterprise Policies\tInactive\nGoogle Location Service Key\tMissing\nGoogle Safebrowsing Key\tMissing\nMozilla Location Service Key\tFound\nSafe Mode\tfalse\nMemory Size (RAM)\t63.7 GB\nDisk Space Available\t15.2 GB\nProfiles\tabout:profiles\nRemote Features\nName\tStatus\nRemote Processes\nType\tCount\nRDD\t1\nFork Server\t1\nExtension\t1\nSocket\t1\nAdd-ons\nName\tType\tVersion\tEnabled\tLocation\tID\nAdd-ons Search Detection\textension\t3.0.0\ttrue\tapp-builtin-addons\taddons-search-detection@mozilla.com\nForm Autofill\textension\t1.0.1\ttrue\tapp-builtin-addons\tformautofill@mozilla.org\nNew Tab\textension\t142.0.0\ttrue\tapp-builtin-addons\tnewtab@mozilla.org\nPicture-In-Picture\textension\t1.0.0\ttrue\tapp-builtin-addons\tpictureinpicture@mozilla.org\nWeb Compatibility Interventions\textension\t142.9.0\ttrue\tapp-builtin-addons\twebcompat@mozilla.org\nSystem theme \u2014 auto\ttheme\t1.4.2\ttrue\tapp-builtin\tdefault-theme@mozilla.org\nDark\ttheme\t1.3.3\tfalse\tapp-builtin\tfirefox-compact-dark@mozilla.org\nFirefox Alpenglow\ttheme\t1.5\tfalse\tapp-builtin\tfirefox-alpenglow@mozilla.org\nLight\ttheme\t1.3.3\tfalse\tapp-builtin\tfirefox-compact-light@mozilla.org\nLegacy User Stylesheets\nActive\tfalse\nStylesheets\tNo stylesheets found\nGraphics\nFeatures\nWindow Device Pixel Ratios\t2\nCompositing\tWebRender\nFont Visibility Debug Info\tLinux Unknown - ID=alpine\nAsynchronous Pan/Zoom\twheel input enabled; scrollbar drag enabled; keyboard enabled; autoscroll enabled; smooth pinch-zoom enabled\nWebGL 1 Driver WSI Info\toutOfProcess: false\ninProcess: true\nEGL_VENDOR: Mesa Project\nEGL_VERSION: 1.5\nEGL_EXTENSIONS: EGL_ANDROID_blob_cache EGL_EXT_buffer_age EGL_EXT_config_select_group EGL_EXT_create_context_robustness EGL_EXT_present_opaque EGL_EXT_query_reset_notification_strategy EGL_EXT_surface_compression EGL_EXT_swap_buffers_with_damage EGL_KHR_cl_event2 EGL_KHR_config_attribs EGL_KHR_context_flush_control EGL_KHR_create_context EGL_KHR_create_context_no_error EGL_KHR_fence_sync EGL_KHR_get_all_proc_addresses EGL_KHR_gl_colorspace EGL_KHR_gl_renderbuffer_image EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_3D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_image_base EGL_KHR_no_config_context EGL_KHR_reusable_sync EGL_KHR_surfaceless_context EGL_KHR_swap_buffers_with_damage EGL_EXT_pixel_format_float EGL_KHR_wait_sync EGL_MESA_configless_context EGL_MESA_drm_image EGL_MESA_gl_interop EGL_MESA_query_driver EGL_MESA_x11_native_visual_id \nEGL_EXTENSIONS(nullptr): EGL_EXT_client_extensions EGL_EXT_device_base EGL_EXT_device_enumeration EGL_EXT_device_query EGL_EXT_platform_base EGL_KHR_client_get_all_proc_addresses EGL_KHR_debug EGL_EXT_platform_device EGL_EXT_explicit_device EGL_EXT_platform_wayland EGL_KHR_platform_wayland EGL_MESA_platform_surfaceless\nWebGL 1 Driver Renderer\tMesa -- zink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nWebGL 1 Driver Version\t3.2 (Compatibility Profile) Mesa 25.1.9\nWebGL 1 Driver Extensions\tGL_ARB_multisample GL_EXT_abgr GL_EXT_bgra GL_EXT_blend_color GL_EXT_blend_minmax GL_EXT_blend_subtract GL_EXT_copy_texture GL_EXT_subtexture GL_EXT_texture_object GL_EXT_vertex_array GL_EXT_compiled_vertex_array GL_EXT_texture GL_EXT_texture3D GL_IBM_rasterpos_clip GL_ARB_point_parameters GL_EXT_draw_range_elements GL_EXT_packed_pixels GL_EXT_point_parameters GL_EXT_rescale_normal GL_EXT_separate_specular_color GL_EXT_texture_edge_clamp GL_SGIS_generate_mipmap GL_SGIS_texture_border_clamp GL_SGIS_texture_edge_clamp GL_SGIS_texture_lod GL_ARB_framebuffer_sRGB GL_ARB_multitexture GL_EXT_framebuffer_sRGB GL_IBM_multimode_draw_arrays GL_IBM_texture_mirrored_repeat GL_ARB_texture_cube_map GL_ARB_texture_env_add GL_ARB_transpose_matrix GL_EXT_blend_func_separate GL_EXT_fog_coord GL_EXT_multi_draw_arrays GL_EXT_secondary_color GL_EXT_texture_env_add GL_EXT_texture_filter_anisotropic GL_EXT_texture_lod_bias GL_INGR_blend_func_separate GL_NV_blend_square GL_NV_light_max_exponent GL_NV_texgen_reflection GL_NV_texture_env_combine4 GL_S3_s3tc GL_SUN_multi_draw_arrays GL_ARB_texture_border_clamp GL_ARB_texture_compression GL_EXT_framebuffer_object GL_EXT_texture_compression_s3tc GL_EXT_texture_env_combine GL_EXT_texture_env_dot3 GL_MESA_window_pos GL_NV_packed_depth_stencil GL_NV_texture_rectangle GL_ARB_depth_texture GL_ARB_occlusion_query GL_ARB_shadow GL_ARB_texture_env_combine GL_ARB_texture_env_crossbar GL_ARB_texture_env_dot3 GL_ARB_texture_mirrored_repeat GL_ARB_window_pos GL_ATI_fragment_shader GL_EXT_stencil_two_side GL_EXT_texture_cube_map GL_NV_depth_clamp GL_NV_fog_distance GL_NV_half_float GL_APPLE_packed_pixels GL_ARB_draw_buffers GL_ARB_fragment_program GL_ARB_fragment_shader GL_ARB_shader_objects GL_ARB_vertex_program GL_ARB_vertex_shader GL_ATI_draw_buffers GL_ATI_texture_env_combine3 GL_ATI_texture_float GL_EXT_shadow_funcs GL_EXT_stencil_wrap GL_MESA_pack_invert GL_NV_primitive_restart GL_ARB_depth_clamp GL_ARB_fragment_program_shadow GL_ARB_half_float_pixel GL_ARB_occlusion_query2 GL_ARB_point_sprite GL_ARB_shading_language_100 GL_ARB_sync GL_ARB_texture_non_power_of_two GL_ARB_vertex_buffer_object GL_ATI_blend_equation_separate GL_EXT_blend_equation_separate GL_OES_read_format GL_ARB_color_buffer_float GL_ARB_pixel_buffer_object GL_ARB_texture_compression_rgtc GL_ARB_texture_float GL_ARB_texture_rectangle GL_ATI_texture_compression_3dc GL_EXT_packed_float GL_EXT_pixel_buffer_object GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_rgtc GL_EXT_texture_rectangle GL_EXT_texture_sRGB GL_EXT_texture_shared_exponent GL_ARB_framebuffer_object GL_EXT_framebuffer_blit GL_EXT_framebuffer_multisample GL_EXT_packed_depth_stencil GL_ARB_vertex_array_object GL_ATI_separate_stencil GL_EXT_draw_buffers2 GL_EXT_draw_instanced GL_EXT_gpu_program_parameters GL_EXT_gpu_shader4 GL_EXT_texture_array GL_EXT_texture_compression_latc GL_EXT_texture_integer GL_EXT_texture_sRGB_decode GL_EXT_timer_query GL_OES_EGL_image GL_AMD_performance_monitor GL_EXT_texture_buffer_object GL_AMD_texture_texture4 GL_ARB_copy_buffer GL_ARB_depth_buffer_float GL_ARB_draw_instanced GL_ARB_half_float_vertex GL_ARB_instanced_arrays GL_ARB_map_buffer_range GL_ARB_texture_buffer_object GL_ARB_texture_rg GL_ARB_texture_swizzle GL_ARB_vertex_array_bgra GL_EXT_texture_swizzle GL_EXT_vertex_array_bgra GL_NV_conditional_render GL_AMD_conservative_depth GL_AMD_draw_buffers_blend GL_AMD_seamless_cubemap_per_texture GL_ARB_ES2_compatibility GL_ARB_compatibility GL_ARB_debug_output GL_ARB_draw_buffers_blend GL_ARB_draw_elements_base_vertex GL_ARB_explicit_attrib_location GL_ARB_fragment_coord_conventions GL_ARB_provoking_vertex GL_ARB_sample_shading GL_ARB_sampler_objects GL_ARB_seamless_cube_map GL_ARB_shader_texture_lod GL_ARB_texture_buffer_object_rgb32 GL_ARB_texture_cube_map_array GL_ARB_texture_gather GL_ARB_texture_multisample GL_ARB_texture_query_lod GL_ARB_texture_rgb10_a2ui GL_ARB_uniform_buffer_object GL_ARB_vertex_type_2_10_10_10_rev GL_ATI_meminfo GL_EXT_provoking_vertex GL_EXT_texture_snorm GL_EXT_texture_storage GL_MESA_texture_signed_rgba GL_NV_copy_image GL_NV_texture_barrier GL_ARB_draw_indirect GL_ARB_get_program_binary GL_ARB_gpu_shader5 GL_ARB_gpu_shader_fp64 GL_ARB_robustness GL_ARB_separate_shader_objects GL_ARB_shader_bit_encoding GL_ARB_shader_precision GL_ARB_shader_subroutine GL_ARB_texture_compression_bptc GL_ARB_timer_query GL_ARB_transform_feedback2 GL_ARB_transform_feedback3 GL_ARB_vertex_attrib_64bit GL_EXT_direct_state_access GL_EXT_vertex_attrib_64bit GL_AMD_multi_draw_indirect GL_ANGLE_texture_compression_dxt3 GL_ANGLE_texture_compression_dxt5 GL_ARB_base_instance GL_ARB_compressed_texture_pixel_storage GL_ARB_conservative_depth GL_ARB_internalformat_query GL_ARB_map_buffer_alignment GL_ARB_shader_atomic_counters GL_ARB_shader_image_load_store GL_ARB_shading_language_420pack GL_ARB_shading_language_packing GL_ARB_texture_storage GL_ARB_transform_feedback_instanced GL_EXT_framebuffer_multisample_blit_scaled GL_EXT_transform_feedback GL_AMD_query_buffer_object GL_AMD_shader_trinary_minmax GL_AMD_vertex_shader_layer GL_ARB_ES3_compatibility GL_ARB_arrays_of_arrays GL_ARB_clear_buffer_object GL_ARB_compute_shader GL_ARB_copy_image GL_ARB_explicit_uniform_location GL_ARB_framebuffer_no_attachments GL_ARB_invalidate_subdata GL_ARB_multi_draw_indirect GL_ARB_program_interface_query GL_ARB_shader_image_size GL_ARB_shader_storage_buffer_object GL_ARB_stencil_texturing GL_ARB_texture_buffer_range GL_ARB_texture_query_levels GL_ARB_texture_storage_multisample GL_ARB_texture_view GL_ARB_vertex_attrib_binding GL_KHR_debug GL_KHR_texture_compression_astc_ldr GL_NV_shader_atomic_float GL_ARB_bindless_texture GL_ARB_buffer_storage GL_ARB_clear_texture GL_ARB_compute_variable_group_size GL_ARB_enhanced_layouts GL_ARB_indirect_parameters GL_ARB_internalformat_query2 GL_ARB_multi_bind GL_ARB_query_buffer_object GL_ARB_seamless_cubemap_per_texture GL_ARB_shader_draw_parameters GL_ARB_shader_group_vote GL_ARB_shading_language_include GL_ARB_texture_mirror_clamp_to_edge GL_ARB_texture_stencil8 GL_ARB_vertex_type_10f_11f_11f_rev GL_EXT_debug_label GL_EXT_shader_integer_mix GL_NVX_gpu_memory_info GL_ARB_ES3_1_compatibility GL_ARB_clip_control GL_ARB_conditional_render_inverted GL_ARB_derivative_control GL_ARB_direct_state_access GL_ARB_get_texture_sub_image GL_ARB_shader_texture_image_samples GL_ARB_texture_barrier GL_ARB_transform_feedback_overflow_query GL_EXT_shader_image_load_formatted GL_KHR_blend_equation_advanced GL_KHR_context_flush_control GL_NV_shader_atomic_int64 GL_ARB_parallel_shader_compile GL_ARB_sample_locations GL_ARB_shader_atomic_counter_ops GL_ARB_shader_ballot GL_ARB_texture_filter_minmax GL_EXT_texture_sRGB_R8 GL_KHR_no_error GL_KHR_texture_compression_astc_sliced_3d GL_NV_sample_locations GL_ARB_gl_spirv GL_ARB_spirv_extensions GL_MESA_shader_integer_functions GL_ARB_texture_filter_anisotropic GL_KHR_parallel_shader_compile GL_EXT_EGL_image_storage GL_EXT_EGL_sync GL_EXT_EGL_image_storage_compression GL_NV_ES1_1_compatibility \nWebGL 1 Extensions\tANGLE_instanced_arrays EXT_blend_minmax EXT_color_buffer_half_float EXT_depth_clamp EXT_float_blend EXT_frag_depth EXT_shader_texture_lod EXT_sRGB EXT_texture_compression_bptc EXT_texture_compression_rgtc EXT_texture_filter_anisotropic MOZ_debug OES_element_index_uint OES_fbo_render_mipmap OES_standard_derivatives OES_texture_float OES_texture_float_linear OES_texture_half_float OES_texture_half_float_linear OES_vertex_array_object WEBGL_color_buffer_float WEBGL_compressed_texture_astc WEBGL_compressed_texture_etc WEBGL_compressed_texture_s3tc WEBGL_compressed_texture_s3tc_srgb WEBGL_debug_renderer_info WEBGL_debug_shaders WEBGL_depth_texture WEBGL_draw_buffers WEBGL_lose_context\nWebGL 2 Driver WSI Info\toutOfProcess: false\ninProcess: true\nEGL_VENDOR: Mesa Project\nEGL_VERSION: 1.5\nEGL_EXTENSIONS: EGL_ANDROID_blob_cache EGL_EXT_buffer_age EGL_EXT_config_select_group EGL_EXT_create_context_robustness EGL_EXT_present_opaque EGL_EXT_query_reset_notification_strategy EGL_EXT_surface_compression EGL_EXT_swap_buffers_with_damage EGL_KHR_cl_event2 EGL_KHR_config_attribs EGL_KHR_context_flush_control EGL_KHR_create_context EGL_KHR_create_context_no_error EGL_KHR_fence_sync EGL_KHR_get_all_proc_addresses EGL_KHR_gl_colorspace EGL_KHR_gl_renderbuffer_image EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_3D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_image_base EGL_KHR_no_config_context EGL_KHR_reusable_sync EGL_KHR_surfaceless_context EGL_KHR_swap_buffers_with_damage EGL_EXT_pixel_format_float EGL_KHR_wait_sync EGL_MESA_configless_context EGL_MESA_drm_image EGL_MESA_gl_interop EGL_MESA_query_driver EGL_MESA_x11_native_visual_id \nEGL_EXTENSIONS(nullptr): EGL_EXT_client_extensions EGL_EXT_device_base EGL_EXT_device_enumeration EGL_EXT_device_query EGL_EXT_platform_base EGL_KHR_client_get_all_proc_addresses EGL_KHR_debug EGL_EXT_platform_device EGL_EXT_explicit_device EGL_EXT_platform_wayland EGL_KHR_platform_wayland EGL_MESA_platform_surfaceless\nWebGL 2 Driver Renderer\tMesa -- zink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nWebGL 2 Driver Version\t3.2 (Core Profile) Mesa 25.1.9\nWebGL 2 Driver Extensions\tGL_AMD_conservative_depth GL_AMD_draw_buffers_blend GL_AMD_gpu_shader_int64 GL_AMD_multi_draw_indirect GL_AMD_performance_monitor GL_AMD_query_buffer_object GL_AMD_seamless_cubemap_per_texture GL_AMD_shader_trinary_minmax GL_AMD_texture_texture4 GL_AMD_vertex_shader_layer GL_ANGLE_texture_compression_dxt3 GL_ANGLE_texture_compression_dxt5 GL_ARB_ES2_compatibility GL_ARB_ES3_1_compatibility GL_ARB_ES3_compatibility GL_ARB_arrays_of_arrays GL_ARB_base_instance GL_ARB_bindless_texture GL_ARB_buffer_storage GL_ARB_clear_buffer_object GL_ARB_clear_texture GL_ARB_clip_control GL_ARB_compressed_texture_pixel_storage GL_ARB_compute_shader GL_ARB_compute_variable_group_size GL_ARB_conditional_render_inverted GL_ARB_conservative_depth GL_ARB_copy_buffer GL_ARB_copy_image GL_ARB_debug_output GL_ARB_depth_buffer_float GL_ARB_depth_clamp GL_ARB_derivative_control GL_ARB_direct_state_access GL_ARB_draw_buffers GL_ARB_draw_buffers_blend GL_ARB_draw_elements_base_vertex GL_ARB_draw_indirect GL_ARB_draw_instanced GL_ARB_enhanced_layouts GL_ARB_explicit_attrib_location GL_ARB_explicit_uniform_location GL_ARB_fragment_coord_conventions GL_ARB_fragment_shader GL_ARB_framebuffer_no_attachments GL_ARB_framebuffer_object GL_ARB_framebuffer_sRGB GL_ARB_get_program_binary GL_ARB_get_texture_sub_image GL_ARB_gl_spirv GL_ARB_gpu_shader5 GL_ARB_gpu_shader_fp64 GL_ARB_gpu_shader_int64 GL_ARB_half_float_pixel GL_ARB_half_float_vertex GL_ARB_indirect_parameters GL_ARB_instanced_arrays GL_ARB_internalformat_query GL_ARB_internalformat_query2 GL_ARB_invalidate_subdata GL_ARB_map_buffer_alignment GL_ARB_map_buffer_range GL_ARB_multi_bind GL_ARB_multi_draw_indirect GL_ARB_occlusion_query2 GL_ARB_parallel_shader_compile GL_ARB_pixel_buffer_object GL_ARB_point_sprite GL_ARB_program_interface_query GL_ARB_provoking_vertex GL_ARB_query_buffer_object GL_ARB_robustness GL_ARB_sample_locations GL_ARB_sample_shading GL_ARB_sampler_objects GL_ARB_seamless_cube_map GL_ARB_seamless_cubemap_per_texture GL_ARB_separate_shader_objects GL_ARB_shader_atomic_counter_ops GL_ARB_shader_atomic_counters GL_ARB_shader_ballot GL_ARB_shader_bit_encoding GL_ARB_shader_draw_parameters GL_ARB_shader_group_vote GL_ARB_shader_image_load_store GL_ARB_shader_image_size GL_ARB_shader_objects GL_ARB_shader_precision GL_ARB_shader_storage_buffer_object GL_ARB_shader_subroutine GL_ARB_shader_texture_image_samples GL_ARB_shader_texture_lod GL_ARB_shading_language_420pack GL_ARB_shading_language_include GL_ARB_shading_language_packing GL_ARB_spirv_extensions GL_ARB_stencil_texturing GL_ARB_sync GL_ARB_texture_barrier GL_ARB_texture_border_clamp GL_ARB_texture_buffer_object GL_ARB_texture_buffer_object_rgb32 GL_ARB_texture_buffer_range GL_ARB_texture_compression_bptc GL_ARB_texture_compression_rgtc GL_ARB_texture_cube_map_array GL_ARB_texture_filter_anisotropic GL_ARB_texture_filter_minmax GL_ARB_texture_float GL_ARB_texture_gather GL_ARB_texture_mirror_clamp_to_edge GL_ARB_texture_multisample GL_ARB_texture_non_power_of_two GL_ARB_texture_query_levels GL_ARB_texture_query_lod GL_ARB_texture_rectangle GL_ARB_texture_rg GL_ARB_texture_rgb10_a2ui GL_ARB_texture_stencil8 GL_ARB_texture_storage GL_ARB_texture_storage_multisample GL_ARB_texture_swizzle GL_ARB_texture_view GL_ARB_timer_query GL_ARB_transform_feedback2 GL_ARB_transform_feedback3 GL_ARB_transform_feedback_instanced GL_ARB_transform_feedback_overflow_query GL_ARB_uniform_buffer_object GL_ARB_vertex_array_bgra GL_ARB_vertex_array_object GL_ARB_vertex_attrib_64bit GL_ARB_vertex_attrib_binding GL_ARB_vertex_buffer_object GL_ARB_vertex_shader GL_ARB_vertex_type_10f_11f_11f_rev GL_ARB_vertex_type_2_10_10_10_rev GL_ATI_blend_equation_separate GL_ATI_meminfo GL_ATI_texture_float GL_EXT_EGL_image_storage GL_EXT_EGL_image_storage_compression GL_EXT_EGL_sync GL_EXT_abgr GL_EXT_blend_equation_separate GL_EXT_debug_label GL_EXT_draw_buffers2 GL_EXT_draw_instanced GL_EXT_framebuffer_blit GL_EXT_framebuffer_multisample GL_EXT_framebuffer_multisample_blit_scaled GL_EXT_framebuffer_object GL_EXT_framebuffer_sRGB GL_EXT_packed_depth_stencil GL_EXT_packed_float GL_EXT_pixel_buffer_object GL_EXT_provoking_vertex GL_EXT_shader_image_load_formatted GL_EXT_shader_integer_mix GL_EXT_texture_array GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_rgtc GL_EXT_texture_compression_s3tc GL_EXT_texture_filter_anisotropic GL_EXT_texture_integer GL_EXT_texture_sRGB GL_EXT_texture_sRGB_R8 GL_EXT_texture_sRGB_decode GL_EXT_texture_shared_exponent GL_EXT_texture_snorm GL_EXT_texture_storage GL_EXT_texture_swizzle GL_EXT_timer_query GL_EXT_transform_feedback GL_EXT_vertex_array_bgra GL_EXT_vertex_attrib_64bit GL_IBM_multimode_draw_arrays GL_KHR_blend_equation_advanced GL_KHR_context_flush_control GL_KHR_debug GL_KHR_no_error GL_KHR_parallel_shader_compile GL_KHR_texture_compression_astc_ldr GL_KHR_texture_compression_astc_sliced_3d GL_MESA_pack_invert GL_MESA_shader_integer_functions GL_MESA_texture_signed_rgba GL_NVX_gpu_memory_info GL_NV_conditional_render GL_NV_copy_image GL_NV_depth_clamp GL_NV_packed_depth_stencil GL_NV_sample_locations GL_NV_shader_atomic_float GL_NV_shader_atomic_int64 GL_NV_texture_barrier GL_OES_EGL_image GL_S3_s3tc\nWebGL 2 Extensions\tEXT_color_buffer_float EXT_depth_clamp EXT_float_blend EXT_texture_compression_bptc EXT_texture_compression_rgtc EXT_texture_filter_anisotropic MOZ_debug OES_draw_buffers_indexed OES_texture_float_linear WEBGL_compressed_texture_astc WEBGL_compressed_texture_etc WEBGL_compressed_texture_s3tc WEBGL_compressed_texture_s3tc_srgb WEBGL_debug_renderer_info WEBGL_debug_shaders WEBGL_lose_context\nWindow Protocol\twayland\nTarget Frame Rate\t60\nWebGPU Default Adapter\t{\n  \"navigator.gpu\": null\n}\nWebGPU Fallback Adapter\t{\n  \"navigator.gpu\": null\n}\nGPU #1\nActive\tYes\nDescription\tzink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nVendor ID\tMesa\nDevice ID\tzink Vulkan 1.2(NVIDIA GeForce RTX 4070 SUPER (NVIDIA_PROPRIETARY))\nDriver Vendor\tmesa/zink\nDriver Version\t25.1.9.0\nRAM\t0\nDiagnostics\nAzureCanvasBackend\tskia\nAzureContentBackend\tskia\nAzureFallbackCanvasBackend\tskia\nCMSOutputProfile\tEmpty profile data\nDisplay0\t3840x2160@60Hz scales:2.000000|2.000000\nDisplay1\t3840x2160@120Hz scales:2.000000|2.000000\nDisplay2\t1920x1080@60Hz scales:1.000000|1.000000\nDisplayCount\t3\nFont Visibility Debug Info\tLinux Unknown - ID=alpine\nDecision Log\nHW_COMPOSITING\t\ndefault\tavailable\t\t\n\nOPENGL_COMPOSITING\t\ndefault\tavailable\t\t\n\nWEBRENDER\t\ndefault\tavailable\t\t\n\nWEBRENDER_COMPOSITOR\t\ndefault\tdisabled\tDisabled by default\tBlocklisted; failure code FEATURE_FAILURE_DISABLED\nenv\tblocklisted\tBlocklisted by gfxInfo\tBlocklisted; failure code FEATURE_FAILURE_WEBRENDER_COMPOSITOR_DISABLED\n\nWEBRENDER_PARTIAL\t\ndefault\tavailable\t\t\n\nWEBRENDER_SHADER_CACHE\t\ndefault\tdisabled\tDisabled by default\tBlocklisted; failure code FEATURE_FAILURE_DISABLED\n\nWEBRENDER_OPTIMIZED_SHADERS\t\ndefault\tavailable\t\t\n\nWEBRENDER_ANGLE\t\ndefault\tavailable\t\t\nenv\tunavailable\tOS not supported\tBlocklisted; failure code FEATURE_FAILURE_OS_NOT_SUPPORTED\n\nWEBRENDER_DCOMP_PRESENT\t\ndefault\tavailable\t\t\nuser\tdisabled\tUser disabled via pref\tBlocklisted; failure code FEATURE_FAILURE_DCOMP_PREF_DISABLED\nenv\tunavailable\tRequires GPU process\tBlocklisted; failure code FEATURE_FAILURE_NO_GPU_PROCESS\nruntime\tunavailable\tRequires ANGLE\tBlocklisted; failure code FEATURE_FAILURE_DCOMP_NOT_ANGLE\n\nWEBRENDER_SCISSORED_CACHE_CLEARS\t\ndefault\tavailable\t\t\n\nWEBGPU\t\ndefault\tavailable\t\t\nruntime\tblocked\tWebGPU cannot be enabled unless in Nightly or on Windows.\tBlocklisted; failure code WEBGPU_DISABLE_RELEASE_OR_NON_WINDOWS\n\nX11_EGL\t\ndefault\tavailable\t\t\n\nDMABUF\t\ndefault\tavailable\t\t\nruntime\tfailed\tFailed to configure\tBlocklisted; failure code FEATURE_FAILURE_NO_DRM_DEVICE\n\nHARDWARE_VIDEO_DECODING\t\ndefault\tavailable\t\t\nenv\tblocklisted\tBlocklisted by gfxInfo\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_DECODING_TEST_FAILED\nruntime\tunavailable\tForce disabled by gfxInfo\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_DECODING_TEST_FAILED\n\nHARDWARE_VIDEO_ENCODING\t\ndefault\tavailable\t\t\n\nDMABUF_SURFACE_EXPORT\t\ndefault\tavailable\t\t\nenv\tblocked\tBlocklisted by gfxInfo\tBlocklisted; failure code FEATURE_FAILURE_BROKEN_DRIVER\n\nBACKDROP_FILTER\t\ndefault\tavailable\t\t\n\nCANVAS_RENDERER_THREAD\t\ndefault\tavailable\t\t\n\nACCELERATED_CANVAS2D\t\ndefault\tavailable\t\t\n\nREMOTE_CANVAS\t\ndefault\tdisabled\tDisabled via pref\tBlocklisted; failure code FEATURE_FAILURE_DISABLED\nenv\tunavailable-no-gpu-process\tDisabled without GPU process\tBlocklisted; failure code FEATURE_REMOTE_CANVAS_NO_GPU_PROCESS\nruntime\tblocked\tPlatform not supported\tBlocklisted; failure code FEATURE_REMOTE_CANVAS_NOT_WINDOWS\n\nDMABUF_WEBGL\t\ndefault\tavailable\t\t\n\nVP8_HW_ENCODE\t\ndefault\tavailable\t\t\nenv\tblocklisted\t#BLOCKLIST_FEATURE_FAILURE_VIDEO_ENCODING_MISSING\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_ENCODING_MISSING\n\nVP9_HW_ENCODE\t\ndefault\tavailable\t\t\nenv\tblocklisted\t#BLOCKLIST_FEATURE_FAILURE_VIDEO_ENCODING_MISSING\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_ENCODING_MISSING\n\nH264_HW_ENCODE\t\ndefault\tavailable\t\t\nenv\tblocklisted\t#BLOCKLIST_FEATURE_FAILURE_VIDEO_ENCODING_MISSING\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_ENCODING_MISSING\n\nAV1_HW_ENCODE\t\ndefault\tavailable\t\t\nenv\tblocklisted\t#BLOCKLIST_FEATURE_FAILURE_VIDEO_ENCODING_MISSING\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_ENCODING_MISSING\n\nHEVC_HW_ENCODE\t\ndefault\tavailable\t\t\nenv\tblocklisted\t#BLOCKLIST_FEATURE_FAILURE_VIDEO_ENCODING_MISSING\tBlocklisted; failure code FEATURE_FAILURE_VIDEO_ENCODING_MISSING\n\nGL_NORM16_TEXTURES\t\ndefault\tavailable\t\t\n\nFailure Log\n(#0) Error\tNo GPUs detected via PCI\n(#1) Error\tvaapitest: ERROR\n(#2) Error\tvaapitest: VA-API test failed: failed to open renderDeviceFD.\nMedia\nAudio Backend\talsa\nMax Channels\t0\nPreferred Sample Rate\t44100\nRoundtrip latency (standard deviation)\t...\nCodec Support Information\t\nCodec Name\tSoftware Decoding\tHardware Decoding\tSoftware Encoding\tHardware Encoding\nH264\tSupported\tUnsupported\tUnsupported\tUnsupported\nVP9\tSupported\tUnsupported\tUnsupported\tUnsupported\nVP8\tSupported\tUnsupported\tUnsupported\tUnsupported\nAV1\tSupported\tUnsupported\tUnsupported\tUnsupported\nHEVC\tSupported\tUnsupported\tUnsupported\tUnsupported\nAAC\tSupported\tUnsupported\tUnsupported\tUnsupported\nMP3\tSupported\tUnsupported\tUnsupported\tUnsupported\nOpus\tSupported\tUnsupported\tUnsupported\tUnsupported\nVorbis\tSupported\tUnsupported\tUnsupported\tUnsupported\nFLAC\tSupported\tUnsupported\tUnsupported\tUnsupported\nWave\tSupported\tUnsupported\tUnsupported\tUnsupported\n\nOutput Devices\nName\tGroup\tVendor\tState\tPreferred\tFormat\tChannels\tRate\tLatency\nInput Devices\nName\tGroup\tVendor\tState\tPreferred\tFormat\tChannels\tRate\tLatency\nContent Decryption Modules Information\nKey System Name\tVideo Robustness\tAudio Robustness\tCapabilities\tClear Lead\tHDCP 2.2 Compatible\norg.w3.clearkey\t\t\t{\"persistent\":\"Optional\",\"distinctive\":\"NotAllowed\",\"sessionType\":\"[Temporary]\",\"codec\":{\"decodingAndDecrypting\":[],\"decryptingOnly\":[\"h264(all)\",\"aac(all)\",\"flac(all)\",\"opus(all)\",\"vp9(all)\",\"av1(all)\",\"vorbis(all)\",\"vp8(all)\"]}}\tNo\tNo\nEnvironment Variables\nName\tValueMOZ_ENABLE_WAYLAND\t1\nGDK_BACKEND\twayland\nMOZ_ASSUME_USER_NS\t1\nMOZ_LAUNCHED_CHILD\t\nMOZ_APP_SILENT_START\t\nMOZ_REMOTE_ALLOW_SYSTEM_ACCESS\t1\nXRE_PROFILE_PATH\t\nXRE_PROFILE_LOCAL_PATH\t\nXRE_START_OFFLINE\t\nXRE_BINARY_PATH\t\nXRE_RESTARTED_BY_PROFILE_MANAGER\t\nMOZ_MARIONETTE\t1\nRemote Settings\nStatus\t\nOK\n\nLast check\t\nLocal timestamp\t\nHistory\t\nStatus\tDate\tInfos\nRemote Experiments\nName\tExperiment Branch\n\nSee about:studies for more information, including how to disable individual experiments or to disable Firefox from running this type of experiment in the future.\n\nImportant Modified Preferences\nName\tValueapz.content_response_timeout\t60000\nbrowser.contentblocking.category\tstandard\nbrowser.search.update\tfalse\nbrowser.sessionstore.resume_from_crash\tfalse\nbrowser.startup.homepage_override.mstone\tignore\nbrowser.tabs.remote.unloadDelayMs\t0\nbrowser.tabs.warnOnCloseOtherTabs\tfalse\nbrowser.tabs.warnOnOpen\tfalse\nbrowser.toolbars.bookmarks.visibility\tnever\nbrowser.urlbar.merino.endpointURL\t\nbrowser.urlbar.placeholderName\tGoogle\nbrowser.urlbar.suggest.searches\tfalse\ndom.disable_open_during_load\tfalse\ndom.file.createInChild\ttrue\ndom.forms.autocomplete.formautofill\ttrue\ndom.input_events.security.minNumTicks\t0\ndom.input_events.security.minTimeElapsedInMS\t0\ndom.ipc.processPriorityManager.enabled\tfalse\ndom.ipc.reportProcessHangs\tfalse\ndom.max_script_run_time\t0\ndom.navigation.navigationRateLimit.count\t0\ndom.push.connection.enabled\tfalse\ndom.screenorientation.allow-lock\ttrue\ndom.successive_dialog_time_limit\t0\nextensions.lastAppVersion\t142.0\ngeneral.useragent.updates.enabled\tfalse\nmedia.gmp.storage.version.observed\t1\nnetwork.connectivity-service.enabled\tfalse\nnetwork.cookie.CHIPS.lastMigrateDatabase\t2\nnetwork.http.phishy-userpass-length\t255\nnetwork.manage-offline-status\tfalse\nnetwork.sntp.pools\t%(server)s\nprivacy.bounceTrackingProtection.hasMigratedUserActivationData\ttrue\nprivacy.sanitize.pending\t[{\"id\":\"newtab-container\",\"itemsToClear\":[],\"options\":{}}]\nsecurity.certerrors.mitm.priming.enabled\tfalse\nsecurity.fileuri.strict_origin_policy\tfalse\nsecurity.notification_enable_delay\t0\nsecurity.remote_settings.intermediates.enabled\tfalse\nservices.sync.engine.addresses.available\ttrue\nsignon.autofillForms\tfalse\nsignon.rememberSignons\tfalse\nImportant Locked Preferences\nName\tValueextensions.formautofill.creditCards.os-auth.locked.enabled\tfalse\nfission.autostart.session\ttrue\nmedia.utility-process.enabled\ttrue\nsignon.management.page.os-auth.locked.enabled\tfalse\nPlaces Database\nIntegrity\tVerify Integrity\nStatistics\tShow Statistics\nAccessibility\nActivated\tfalse\nPrevent Accessibility\t0\nLibrary Versions\n\tExpected minimum version\tVersion in use\nNSPR\t4.36\t4.36\nNSS\t3.114\t3.114\nNSSSMIME\t3.114\t3.114\nNSSSSL\t3.114\t3.114\nNSSUTIL\t3.114\t3.114\nSandbox\nSeccomp-BPF (System Call Filtering)\ttrue\nSeccomp Thread Synchronization\ttrue\nUser Namespaces\ttrue\nContent Process Sandboxing\ttrue\nMedia Plugin Sandboxing\ttrue\nContent Process Sandbox Level\t6\nEffective Content Process Sandbox Level\t6\nRejected System Calls\n#\tSeconds Ago\tPID\tTID\tProcess Type\tSyscall\tArguments\nStartup Cache\nDisk Cache Path\t/tmp/trames-support-firefox/wayland-profile/startupCache/startupCache.8.little\nIgnore Disk Cache\tfalse\nFound Disk Cache on Init\ttrue\nWrote to Disk Cache\tfalse\nInternationalization & Localization\nApplication Settings\nRequested Locales\t[\"en-US-posix\"]\nAvailable Locales\t[\"en-US\"]\nApp Locales\t[\"en-US\"]\nRegional Preferences\t[\"en-US-posix\"]\nDefault Locale\t\"en-US\"\nOperating System\nSystem Locales\t[\"en-US-posix\"]\nRegional Preferences\t[\"en-US-posix\"]\nRemote Debugging (Chromium Protocol)\nAccepting Connections\tfalse\nURL\t\nPrinting\nTroubleshooting\tClear saved print settings\nModified print settings\nName\tValue\nContent Analysis (DLP)\nActive\tfalse\nConnected to Agent\t\nAgent Path\t\nAgent Failed Signature Verification\t\nRequest Count\t"
+    }
+  },
+  "browser_exit": 0,
+  "shutdown": "Stopped alpine-native\n",
+  "seconds": 74.05
+}

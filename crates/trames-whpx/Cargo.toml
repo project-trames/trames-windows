@@ -14,7 +14,7 @@ trames-platform = { path = "../../runtime/crates/trames-platform" }
 trames-shared = { path = "../../runtime/crates/trames-shared" }
 trames-execution.workspace = true
 trames-x86_64.workspace = true
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

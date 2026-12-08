@@ -59,6 +59,12 @@ nsIGfxInfo 的完整特性 JSON，不把它们写成 WebRender 内部状态验�
 没有扩展为完整 OpenGL/Vulkan conformance。启动仍较慢。视频解码不在此批支持内。
 Stable 的原有组件哈希保持一致；未创建第三套安装、registry 或 guest 克隆。
 
+## 后续启动修复
+
+[启动与后台任务修复](windows-firefox-startup-20261208.md) 已取得完整 about:support、
+Marionette 会话和实际 WebRender 内部状态；上节的失败是本记录当时的历史结果。
+后续报告另保留一次尚未归因的退出等待超时及连续三次自然退出复测。
+
 ## 最终 dev 安装复验
 
 已从干净源码构建并安装到既有 dev：产品 `01fc460795b36938e5f9e4ee9e5a7a6848554155`，

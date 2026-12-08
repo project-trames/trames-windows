@@ -271,17 +271,30 @@ impl Executor {
             self.shadow_faults += 1;
         }
         let va = address & !4095;
+        let vm = &self.vm;
+        if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
+            // Admit the untouched extent before a page check materializes its
+            // sparse first page. Runtime refuses nonuniform/bounded/COW cases.
+            // Keep 4KiB PTEs and exact page byte gates after native GPA admission.
+            unsafe { memory.export_hardware_range(va, || vm.range()) }
+                .map_err(|error| Self::memory(state, error))?;
+        }
         memory
             .check(address, 1, access)
             .map_err(|error| Self::memory(state, error))?;
-        let vm = &self.vm;
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
         let (owner, info) = unsafe {
             memory.export_hardware_page_with_mapping(
                 va,
                 access,
-                |bytes| vm.page(bytes),
+                |bytes| {
+                    if memory.hardware_ranges_enabled() {
+                        vm.dense_page(bytes)
+                    } else {
+                        vm.page(bytes)
+                    }
+                },
                 |mapping| vm.import(mapping),
             )
         }

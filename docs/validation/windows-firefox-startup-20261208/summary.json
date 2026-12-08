@@ -1,0 +1,265 @@
+{
+  "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+  "accepted_production_source_sha256": {
+    "crates/trames-whpx/Cargo.toml": "a186620efc190b855a09b2659bf295a65f992e25487aa0a33ff7bd4d0b8a33ab",
+    "crates/trames-whpx/src/windows/engine.rs": "67c1e5e69fe21f27e5ec16bf23ada18c5e2efe50238fa27abcc72e5f4332cce3",
+    "crates/trames-whpx/src/windows/storage.rs": "0139d6a3ce2b5f06ae2cce3fc325d40c467744eef7d93a344a2d1e3457010a48",
+    "crates/trames-whpx/src/windows/storage/range.rs": "1af677ac18da3ad84b6e4dec8c2c9bc436edea6a5d1715eaa90a8ec4fb8fffd5",
+    "crates/trames-whpx/src/windows/storage/dense.rs": "3a82a524a2b7b10654c7405a2b75ea7ffb12fd2d9e74f8d296ae6877329a7c24",
+    "runtime/crates/trames-session/src/lib.rs": "8f3ec3280002fe891e8e10fddab6d65d9557373f671d209e9702a523deca5aa1"
+  },
+  "candidate_build": {
+    "version": 1,
+    "channel_protocol": 1,
+    "channel": "dev",
+    "product_revision": "4c159f125bc4fd0ca35cbedfd7370fbbdf5ce622",
+    "runtime_revision": "599c5467ee46d5a96022a550d6ab06ea1706917c",
+    "dirty": true,
+    "built_utc": "2026-12-08T07:20:02.4378865Z"
+  },
+  "whpx_tests": {
+    "passed": 26,
+    "failed": 0
+  },
+  "shared_policy_tests": {
+    "apple_arm64_passed": 3,
+    "apple_amd64_abi_passed": 3,
+    "linux_amd64_check": "passed",
+    "apple_clippy": "passed"
+  },
+  "marionette_session_seconds": 40.512,
+  "socket_connect_seconds": 16.56,
+  "about_support_characters": 27919,
+  "graphics": {
+    "features": {
+      "compositor": "webrender",
+      "hwCompositing": {
+        "status": "available"
+      },
+      "gpuProcess": {
+        "status": "unused"
+      },
+      "webrender": {
+        "status": "available"
+      },
+      "wrCompositor": {
+        "status": "blocklisted:FEATURE_FAILURE_WEBRENDER_COMPOSITOR_DISABLED"
+      },
+      "openglCompositing": {
+        "status": "available"
+      },
+      "omtp": {
+        "status": "unused"
+      }
+    },
+    "startup": {
+      "process": "2026-12-08T07:22:28.050Z",
+      "start": "2026-12-08T07:22:38.858Z",
+      "main": "2026-12-08T07:22:43.352Z",
+      "selectProfile": "2026-12-08T07:22:46.204Z",
+      "afterProfileLocked": "2026-12-08T07:22:48.883Z",
+      "startupCrashDetectionBegin": "2026-12-08T07:22:51.098Z",
+      "firstPaint": "2026-12-08T07:23:01.946Z",
+      "firstPaint2": "2026-12-08T07:23:01.945Z",
+      "sessionRestoreInit": "2026-12-08T07:22:53.648Z",
+      "sessionRestored": "2026-12-08T07:23:02.268Z",
+      "createTopLevelWindow": "2026-12-08T07:22:54.102Z",
+      "firstLoadURI": "2026-12-08T07:23:01.964Z"
+    },
+    "contentSandboxLevel": 6,
+    "graphicsPreferences": [
+      {
+        "name": "gfx.webrender.all",
+        "user": false,
+        "value": false
+      },
+      {
+        "name": "gfx.webrender.software",
+        "user": false,
+        "value": false
+      },
+      {
+        "name": "gfx.webrender.force-disabled",
+        "user": false,
+        "value": false
+      },
+      {
+        "name": "layers.acceleration.force-enabled",
+        "user": false,
+        "value": false
+      },
+      {
+        "name": "webgl.force-enabled",
+        "user": false,
+        "value": false
+      },
+      {
+        "name": "webgl.disabled",
+        "user": false,
+        "value": false
+      }
+    ]
+  },
+  "webgl_normal_repeats": [
+    {
+      "mode": "webgl",
+      "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=115f15761616465bbeff74c7b9b50393",
+      "automation": false,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "windows": [
+        {
+          "hwnd": 3483040,
+          "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} — Mozilla Firefox",
+          "visible": true,
+          "children": [
+            3351446,
+            2564892,
+            3548020,
+            4530966
+          ]
+        }
+      ],
+      "captures": [
+        {
+          "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-firefox-followup-20261208\\early-close-gpu-332396.bgra",
+          "metadata": {
+            "device": "NVIDIA GeForce RTX 4070 SUPER",
+            "device_type": 2,
+            "frame": 66,
+            "gpu_planes": 1,
+            "height": 1384,
+            "surfaces": 2,
+            "vendor": 4318,
+            "width": 2024
+          }
+        }
+      ],
+      "ready_seconds": 51.657,
+      "exit": 0,
+      "closed": true,
+      "seconds": 72.45,
+      "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n"
+    },
+    {
+      "mode": "webgl",
+      "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=2985794424fd4636b9d43c2756b5a2ce",
+      "automation": false,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "windows": [
+        {
+          "hwnd": 3875646,
+          "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} — Mozilla Firefox",
+          "visible": true,
+          "children": [
+            2630428,
+            5907918,
+            6234922,
+            4531090
+          ]
+        }
+      ],
+      "captures": [
+        {
+          "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-firefox-followup-20261208\\early-close-gpu-28231c.bgra",
+          "metadata": {
+            "device": "NVIDIA GeForce RTX 4070 SUPER",
+            "device_type": 2,
+            "frame": 77,
+            "gpu_planes": 1,
+            "height": 1384,
+            "surfaces": 2,
+            "vendor": 4318,
+            "width": 2024
+          }
+        }
+      ],
+      "ready_seconds": 53.652,
+      "exit": 0,
+      "closed": true,
+      "seconds": 74.21,
+      "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n"
+    },
+    {
+      "mode": "webgl",
+      "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=60ff1ef1b06941d38320d8743072e79e",
+      "automation": false,
+      "webgl": {
+        "glError": 0,
+        "passed": true,
+        "pixel": [
+          255,
+          127,
+          0,
+          255
+        ],
+        "frames": 12,
+        "contextLost": false,
+        "version": "WebGL 2.0",
+        "renderer": "GeForce GTX 980, or similar"
+      },
+      "windows": [
+        {
+          "hwnd": 5579590,
+          "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} — Mozilla Firefox",
+          "visible": true,
+          "children": [
+            6300458,
+            3285936,
+            6103852,
+            4989778
+          ]
+        }
+      ],
+      "captures": [
+        {
+          "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-firefox-followup-20261208\\early-close-gpu-60232a.bgra",
+          "metadata": {
+            "device": "NVIDIA GeForce RTX 4070 SUPER",
+            "device_type": 2,
+            "frame": 53,
+            "gpu_planes": 1,
+            "height": 1384,
+            "surfaces": 2,
+            "vendor": 4318,
+            "width": 2024
+          }
+        }
+      ],
+      "ready_seconds": 49.408,
+      "exit": 0,
+      "closed": true,
+      "seconds": 68.25,
+      "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n"
+    }
+  ],
+  "unresolved": [
+    "One normal WM_CLOSE -> CLI wait exceeded120s; three later same-binary runs passed, blocked-state root cause unknown."
+  ],
+  "evidence_sha256": "25af25162360ec9c8d2771f780fbaaad413332c65d31fad6088410b0d1f415a6"
+}

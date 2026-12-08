@@ -7,7 +7,9 @@ use trames_memory::{HardwareStorage, HardwareWait, MemoryError, SharedMapping};
 use trames_platform::fd::{AsRawFd, RawFd};
 const PAGE: usize = 4096;
 const FIRST_GPA: u64 = 0x4000_0000;
+mod dense;
 mod private;
+mod range;
 #[derive(Default)]
 struct Addresses {
     next: u64,
@@ -15,6 +17,8 @@ struct Addresses {
     live: usize,
     owners: BTreeMap<u64, Weak<Storage>>,
     retired: BTreeMap<u64, Backing>,
+    ranges: BTreeMap<u64, Weak<range::Range>>,
+    free_ranges: Vec<u64>,
 }
 #[derive(Default)]
 struct Leases {
@@ -27,9 +31,11 @@ pub(super) struct Pool {
     addresses: Mutex<Addresses>,
     imports: Mutex<BTreeMap<(u64, u64, u64), Weak<Storage>>>,
     private: private::Allocator,
+    dense: dense::Allocator,
 }
 enum Backing {
     Private(private::Page),
+    Dense(dense::Page),
     Imported(SharedMapping),
 }
 
@@ -53,9 +59,16 @@ impl Storage {
     fn new(partition: &Arc<Partition>, backing: Backing) -> Result<Arc<Self>> {
         let pointer = match &backing {
             Backing::Private(page) => page.pointer() as usize,
+            Backing::Dense(page) => page.pointer() as usize,
             Backing::Imported(mapping) => mapping.pointer() as usize,
         };
-        let gpa = {
+        let dense = match &backing {
+            Backing::Dense(page) => Some((page.gpa(), page.premapped)),
+            _ => None,
+        };
+        let gpa = if let Some((gpa, _)) = dense {
+            gpa
+        } else {
             let mut addresses = partition.storage.addresses.lock().unwrap();
             let gpa = if let Some(gpa) = addresses.free.pop() {
                 gpa
@@ -80,7 +93,9 @@ impl Storage {
             retired: std::sync::atomic::AtomicBool::new(false),
             import_key: OnceLock::new(),
         };
-        storage.map()?;
+        if !dense.is_some_and(|(_, premapped)| premapped) {
+            storage.map()?;
+        }
         storage.mapped = true;
         let storage = Arc::new(storage);
         partition
@@ -94,7 +109,7 @@ impl Storage {
     }
     fn map(&self) -> Result<()> {
         let writable = match &*self.backing {
-            Backing::Private(_) => true,
+            Backing::Private(_) | Backing::Dense(_) => true,
             Backing::Imported(mapping) => mapping.writable(),
         };
         let flags = WHvMapGpaRangeFlagRead
@@ -157,7 +172,8 @@ impl Drop for Storage {
         }
         let backing = unsafe { ManuallyDrop::take(&mut self.backing) };
         let mapped = self.mapped && !self.retired.load(std::sync::atomic::Ordering::Relaxed);
-        let batch = mapped && matches!(&backing, Backing::Private(_));
+        let dense = matches!(&backing, Backing::Dense(_));
+        let batch = mapped && matches!(&backing, Backing::Private(_) | Backing::Dense(_));
         if mapped
             && !batch
             && unsafe { (self.partition.api.unmap)(self.partition.handle, self.gpa, PAGE as u64) }
@@ -169,7 +185,9 @@ impl Drop for Storage {
         let retired = {
             let mut addresses = self.partition.storage.addresses.lock().unwrap();
             addresses.owners.remove(&self.gpa);
-            addresses.live -= 1;
+            if !dense {
+                addresses.live -= 1;
+            }
             if batch {
                 addresses.retired.insert(self.gpa, backing);
                 // Only private 4KiB owners batch. Imported views may retain a
@@ -178,7 +196,9 @@ impl Drop for Storage {
                 // partition destruction. Never free/reuse GPA/backing early.
                 (addresses.retired.len() >= 64).then(|| std::mem::take(&mut addresses.retired))
             } else {
-                addresses.free.push(self.gpa);
+                if !dense {
+                    addresses.free.push(self.gpa);
+                }
                 drop(addresses);
                 drop(backing);
                 None
@@ -207,7 +227,10 @@ impl Partition {
             let ok = unsafe { (self.api.unmap)(self.handle, base, (run.len() * PAGE) as u64) } >= 0;
             for (gpa, backing) in run {
                 if ok {
-                    free.push(gpa);
+                    if matches!(&backing, Backing::Private(_)) {
+                        free.push(gpa);
+                    }
+                    // Dense page GPAs belong to their retained arena.
                     // Never hold allocation/cache locks during owner teardown.
                     drop(backing);
                 } else {
@@ -233,7 +256,7 @@ unsafe impl HardwareStorage for Storage {
         !self.retired.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn relocatable(&self) -> bool {
-        matches!(&*self.backing, Backing::Private(_))
+        matches!(&*self.backing, Backing::Private(_) | Backing::Dense(_))
     }
     unsafe fn retire_for_relocation(&self) -> bool {
         if !self.relocatable() {
@@ -294,6 +317,21 @@ impl Partition {
             }
         }
         Storage::new(self, Backing::Private(page))
+            .map(|s| s as Arc<dyn HardwareStorage>)
+            .map_err(|_| MemoryError::BackingIo(12))
+    }
+    pub(super) fn dense_page(
+        self: &Arc<Self>,
+        bytes: Option<&[u8]>,
+    ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
+        let page = self.storage.dense.allocate(self)?;
+        if let Some(bytes) = bytes {
+            assert_eq!(bytes.len(), PAGE);
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), page.pointer(), PAGE);
+            }
+        }
+        Storage::new(self, Backing::Dense(page))
             .map(|s| s as Arc<dyn HardwareStorage>)
             .map_err(|_| MemoryError::BackingIo(12))
     }
@@ -364,13 +402,19 @@ impl Partition {
         }))
     }
     pub(super) fn known_page(&self, gpa: u64) -> bool {
-        self.storage
-            .addresses
-            .lock()
-            .unwrap()
+        let addresses = self.storage.addresses.lock().unwrap();
+        addresses
             .owners
             .get(&(gpa & !4095))
             .is_some_and(|owner| owner.strong_count() != 0)
+            || addresses
+                .ranges
+                .range(..=gpa)
+                .next_back()
+                .is_some_and(|(&base, owner)| {
+                    gpa - base < trames_memory::HARDWARE_MAPPING_CHUNK_SIZE
+                        && owner.strong_count() != 0
+                })
     }
     pub(super) fn slot_count(&self) -> usize {
         self.storage.addresses.lock().unwrap().live
@@ -381,15 +425,23 @@ impl Partition {
     pub(super) fn wait_for_lease(&self, gpa: u64) -> Result<(Option<Arc<HardwareWait>>, u64)> {
         // Subscribe only to the faulted physical page. An unrelated console,
         // device or address space borrow never postpones this CPU's retry.
-        let owner = self
-            .storage
-            .addresses
-            .lock()
-            .unwrap()
-            .owners
-            .get(&(gpa & !4095))
-            .and_then(Weak::upgrade)
-            .ok_or_else(|| Error("WHPX faulted storage has retired".into()))?;
+        let owner = {
+            let addresses = self.storage.addresses.lock().unwrap();
+            if let Some(owner) = addresses.owners.get(&(gpa & !4095)).and_then(Weak::upgrade) {
+                owner
+            } else if let Some(range) = addresses
+                .ranges
+                .range(..=gpa)
+                .next_back()
+                .filter(|(base, _)| gpa - **base < trames_memory::HARDWARE_MAPPING_CHUNK_SIZE)
+                .and_then(|(_, range)| range.upgrade())
+            {
+                drop(addresses);
+                return Ok(range.wait(((gpa - range.physical_address()) as usize) & !(PAGE - 1)));
+            } else {
+                return Err(Error("WHPX faulted storage has retired".into()));
+            }
+        };
         let mut leases = owner.hosts.lock().unwrap();
         let wait = if leases.count != 0 {
             let wait = Arc::new(HardwareWait::default());
@@ -495,5 +547,55 @@ mod tests {
         drop(l);
         drop(r);
         assert!(!vm.storage.imports.lock().unwrap().contains_key(&key));
+    }
+    #[test]
+    fn dense_private_slots_share_registration_but_reuse_zeroes_and_page_gates() {
+        let vm = Partition::shared().unwrap();
+        let allocator = dense::Allocator::default();
+        let allocate =
+            || Storage::new(&vm, Backing::Dense(allocator.allocate(&vm).unwrap())).unwrap();
+        let mut pages: Vec<_> = (0..128).map(|_| allocate()).collect();
+        let length = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+        let base = pages[0].gpa & !(length - 1);
+        assert!(pages.iter().all(|p| p.gpa & !(length - 1) == base));
+        pages[0].begin();
+        pages[1].begin();
+        let a = vm.wait_for_lease(pages[0].gpa).unwrap().0.unwrap();
+        let b = vm.wait_for_lease(pages[1].gpa).unwrap().0.unwrap();
+        pages[0].end();
+        assert!(a.ready());
+        assert!(!b.ready());
+        pages[1].end();
+        assert!(b.ready());
+        let old: BTreeSet<_> = pages[..64].iter().map(|p| p.gpa).collect();
+        for page in &pages[..64] {
+            page.begin();
+            unsafe {
+                page.pointer().cast::<u64>().write(713);
+            }
+            page.end();
+        }
+        let survivors = pages.split_off(64);
+        drop(pages);
+        let replacements: Vec<_> = (0..128).map(|_| allocate()).collect();
+        let mut reused = false;
+        for page in &replacements {
+            if old.contains(&page.gpa) {
+                reused = true;
+            }
+            page.begin();
+            let value = unsafe { page.pointer().cast::<u64>().read() };
+            page.end();
+            assert_eq!(
+                value, 0,
+                "reused slots must not expose previous private bytes"
+            );
+        }
+        assert!(
+            reused,
+            "retired slots should be reusable within their original arena"
+        );
+        drop(survivors);
+        drop(replacements);
     }
 }
