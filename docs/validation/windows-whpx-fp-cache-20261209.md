@@ -55,3 +55,8 @@ restore 均耗减少约70%；整体墙钟差距不足以证明稳定加速。累
 
 安装：本次先以已核对三文件 SHA-256 的开发构建验收，再以正式提交元数据安装；
 最终 clean-dev 核验另行记录，避免把脏工作树测试冒充已提交制品。
+
+正式安装核验：clean dev `4638f2a71a3c9ec3455564dff9e9801a722914a9` / Runtime
+`af703e1d405289873cf142a01b38505c7b05030b`；EGL 为 RTX 4070 SUPER zink，60 帧
+Vulkan 与 guest timer probe 通过，cpus=all、所有环境已停止、stable 组件 SHA-256
+与原基线一致。见本目录 installed-smoke/components JSON 与 timer CSV。
