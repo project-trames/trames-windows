@@ -356,6 +356,20 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
         assert_eq!(file.read_at(0, 8).unwrap(), 73u64.to_le_bytes());
         assert_eq!(executor.writes.bindings.len(), 1);
     }
+    // Finish the final structural join before measuring data-only joins.
+    let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE + 16);
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    let queries = executor.write_frame_queries;
+    for _ in 0..32 {
+        let before = revision.load(Relaxed);
+        let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE + 16);
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert!(revision.load(Relaxed) > before);
+    }
+    assert_eq!(
+        executor.write_frame_queries, queries,
+        "data-only joins must retain publication membership without token queries"
+    );
     memory.protect(DATA, PAGE as u64, Permissions::R).unwrap();
     let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE);
     assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");

@@ -43,6 +43,7 @@ struct AddressSpace {
     ranges: BTreeMap<u64, NativeRange>,
     writes: Writes,
     version: Option<(u64, u64)>,
+    publication: Option<trames_memory::HardwarePublication>,
     used: u64,
 }
 pub(crate) struct Executor {
@@ -67,6 +68,7 @@ pub(crate) struct Executor {
     #[cfg(test)]
     mapping_inspections: usize,
     version: Option<(u64, u64)>,
+    publication: Option<trames_memory::HardwarePublication>,
     wait: Option<Arc<HardwareWait>>,
 }
 impl Executor {
@@ -101,6 +103,7 @@ impl Executor {
             #[cfg(test)]
             mapping_inspections: 0,
             version: None,
+            publication: None,
             wait: None,
         })
     }
@@ -175,6 +178,7 @@ impl Executor {
                         ranges: BTreeMap::new(),
                         writes: Writes::default(),
                         version: None,
+                        publication: None,
                         used: 0,
                     },
                 };
@@ -190,6 +194,7 @@ impl Executor {
                     ranges: std::mem::replace(&mut self.ranges, next.ranges),
                     writes: std::mem::replace(&mut self.writes, next.writes),
                     version: std::mem::replace(&mut self.version, next.version),
+                    publication: std::mem::replace(&mut self.publication, next.publication),
                     used: self.clock,
                 };
                 self.spaces.insert(self.memory_id, old);
@@ -239,8 +244,12 @@ impl Executor {
                 self.ranges.remove(&base);
             }
         }
+        let publication_changed = self
+            .publication
+            .as_ref()
+            .is_none_or(|token| !memory.hardware_publication_matches(token));
         let mut refresh_writes = std::collections::BTreeSet::new();
-        if self.version.map(|version| version.1) != Some(version.1) {
+        if publication_changed {
             // Joined publication changes only need the retained provider/code
             // memberships. Ordinary canonical RAM has one VM-private dirty bit.
             refresh_writes.extend(self.writes.bindings.keys().copied());
@@ -363,6 +372,9 @@ impl Executor {
             self.writes.publish(memory).map_err(Self::host)?;
         }
         self.version = Some(version);
+        if publication_changed {
+            self.publication = Some(memory.hardware_publication());
+        }
         Ok(())
     }
     fn map_page(

@@ -1,0 +1,56 @@
+{
+  "mode": "webgl",
+  "url": "file:///tmp/trames-support-firefox/hardware.html?trames_run=6a038d3886694b11b554f27b45a61b26",
+  "automation": false,
+  "wall_start": 1796741294.1050482,
+  "whpx_profile": false,
+  "first_window_seconds": 28.864,
+  "first_pass_title_seconds": 52.715,
+  "webgl": {
+    "glError": 0,
+    "passed": true,
+    "pixel": [
+      255,
+      127,
+      0,
+      255
+    ],
+    "frames": 12,
+    "contextLost": false,
+    "version": "WebGL 2.0",
+    "renderer": "GeForce GTX 980, or similar"
+  },
+  "windows": [
+    {
+      "hwnd": 7741560,
+      "title": "Trames RTX WebGL2 PASS {\"glError\":0,\"passed\":true,\"pixel\":[255,127,0,255],\"frames\":12,\"contextLost\":false,\"version\":\"WebGL 2.0\",\"renderer\":\"GeForce GTX 980, or similar\"} \u2014 Mozilla Firefox",
+      "visible": true,
+      "children": [
+        12655714,
+        7742652,
+        1516382,
+        1975028
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "file": "C:\\Users\\a123e\\source\\repos\\trames-windows\\target\\windows-memory-fix-20261208\\firefox-writes-ab-legacy-warm-gpu-c11c62.bgra",
+      "metadata": {
+        "device": "NVIDIA GeForce RTX 4070 SUPER",
+        "device_type": 2,
+        "frame": 50,
+        "gpu_planes": 1,
+        "height": 1384,
+        "surfaces": 2,
+        "vendor": 4318,
+        "width": 2024
+      }
+    }
+  ],
+  "ready_seconds": 54.726,
+  "exit": 0,
+  "closed": true,
+  "seconds": 70.9,
+  "stderr_tail": "WARNING: Some incorrect rendering might occur because the selected Vulkan device (NVIDIA GeForce RTX 4070 SUPER) doesn't support base Zink requirements: have_EXT_custom_border_color \n[Parent 313, Main Thread] WARNING: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n: 'glib warning', file /home/buildozer/aports/community/firefox/src/firefox-142.0/toolkit/xre/nsSigHandlers.cpp:201\n\n** (firefox:313): WARNING **: 14:48:32.026: Failed to create DBus proxy for org.a11y.Bus: Could not connect: Connection refused\n\n"
+}

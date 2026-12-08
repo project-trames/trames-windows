@@ -1,0 +1,13 @@
+{
+  "optimized_cli_sha256": "1f182fb730071f1f545e14b0c564edf1a868914a891e03248d9a7ad45ab8a19f",
+  "baseline_source_commit": "e42d0c0",
+  "base_files": {
+    "crates/trames-whpx/src/windows/engine.rs": "bee357ec7211dcbd88f95316bba12c9bc8b52dbfa48d985cfdc282d6560b768b",
+    "crates/trames-whpx/src/windows/writes.rs": "57bb00c66b035f07dbd147458340ec4048bf9581d00d5bfd3fa5f748fcd8d55f"
+  },
+  "runtime": "current publication schema; identical in both arms",
+  "other_components": "unchanged installed dev; stable untouched",
+  "legacy_cli_sha256": "8c99a3026c6b9e477092de7863dff49796a088d5e8e7e69b3a405049994db807",
+  "completed": true,
+  "restored_optimized_cli": true
+}

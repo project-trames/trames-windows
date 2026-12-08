@@ -1,0 +1,16 @@
+{
+  "crates/trames-whpx/src/windows/engine.rs": "636f7c46c553a46522edf4ee55e2f2e68a9c0193c4775e7ae7b40f6bb077956c",
+  "crates/trames-whpx/src/windows/engine/tests.rs": "55d2ce2b18f28f1b5efc9f6e31adb1ab54344b16c008ad33ac5bf2fa9bf58ca4",
+  "crates/trames-whpx/src/windows/profile.rs": "0069af9728b7b4884e4fbbe23421c6aa1972930b0d2d9f3724eec21a39693763",
+  "crates/trames-whpx/src/windows/storage.rs": "53701ab59f79f0d3ebc986f06cbcaf2014f44472fcde8c13a13bbe6c43870837",
+  "crates/trames-whpx/src/windows/storage/range.rs": "67c5af67d8c33a1907d539108288497f9a939b8dd7b49d34aab1ba4977469711",
+  "crates/trames-whpx/src/windows/writes.rs": "96b4321a4aae9c1e204c24d6849cf11fb94d625c19d163b6353ab00d8baa0641",
+  "runtime/crates/trames-memory/src/hardware.rs": "a1fd175a82c9c3525c36506c8aa22c2dcda3f8f96300ceb4a25fb0a5f9f36ca4",
+  "runtime/crates/trames-memory/src/hardware_shared.rs": "a0fd76fd15038d014669cd741b6ad815266b5b290f160aa34b5491b85a0ae3aa",
+  "runtime/crates/trames-memory/src/lib.rs": "705760398db1e2561ef17d38cca6bb3d8cee46688736c03745d1ec42f6c03ca3",
+  "runtime/crates/trames-memory/src/native_buffer.rs": "b2a33f6ce5e4dfac993806c23929594ca8fb07b0b1052745b5dc66b26492f564",
+  "runtime/crates/trames-memory/src/parallel.rs": "e09063f08be5f9d3b503a163be2e34076dad172f219de94d67fd449097f6e3d6",
+  "runtime/crates/trames-memory/src/parallel/commit.rs": "5531825ce23ca5691f4155046557ca56e8305da026d898413cb11d3249c90189",
+  "runtime/crates/trames-memory/src/parallel/hardware.rs": "12d49923a82322d86c78d6cdc6908b5b2836100a131ace9196536953d1d32512",
+  "runtime/crates/trames-memory/src/parallel/snapshot.rs": "9edc3b3666d1d8a63e3218eb53ef92845614e64c87981fd02b83d3183634ed42"
+}
