@@ -64,3 +64,8 @@ get136347/1023.396ms、set587993/1838.090ms，2MiB bulk admission11次/0.817ms�
 [首轮额外安装导致回退的证据](windows-whpx-large-pages-20261209/attempt-before-contiguous-prefill.zip)。
 [Runtime页表实现与三平台/KVM记录](https://github.com/project-trames/trames-runtime/blob/3f920785154586458a27ca079795566dfe9e6e0f/docs/validation/large-user-pages-20261209.md)。
 正式clean dev提交安装凭据另补；上述验收首先以源码SHA核对的dev构建完成。
+
+正式安装核验：clean dev `f0196e391a6c768d7b9945d5bd63b641873f8326` / Runtime
+`3f920785154586458a27ca079795566dfe9e6e0f`，6份源码SHA与Mesa recipe/files一致。
+EGL/RTX、60帧Vulkan、timer probe通过；Alpine cpus=all、全部guest停止，stable组件
+SHA-256未变。见installed-smoke/components JSON与timer CSV。
