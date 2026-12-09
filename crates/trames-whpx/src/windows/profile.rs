@@ -31,6 +31,7 @@ const OPERATIONS: &[&str] = &[
     "synchronize",
     "admission",
     "publish",
+    "publish_empty",
     "restore",
     "checkpoint",
     "checkpoint_mailbox",
