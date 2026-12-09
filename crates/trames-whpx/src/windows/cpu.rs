@@ -17,6 +17,7 @@ pub struct Cpu {
     pub state: X86_64UserState,
     deferred: Option<u64>,
     processor: u32,
+    processors: u32,
     #[cfg(all(windows, target_arch = "x86_64"))]
     media_calls: trames_x86_64::native::MediaCalls,
 }
@@ -27,6 +28,7 @@ impl Clone for Cpu {
             state: self.state.clone(),
             deferred: None,
             processor: self.processor,
+            processors: self.processors,
             #[cfg(all(windows, target_arch = "x86_64"))]
             media_calls: self.media_calls,
         }
@@ -110,7 +112,9 @@ impl Cpu {
                         return Outcome::Fault(Fault::Host(error.to_string()));
                     }
                     self.deferred = None;
-                    if let Err(error) = executor.set_processor(self.processor) {
+                    if let Err(error) =
+                        executor.set_processor(self.processor, self.processors.max(1))
+                    {
                         return Outcome::Fault(Fault::Host(error.to_string()));
                     }
                     executor.run_with_media(&mut self.state, memory, quantum, self.media_calls)
@@ -167,18 +171,26 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
     fn set_processor(&mut self, processor: u32) {
         self.processor = processor;
     }
+    fn set_processor_topology(&mut self, processor: u32, count: u32) {
+        self.processor = processor;
+        self.processors = count;
+    }
     fn clock_sample() -> Option<trames_engine::ClockSample> {
         let partition = super::Partition::shared().ok()?;
         partition.clock.get()?.sample(&partition)
     }
     const FEATURES: X86_64Features = X86_64Features;
     const FEATURE_NAMES: &'static str = "fpu tsc msr pae cx8 cmov mmx fxsr sse sse2 syscall nx lm";
+    fn feature_names() -> &'static str {
+        super::features::profile().map_or(Self::FEATURE_NAMES, |p| p.names.as_str())
+    }
     const EXACT_INSTRUCTIONS: bool = false;
     fn new(pc: u64, sp: u64) -> Self {
         Self {
             state: X86_64UserState::for_exec(pc, sp),
             deferred: None,
             processor: 0,
+            processors: 1,
             #[cfg(all(windows, target_arch = "x86_64"))]
             media_calls: Default::default(),
         }
@@ -303,7 +315,7 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
             };
             if let Err(error) = executor
                 .require_deferred_owner(self.deferred)
-                .and_then(|()| executor.set_processor(self.processor))
+                .and_then(|()| executor.set_processor(self.processor, self.processors.max(1)))
             {
                 return Outcome::Fault(Fault::Host(error.to_string()));
             }

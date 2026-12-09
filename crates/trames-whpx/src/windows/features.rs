@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Optional instructions confined to the existing GPR/FXSAVE state bank.
+use super::*;
+
+pub(super) const BASELINE_NAMES: &str = "fpu tsc msr pae cx8 cmov mmx fxsr sse sse2 syscall nx lm";
+pub(super) struct Profile {
+    pub basic: u32,
+    pub structured: u32,
+    pub extended: u32,
+    pub rdtscp: u32,
+    pub names: String,
+}
+// WinHvPlatformDefs.h WHV_PROCESSOR_FEATURES bits, not CPUID bit positions.
+// Microsoft WHvGetCapability documents this independent capability namespace.
+const OPTIONAL: &[(u8, u8, u8, &str)] = &[
+    (0, 0, 0, "pni"),
+    (17, 0, 1, "pclmulqdq"),
+    (2, 0, 9, "ssse3"),
+    (8, 0, 13, "cx16"),
+    (3, 0, 19, "sse4_1"),
+    (4, 0, 20, "sse4_2"),
+    (29, 0, 22, "movbe"),
+    (7, 0, 23, "popcnt"),
+    (16, 0, 25, "aes"),
+    (21, 0, 30, "rdrand"),
+    (25, 1, 3, "bmi1"),
+    (26, 1, 8, "bmi2"),
+    (33, 1, 19, "adx"),
+    (1, 2, 0, "lahf_lm"),
+    (10, 2, 5, "abm"),
+    (38, 3, 27, "rdtscp"),
+];
+impl Profile {
+    fn select(capabilities: u64, host: [u32; 4]) -> Self {
+        let mut masks = [0u32; 4];
+        let mut names = BASELINE_NAMES.to_owned();
+        for &(capability, bank, bit, name) in OPTIONAL {
+            if capabilities & (1u64 << capability) != 0 && host[bank as usize] & (1u32 << bit) != 0
+            {
+                masks[bank as usize] |= 1u32 << bit;
+                names.push(' ');
+                names.push_str(name);
+            }
+        }
+        Self {
+            basic: masks[0],
+            structured: masks[1],
+            extended: masks[2],
+            rdtscp: masks[3],
+            names,
+        }
+    }
+    fn load() -> Result<Self> {
+        let api = Api::load()?;
+        let mut capabilities = 0u64;
+        let mut written = 0;
+        // SAFETY: initialized 64-bit SDK processor-feature output.
+        check(
+            unsafe {
+                api.capability(
+                    WHvCapabilityCodeProcessorFeatures,
+                    (&raw mut capabilities).cast(),
+                    8,
+                    &mut written,
+                )
+            },
+            "WHvGetCapability(ProcessorFeatures)",
+        )?;
+        if written != 8 {
+            return Err(Error("invalid WHP processor-feature size".into()));
+        }
+        let basic = core::arch::x86_64::__cpuid(1);
+        let max = core::arch::x86_64::__cpuid(0).eax;
+        let structured = if max >= 7 {
+            core::arch::x86_64::__cpuid_count(7, 0).ebx
+        } else {
+            0
+        };
+        let extended = core::arch::x86_64::__cpuid(0x8000_0001);
+        Ok(Self::select(
+            capabilities,
+            [basic.ecx, structured, extended.ecx, extended.edx],
+        ))
+    }
+}
+pub(super) fn profile() -> Result<&'static Profile> {
+    static PROFILE: OnceLock<std::result::Result<Profile, String>> = OnceLock::new();
+    PROFILE
+        .get_or_init(|| Profile::load().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| Error(e.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_cpuid_reports_the_selected_profile_and_rdtscp_follows_runtime_slots() {
+        let profile = profile().unwrap();
+        let mut machine = Machine::new().unwrap();
+        // CPUID; save EAX/EBX/ECX/EDX before SYSCALL changes RCX/R11.
+        let code = [
+            0x0f, 0xa2, 0x41, 0x89, 0xc4, 0x41, 0x89, 0xda, 0x41, 0x89, 0xc8, 0x41, 0x89, 0xd1,
+            0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+        ];
+        machine.map_page(0x400000, &code, Permissions::RX).unwrap();
+        let mut query = |leaf| {
+            let mut state = X86_64UserState::for_exec(0x400000, 0x701000);
+            state.regs.rax = leaf;
+            machine.restore_user(&state).unwrap();
+            assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+            let state = machine.checkpoint_user().unwrap();
+            [
+                state.regs.r12 as u32,
+                state.regs.r10 as u32,
+                state.regs.r8 as u32,
+                state.regs.r9 as u32,
+            ]
+        };
+        let basic = query(1);
+        assert_eq!(basic[2], profile.basic);
+        assert_eq!(query(7)[1], profile.structured);
+        let extended = query(0x8000_0001);
+        assert_eq!(extended[2], profile.extended);
+        assert_eq!(extended[3] & (1 << 27), profile.rdtscp);
+        assert_eq!(query(0x0d), [0; 4]);
+        assert_eq!(query(0)[0], 0x16);
+        assert_eq!(query(0x8000_0000)[0], 0x8000_0004);
+        let brand: Vec<u8> = (0x8000_0002..=0x8000_0004)
+            .flat_map(|leaf| query(leaf).into_iter().flat_map(u32::to_le_bytes))
+            .collect();
+        assert!(brand.iter().any(|&b| b != 0));
+        println!(
+            "WHPX_NATIVE_ISA {} brand={}",
+            profile.names,
+            String::from_utf8_lossy(&brand)
+        );
+        for (slot, count) in [(0, 1), (0, 20), (19, 20)] {
+            machine.set_topology(slot, count).unwrap();
+            for (leaf, subleaf, expected) in [
+                (0x0b, 0, [0, 1, 0x100, slot]),
+                (
+                    0x0b,
+                    1,
+                    [u32::BITS - (count - 1).leading_zeros(), count, 0x201, slot],
+                ),
+                (0x0b, 2, [0, 0, 2, slot]),
+            ] {
+                let mut state = X86_64UserState::for_exec(0x400000, 0x701000);
+                state.regs.rax = leaf;
+                state.regs.rcx = subleaf;
+                machine.restore_user(&state).unwrap();
+                assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+                let state = machine.checkpoint_user().unwrap();
+                assert_eq!(
+                    [
+                        state.regs.r12 as u32,
+                        state.regs.r10 as u32,
+                        state.regs.r8 as u32,
+                        state.regs.r9 as u32
+                    ],
+                    expected
+                );
+            }
+        }
+        if profile.rdtscp != 0 {
+            let code = [
+                0x0f, 0x01, 0xf9, 0x41, 0x89, 0xc8, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+            ];
+            machine.map_page(0x401000, &code, Permissions::RX).unwrap();
+            for slot in 0..20 {
+                machine.set_processor(slot).unwrap();
+                machine
+                    .restore_user(&X86_64UserState::for_exec(0x401000, 0x701000))
+                    .unwrap();
+                assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+                assert_eq!(machine.checkpoint_user().unwrap().regs.r8, u64::from(slot));
+            }
+        }
+    }
+    #[test]
+    fn optional_profile_requires_both_host_and_whp_and_never_advertises_xstate() {
+        let absent = Profile::select(0, [u32::MAX; 4]);
+        assert_eq!(
+            [
+                absent.basic,
+                absent.structured,
+                absent.extended,
+                absent.rdtscp
+            ],
+            [0; 4]
+        );
+        assert_eq!(absent.names, BASELINE_NAMES);
+        let absent = Profile::select(u64::MAX, [0; 4]);
+        assert_eq!(absent.names, BASELINE_NAMES);
+        let selected = Profile::select((1 << 16) | (1 << 25), [u32::MAX; 4]);
+        assert_eq!(selected.basic, 1 << 25);
+        assert_eq!(selected.structured, 1 << 3);
+        assert_eq!(selected.names, format!("{BASELINE_NAMES} aes bmi1"));
+        let all = Profile::select(u64::MAX, [u32::MAX; 4]);
+        assert_eq!(
+            all.basic & ((1 << 12) | (0xf << 26)),
+            0,
+            "no FMA/XSAVE/AVX/F16C"
+        );
+        assert_eq!(all.structured & (1 << 5), 0, "no AVX2");
+        assert!(!all.names.contains("avx"));
+    }
+}

@@ -159,8 +159,8 @@ pub(crate) struct Executor {
     refresh_scratch: Vec<u64>,
 }
 impl Executor {
-    pub fn set_processor(&self, processor: u32) -> Result<()> {
-        self.machine.set_processor(processor)
+    pub fn set_processor(&self, processor: u32, count: u32) -> Result<()> {
+        self.machine.set_topology(processor, count)
     }
 
     pub fn new() -> Result<Self> {

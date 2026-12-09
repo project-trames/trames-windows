@@ -31,28 +31,72 @@ pub(super) fn require_profile() -> Result<()> {
             "host MXCSR mask lacks the Runtime SSE2/DAZ profile".into(),
         ));
     }
+    features::profile()?;
     Ok(())
 }
-pub(super) fn cpuid(leaf: u32, subleaf: u32) -> Result<[u32; 4]> {
+pub(super) fn cpuid(
+    leaf: u32,
+    subleaf: u32,
+    whp: [u32; 4],
+    processor: u32,
+    count: u32,
+) -> Result<[u32; 4]> {
+    let profile = features::profile()?;
     let mut r = core::arch::x86_64::__cpuid_count(leaf, subleaf);
     match leaf {
-        0 => r.eax = 1,
+        0 => r.eax = 0x16,
         1 => {
-            r.ecx = 0;
-            r.edx &= 0x0780_8171;
-            r.ebx = 0;
+            r.ecx &= whp[2] & profile.basic;
+            r.edx &= whp[3] & 0x0780_8171;
+            r.ebx = (count.min(255) << 16) | (8 << 8) | ((processor & 255) << 24);
+            if count > 1 {
+                r.edx |= 1 << 28;
+            } // multiple logical CPUs per package
         }
-        0x8000_0000 => r.eax = 0x8000_0001,
+        4 => {
+            if core::arch::x86_64::__cpuid(0).eax < 4 || subleaf >= 32 {
+                return Ok([0; 4]);
+            }
+            // Guest cores have private L1/L2 and share one last-level cache.
+            // Counts follow Runtime slots, never the physical host's APIC gaps.
+            let shared = if (r.eax >> 5) & 7 >= 3 { count } else { 1 };
+            r.eax = (r.eax & 0x3fff) | ((shared - 1).min(4095) << 14) | ((count - 1).min(63) << 26);
+            r.edx &= 7;
+        }
+        7 if subleaf == 0 => return Ok([0, r.ebx & whp[1] & profile.structured, 0, 0]),
+        0x0b => {
+            return Ok(match subleaf {
+                0 => [0, 1, 0x100, processor],
+                1 => [
+                    u32::BITS - (count - 1).leading_zeros(),
+                    count,
+                    0x201,
+                    processor,
+                ],
+                _ => [0, 0, subleaf, processor],
+            })
+        }
+        0x16 if core::arch::x86_64::__cpuid(0).eax >= 0x16 => {
+            // Hardware base/max/bus MHz are identification data, not a claim
+            // about the guest's instantaneous turbo rate or instruction speed.
+            r.eax &= 0xffff;
+            r.ebx &= 0xffff;
+            r.ecx &= 0xffff;
+            r.edx = 0;
+        }
+        0x8000_0000 => r.eax = 0x8000_0004,
         0x8000_0001 => {
             r.eax = 0;
             r.ebx = 0;
-            r.ecx = 0;
-            r.edx = 0x2010_0800;
+            r.ecx &= whp[2] & profile.extended;
+            r.edx &= whp[3] & (0x2010_0800 | profile.rdtscp);
         }
+        0x8000_0002..=0x8000_0004 => {}
         _ => return Ok([0; 4]),
     }
     Ok([r.eax, r.ebx, r.ecx, r.edx])
 }
+
 fn segment(selector: u16, base: u64, attributes: u16, limit: u32) -> WHV_REGISTER_VALUE {
     WHV_REGISTER_VALUE {
         Segment: WHV_X64_SEGMENT_REGISTER {
@@ -200,13 +244,23 @@ impl Machine {
         ];
         self.set(&names, &values)
     }
+    #[cfg(test)]
     pub(super) fn set_processor(&self, processor: u32) -> Result<()> {
+        self.set_topology(processor, 1)
+    }
+    pub(super) fn set_topology(&self, processor: u32, count: u32) -> Result<()> {
         self.mutable_checkpoint()?;
-        assert!(processor < 4096);
-        self.cpu.ram.put(
-            0x5048,
-            &(0xf300_0000_0000u64 | u64::from(processor)).to_le_bytes(),
-        );
+        assert!(processor < 4096 && (1..=4096).contains(&count));
+        if self.processor.get() != Some((processor, count)) {
+            self.cpu.ram.put(
+                0x5048,
+                &(0xf300_0000_0000u64 | u64::from(processor)).to_le_bytes(),
+            );
+            if features::profile()?.rdtscp != 0 {
+                self.set64(WHvX64RegisterTscAux, processor.into())?;
+            }
+            self.processor.set(Some((processor, count)));
+        }
         Ok(())
     }
     pub fn restore_user(&mut self, state: &X86_64UserState) -> Result<()> {

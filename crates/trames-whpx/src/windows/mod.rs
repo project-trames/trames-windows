@@ -4,6 +4,7 @@ mod clock;
 mod context;
 mod cpu;
 mod engine;
+mod features;
 mod writes;
 pub use cpu::{Cpu, Engine};
 mod deadline;
@@ -36,7 +37,7 @@ pub fn probe() -> Result<String> {
     let api = Api::load()?;
     api.require_hypervisor()?;
     context::require_profile()?;
-    Ok("Windows x86_64; WHPX available; Runtime LP64 x87/SSE2 profile".into())
+    Ok("Windows x86_64; WHPX available; Runtime LP64 GPR/FXSAVE instruction profile".into())
 }
 
 struct Ram(NonNull<u8>);
@@ -149,7 +150,7 @@ impl Partition {
             && available & 8 != 0;
         let exits = if can_calibrate { 9u64 } else { 1u64 };
         // RDTSC exits are enabled only for the unpublished bootstrap.
-        // CPUID exits retain Runtime's conservative feature profile.
+        // CPUID exits retain Runtime's explicit state-compatible feature profile.
         set_property(
             WHvPartitionPropertyCodeExtendedVmExits,
             (&exits as *const u64).cast(),
@@ -415,6 +416,7 @@ pub struct Machine {
     pending_io: Option<u64>,
     mailbox_exception: bool,
     loaded_context: std::cell::RefCell<Option<context::LoadedContext>>,
+    processor: std::cell::Cell<Option<(u32, u32)>>,
     kernel_ready: std::cell::Cell<bool>,
     settled_event_proof: std::cell::Cell<bool>,
     // Last complete event snapshot was empty, and no host event writer has
@@ -462,6 +464,7 @@ impl Machine {
             pending_io: None,
             mailbox_exception: false,
             loaded_context: std::cell::RefCell::new(None),
+            processor: std::cell::Cell::new(None),
             kernel_ready: std::cell::Cell::new(false),
             settled_event_proof: std::cell::Cell::new(false),
             closed_event_sources: std::cell::Cell::new(false),
@@ -1074,7 +1077,19 @@ impl Machine {
     }
     fn cpuid(&self, exit: &WHV_RUN_VP_EXIT_CONTEXT) -> Result<()> {
         let input = unsafe { exit.Anonymous.CpuidAccess };
-        let output = context::cpuid(input.Rax as u32, input.Rcx as u32)?;
+        let (processor, count) = self.processor.get().unwrap_or((0, 1));
+        let output = context::cpuid(
+            input.Rax as u32,
+            input.Rcx as u32,
+            [
+                input.DefaultResultRax as u32,
+                input.DefaultResultRbx as u32,
+                input.DefaultResultRcx as u32,
+                input.DefaultResultRdx as u32,
+            ],
+            processor,
+            count,
+        )?;
         let length = exit.VpContext._bitfield & 15;
         if length != 2 {
             return Err(Error("invalid WHPX CPUID instruction length".into()));
