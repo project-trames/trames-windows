@@ -44,3 +44,9 @@ set15914/237.513ms，checkpoint63264/1240.422ms、restore132083/408.743ms。
 [两份源码SHA、三平台日志、筛选时间线、手动/自动应用对照](windows-shell-hostname-20261209/evidence.zip)。
 私有原始trace、系统ETW、原始BGRA、GB专有数据与claim key未发布；现有dev数据保留，
 没有第三套安装/registry/guest。正式clean dev安装凭据另补。
+
+正式安装核验：clean dev `31d0277a13e1226e294345d8883a6d435793979e` / Runtime
+`62f188390d8aa52cfefff5b872389c3ad6db5a4d`，两份源码SHA和Mesa recipe/files一致。
+自动uname -n为localhost且本机名解析成功，EGL/RTX 0.469s、60帧Vulkan 0.935s及
+计时器通过；cpus=all、全部guest停止，stable组件SHA-256未变。凭据见同目录
+installed-smoke/components JSON和timer CSV。
