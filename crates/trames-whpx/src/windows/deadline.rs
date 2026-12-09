@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     ffi::c_void,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
     time::Duration,
 };
 use windows_sys::Win32::{Foundation::FILETIME, System::Threading::*};
@@ -88,28 +88,38 @@ impl Drop for State {
 }
 pub(super) struct Interrupt {
     cancellation: Cancellation,
-    requested: AtomicBool,
+    requested: AtomicU8,
     retired: AtomicBool,
 }
 impl Interrupt {
     pub fn new(cancellation: Cancellation) -> Arc<Self> {
         Arc::new(Self {
             cancellation,
-            requested: AtomicBool::new(false),
+            requested: AtomicU8::new(0),
             retired: AtomicBool::new(false),
         })
     }
-    pub fn take_request(&self) -> bool {
-        self.requested.swap(false, Relaxed)
+    pub const MEMORY: u8 = 2;
+    pub fn take_requests(&self) -> u8 {
+        self.requested.swap(0, Relaxed)
+    }
+    pub fn ordinary_requested(&self) -> bool {
+        self.requested.load(Relaxed) & 1 != 0
     }
     pub fn retire(&self) {
         self.retired.store(true, Relaxed);
     }
 }
 impl trames_execution::ExecutionInterrupt for Interrupt {
+    fn request_memory_exit(&self) {
+        if !self.retired.load(Relaxed) {
+            self.requested.fetch_or(Self::MEMORY, Relaxed);
+            let _ = self.cancellation.cancel();
+        }
+    }
     fn request_exit(&self) {
         if !self.retired.load(Relaxed) {
-            self.requested.store(true, Relaxed);
+            self.requested.fetch_or(1, Relaxed);
             let _ = self.cancellation.cancel();
         }
     }

@@ -31,6 +31,17 @@ const OPERATIONS: &[&str] = &[
     "run",
     "cancel",
     "synchronize",
+    "mm_pause",
+    "mm_resume",
+    "mm_tlb_flush",
+    "mm_fallback_context",
+    "mm_fallback_deadline",
+    "mm_abort",
+    "cold_user_deadline",
+    "cold_user_control",
+    "cold_user_memory",
+    "cold_user_lease",
+    "cold_user_other",
     "admission",
     "publish",
     "publish_empty",
@@ -64,9 +75,19 @@ const OPERATIONS: &[&str] = &[
     "sync_range_retire",
     "sync_page_scan",
     "sync_journal_overflow",
+    "sync_reset_cow",
+    "sync_reset_snapshot",
+    "sync_reset_oversized_change",
+    "sync_reset_history_expired",
+    "sync_reset_new_space",
     "sync_journal",
     "sync_incremental_scan",
     "sync_fallback_scan",
+    "sync_fallback_cow",
+    "sync_fallback_snapshot",
+    "sync_fallback_oversized_change",
+    "sync_fallback_history_expired",
+    "sync_fallback_new_space",
     "sync_page_select",
     "sync_page_validate",
     "sync_pages_selected",
@@ -114,9 +135,15 @@ static PROFILE: OnceLock<Option<Profile>> = OnceLock::new();
 pub(super) struct Measurement {
     profile: &'static Profile,
     operation: usize,
+    secondary: Option<usize>,
     start: Instant,
 }
 impl Measurement {
+    /// Split an existing measured interval without another clock sample.
+    pub(super) fn also(&mut self, operation: &'static str) {
+        self.secondary = Some(OPERATIONS.iter().position(|name| *name == operation)
+            .expect("known profile category"));
+    }
     pub(super) fn classify(&mut self, operation: &'static str) {
         self.operation = OPERATIONS
             .iter()
@@ -128,9 +155,13 @@ impl Drop for Measurement {
     fn drop(&mut self) {
         let counter = &self.profile.counters[self.operation];
         counter.calls.fetch_add(1, Relaxed);
-        counter
-            .ns
-            .fetch_add(self.start.elapsed().as_nanos() as u64, Relaxed);
+        let ns = self.start.elapsed().as_nanos() as u64;
+        counter.ns.fetch_add(ns, Relaxed);
+        if let Some(index) = self.secondary {
+            let detail = &self.profile.counters[index];
+            detail.calls.fetch_add(1, Relaxed);
+            detail.ns.fetch_add(ns, Relaxed);
+        }
         self.profile.report(false);
     }
 }
@@ -161,12 +192,19 @@ pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
     Some(Measurement {
         profile,
         operation,
+        secondary: None,
         start: Instant::now(),
     })
 }
 /// Aggregate metadata already known at the measured boundary. No extra guest
 /// queries, timer or reporting IO is needed for these cardinalities.
 pub(super) fn count(operation: &'static str, count: usize) {
+    #[cfg(test)]
+    TEST_CALLS[OPERATIONS
+        .iter()
+        .position(|name| *name == operation)
+        .unwrap()]
+    .fetch_add(count as u64, Relaxed);
     if let Some(Some(profile)) = PROFILE.get() {
         let operation = OPERATIONS
             .iter()

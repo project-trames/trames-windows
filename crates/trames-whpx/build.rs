@@ -8,7 +8,14 @@ fn run(command: &mut Command) {
 }
 fn main() {
     println!("cargo:rerun-if-env-changed=TRAMES_X86_CLANG");
-    for name in ["session", "stdio", "cancel-stdio", "mailbox-probe", "yield"] {
+    for name in [
+        "session",
+        "stdio",
+        "cancel-stdio",
+        "mailbox-probe",
+        "yield",
+        "mm-shootdown",
+    ] {
         println!("cargo:rerun-if-changed=../../tests/guest/{name}.S");
     }
     println!("cargo:rerun-if-changed=../../runtime/tests/abi/vdso-amd64.c");
@@ -33,6 +40,7 @@ fn main() {
         "vdso",
         "mailbox-probe",
         "yield",
+        "mm-shootdown",
     ] {
         let source = if name == "vdso" {
             "../../runtime/tests/abi/vdso-amd64.c".to_owned()

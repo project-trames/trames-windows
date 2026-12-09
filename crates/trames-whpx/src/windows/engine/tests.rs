@@ -823,7 +823,7 @@ fn partial_extent_retirement(base: u64, length: u64) {
     assert_eq!(e.ranges[&base].pages(), length as usize / PAGE - 2);
     // Exceed the bounded mapping journal while the range and a sparse hole
     // coexist. A whole-2MiB unmap here would silently erase the valid hole PTE.
-    for round in 0..520 {
+    for round in 0..2056 {
         a.protect(
             CODE,
             4096,
@@ -1189,7 +1189,7 @@ fn journal_expiry_checks_only_changed_cached_chunks() {
     memory.commit_parallel().unwrap();
     let before = e.mapping_inspections;
     let update_cold = |memory: &mut Memory, registry: &mut Registry| {
-        for i in 0..520 {
+        for i in 0..2056 {
             memory
                 .protect(
                     COLD,

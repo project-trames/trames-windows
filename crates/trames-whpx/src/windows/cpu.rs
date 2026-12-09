@@ -312,6 +312,38 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
     ) -> Option<Outcome> {
         Some(self.coordinated(engine, memory, registry, quantum))
     }
+    fn run_scheduled_memory_pause(
+        &mut self,
+        engine: &mut Engine,
+        memory: &mut Option<Box<View>>,
+        budget: u64,
+        precise: bool,
+        pause: &mut dyn trames_engine::MemoryPause,
+    ) -> Outcome {
+        if precise {
+            return self.run_scheduled_deferred(
+                engine,
+                memory.as_deref_mut().expect("execution View"),
+                budget,
+                true,
+            );
+        }
+        match engine.prepare() {
+            Ok(executor) => {
+                if let Err(error) = executor.set_processor(self.processor, self.processors.max(1)) {
+                    return Outcome::Fault(Fault::Host(error.to_string()));
+                }
+                executor.run_with_memory_pause(
+                    &mut self.state,
+                    memory,
+                    std::time::Duration::from_millis(2),
+                    self.media_calls,
+                    pause,
+                )
+            }
+            Err(error) => Outcome::Fault(error),
+        }
+    }
     fn run_parallel(&mut self, engine: &mut Engine, memory: &mut View, _: u64) -> Outcome {
         self.parallel(engine, memory, std::time::Duration::from_millis(2))
     }

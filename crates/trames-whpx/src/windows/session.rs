@@ -182,3 +182,30 @@ fn uncontended_yield_coalesces_native_assignments() {
         );
     }
 }
+
+#[test]
+#[ignore = "20-core native mapping stress; run under the bounded validation harness"]
+fn twenty_core_mapping_shootdown_preserves_registers_and_synchronous_faults() {
+    let mut runtime = trames_session::Runtime::<Cpu>::load(
+        include_bytes!(concat!(env!("OUT_DIR"), "/mm-shootdown.elf")),
+        &["mm-shootdown".into()],
+        &[],
+    )
+    .unwrap();
+    runtime.cpu_count = 20;
+    let resumed = profile::test_calls("mm_resume");
+    let mut output = trames_linux::CapturedOutput::default();
+    let exit = runtime.run(&mut output, u64::MAX).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout.read(65536)).into_owned();
+    let resumed = profile::test_calls("mm_resume") - resumed;
+    eprintln!(
+        "{stdout}WHPX_MM_STRESS resumes={resumed} assignments={} syscalls={}",
+        runtime.metrics.worker_slices, runtime.metrics.worker_syscalls
+    );
+    assert_eq!(exit.code, 0, "{stdout}");
+    assert!(stdout.contains("MM_STRESS threads=20 faults=4000 canaries=17 gpr=16 ymm=16 PASS"));
+    assert!(
+        resumed >= 10_000,
+        "not enough successful in-place interruptions: {resumed}"
+    );
+}

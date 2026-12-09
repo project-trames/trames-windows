@@ -9,10 +9,10 @@ mod writes;
 mod xsave;
 pub use cpu::{Cpu, Engine};
 mod deadline;
-mod power;
-mod profile;
 #[cfg(test)]
 mod mm_probe;
+mod power;
+mod profile;
 #[cfg(test)]
 mod session;
 mod storage;
@@ -347,6 +347,7 @@ pub enum Exit {
 enum Stop {
     Initial,
     Mailbox,
+    User,
     Interrupted,
     Failed,
 }
@@ -613,6 +614,38 @@ impl Machine {
             Err(Error("operation needs a complete stopped mailbox; resume an interrupted monitor before switching state".into()))
         }
     }
+    fn mapping_checkpoint(&self) -> Result<()> {
+        if self.stop == Stop::User {
+            Ok(())
+        } else {
+            self.mutable_checkpoint()
+        }
+    }
+    pub(super) fn clean_user_stop(&self) -> bool {
+        self.stop == Stop::User
+    }
+    pub(super) fn flush_user_tables(&mut self) -> Result<()> {
+        assert!(self.clean_user_stop());
+        self.after_flush();
+        if self.tlb_pending != TlbFlush::None
+            || self.tlb_inflight != TlbFlush::None
+            || self.tables.retired_pages() != 0
+            || !self.retired_spaces.is_empty()
+        {
+            // Native probe proves same-value CR3 writes invalidate hot removed
+            // and downgraded PTEs. No GPR/FP/TLS state is transported here.
+            let _measurement = profile::enter("mm_tlb_flush");
+            self.set64(WHvX64RegisterCr3, self.tables.root_address())?;
+            self.tlb_pending = TlbFlush::None;
+            self.tlb_inflight = TlbFlush::Full;
+            self.cpu.ram.put(
+                MAILBOX + monitor::TLB_MODE_OFFSET as usize,
+                &0u64.to_le_bytes(),
+            );
+            self.after_flush();
+        }
+        Ok(())
+    }
     pub fn map_page(&mut self, address: u64, bytes: &[u8], permissions: Permissions) -> Result<()> {
         self.mutable_checkpoint()?;
         self.after_flush();
@@ -641,7 +674,7 @@ impl Machine {
     /// Bind an admitted canonical Runtime page. The caller retains its storage
     /// while any execution can use this stopped root, matching TablePage's lease.
     pub(super) fn map(&mut self, address: u64, physical: Option<(u64, bool, bool)>) -> Result<()> {
-        self.mutable_checkpoint()?;
+        self.mapping_checkpoint()?;
         self.after_flush();
         self.edit_mapping(address, physical)
     }
@@ -652,7 +685,7 @@ impl Machine {
         physical: Option<u64>,
         length: u64,
     ) -> Result<()> {
-        self.mutable_checkpoint()?;
+        self.mapping_checkpoint()?;
         self.after_flush();
         assert!(address.is_multiple_of(4096) && length.is_multiple_of(4096));
         let block = trames_x86_64::paging::BLOCK_SIZE;
@@ -852,7 +885,16 @@ impl Machine {
                     return Ok(Exit::Lease(memory.Gpa));
                 }
                 WHvRunVpExitReasonCanceled => {
-                    self.stop = Stop::Interrupted;
+                    let state = unsafe { exit.VpContext.ExecutionState.AsUINT16 };
+                    self.stop = if self.closed_event_sources.get()
+                        && exit.VpContext.Cs.Selector == 0x33
+                        && state & 3 == 3
+                        && state & ((1 << 6) | (1 << 12)) == 0
+                    {
+                        Stop::User
+                    } else {
+                        Stop::Interrupted
+                    };
                     return Ok(Exit::Canceled);
                 }
                 other => {

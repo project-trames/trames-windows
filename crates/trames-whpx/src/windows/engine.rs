@@ -21,6 +21,40 @@ use trames_memory::{
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
+
+enum ExecutionMemory<'a> {
+    Borrowed(&'a mut View),
+    Parkable(
+        &'a mut Option<Box<View>>,
+        &'a mut dyn trames_engine::MemoryPause,
+    ),
+}
+impl ExecutionMemory<'_> {
+    fn pause(&mut self) -> bool {
+        match self {
+            Self::Borrowed(_) => false,
+            Self::Parkable(view, pause) => pause.pause(view),
+        }
+    }
+}
+impl std::ops::Deref for ExecutionMemory<'_> {
+    type Target = View;
+    fn deref(&self) -> &View {
+        match self {
+            Self::Borrowed(view) => view,
+            Self::Parkable(view, _) => view.as_deref().expect("active execution View"),
+        }
+    }
+}
+impl std::ops::DerefMut for ExecutionMemory<'_> {
+    fn deref_mut(&mut self) -> &mut View {
+        match self {
+            Self::Borrowed(view) => view,
+            Self::Parkable(view, _) => view.as_deref_mut().expect("active execution View"),
+        }
+    }
+}
+
 struct NativeRange {
     owner: Weak<dyn HardwareRange>,
     version: Option<u64>,
@@ -295,10 +329,41 @@ impl Executor {
         // Consume Runtime's interval journal once for both bulk and sparse
         // bindings. Only an expired journal/COW replacement requires examining
         // all cached chunk stamps; ordinary mmap edits visit their intersections.
+        let mut fallback = "sync_fallback_new_space";
         let changes = if mapping_changed {
             let _measurement = super::profile::enter("sync_journal");
-            self.version
-                .and_then(|v| memory.hardware_mapping_ranges(v.0))
+            match self.version {
+                Some(v) => match memory.hardware_mapping_delta(v.0) {
+                    Ok(changes) => Some(changes),
+                    Err(reason) => {
+                        use trames_memory::parallel::HardwareMappingReset;
+                        fallback = match reason {
+                            HardwareMappingReset::Cow => "sync_fallback_cow",
+                            HardwareMappingReset::Snapshot => "sync_fallback_snapshot",
+                            HardwareMappingReset::OversizedChange => "sync_fallback_oversized_change",
+                            HardwareMappingReset::HistoryExpired => "sync_fallback_history_expired",
+                        };
+                        super::profile::count(
+                            match reason {
+                                HardwareMappingReset::Cow => "sync_reset_cow",
+                                HardwareMappingReset::Snapshot => "sync_reset_snapshot",
+                                HardwareMappingReset::OversizedChange => {
+                                    "sync_reset_oversized_change"
+                                }
+                                HardwareMappingReset::HistoryExpired => {
+                                    "sync_reset_history_expired"
+                                }
+                            },
+                            1,
+                        );
+                        None
+                    }
+                },
+                None => {
+                    super::profile::count("sync_reset_new_space", 1);
+                    None
+                }
+            }
         } else {
             None
         };
@@ -364,11 +429,16 @@ impl Executor {
         }
         if mapping_changed {
             let _measurement = super::profile::enter("sync_page_scan");
-            let _detail = super::profile::enter(if changes.is_some() {
+            let mut detail = super::profile::enter(if changes.is_some() {
                 "sync_incremental_scan"
             } else {
                 "sync_fallback_scan"
             });
+            if changes.is_none() {
+                if let Some(detail) = &mut detail {
+                    detail.also(fallback);
+                }
+            }
             let pages_before = self.pages.len();
             let selection = super::profile::enter("sync_page_select");
             let mut addresses = std::mem::take(&mut self.selected_scratch);
@@ -803,7 +873,7 @@ impl Executor {
             "amd64 event/save did not reach its bounded user checkpoint".into(),
         ))
     }
-    fn checkpoint(&mut self, state: &mut X86_64UserState) -> Result<Option<u8>> {
+    fn checkpoint(&mut self, state: &mut X86_64UserState, user_capture: &'static str) -> Result<Option<u8>> {
         let events = self.machine.events()?;
         if events.unsupported {
             return Err(Error(
@@ -828,6 +898,9 @@ impl Executor {
         } else {
             None
         };
+        if location == Location::User {
+            super::profile::count(user_capture, 1);
+        }
         *state = self.capture_complete(location)?;
         Ok(event)
     }
@@ -847,6 +920,35 @@ impl Executor {
         quantum: Duration,
         media: trames_x86_64::native::MediaCalls,
     ) -> Outcome {
+        self.run_memory(
+            state,
+            &mut ExecutionMemory::Borrowed(memory),
+            quantum,
+            media,
+        )
+    }
+    pub fn run_with_memory_pause(
+        &mut self,
+        state: &mut X86_64UserState,
+        memory: &mut Option<Box<View>>,
+        quantum: Duration,
+        media: trames_x86_64::native::MediaCalls,
+        pause: &mut dyn trames_engine::MemoryPause,
+    ) -> Outcome {
+        self.run_memory(
+            state,
+            &mut ExecutionMemory::Parkable(memory, pause),
+            quantum,
+            media,
+        )
+    }
+    fn run_memory(
+        &mut self,
+        state: &mut X86_64UserState,
+        memory: &mut ExecutionMemory<'_>,
+        quantum: Duration,
+        media: trames_x86_64::native::MediaCalls,
+    ) -> Outcome {
         self.wait = None;
         let logical_fault = (
             state.trap,
@@ -861,7 +963,7 @@ impl Executor {
             if quantum.is_zero()
                 || retained.as_ref().is_some_and(|(end, _)| now >= *end)
                 || self.deadline.is_some_and(|end| now >= end)
-                || self.interrupt.take_request()
+                || self.interrupt.take_requests() != 0
             {
                 return Ok(Outcome::Yield { instructions: 0 });
             }
@@ -923,8 +1025,8 @@ impl Executor {
             }
             let mut lease_retry = None;
             loop {
-                let requested_on_entry = self.interrupt.take_request();
-                if requested_on_entry {
+                let requested_on_entry = self.interrupt.take_requests();
+                if requested_on_entry != 0 {
                     self.machine.cancellation().cancel().map_err(Self::host)?;
                 }
                 let event = self.machine.event();
@@ -996,13 +1098,59 @@ impl Executor {
                     }
                     Event::Exception { .. } => unreachable!("normalized exception"),
                     Event::Interrupted | Event::Lease(_) => {
+                        let requests = requested_on_entry | self.interrupt.take_requests();
+                        if event == Event::Interrupted && requests == Interrupt::MEMORY {
+                            if !self.machine.clean_user_stop() {
+                                super::profile::count("mm_fallback_context", 1);
+                            } else if self.timer.expired() || Instant::now() >= end {
+                                super::profile::count("mm_fallback_deadline", 1);
+                            } else {
+                                let paused = {
+                                    let _measurement = super::profile::enter("mm_pause");
+                                    memory.pause()
+                                };
+                                if paused {
+                                    let sync = self.synchronize(memory).and_then(|()| {
+                                        self.machine.flush_user_tables().map_err(Self::host)
+                                    });
+                                    if let Err(error) = sync {
+                                        *state = self
+                                            .capture_complete(Location::User)
+                                            .map_err(Self::host)?;
+                                        return Err(error);
+                                    }
+                                    super::profile::count("mm_resume", 1);
+                                    if !self.interrupt.ordinary_requested()
+                                        && !self.timer.expired()
+                                        && Instant::now() < end
+                                    {
+                                        continue;
+                                    }
+                                } else {
+                                    super::profile::count("mm_abort", 1);
+                                }
+                            }
+                        }
                         drop(guard.take());
                         let deadline_expired = self.timer.expired();
-                        let mailbox = self.checkpoint(state).map_err(Self::host)?;
+                        // Attribute the already-required cold capture. No extra
+                        // register read, timer sample or guest query is added.
+                        let cause = if deadline_expired {
+                            "cold_user_deadline"
+                        } else if requests & 1 != 0 {
+                            "cold_user_control"
+                        } else if requests & Interrupt::MEMORY != 0 {
+                            "cold_user_memory"
+                        } else if matches!(event, Event::Lease(_)) {
+                            "cold_user_lease"
+                        } else {
+                            "cold_user_other"
+                        };
+                        let mailbox = self.checkpoint(state, cause).map_err(Self::host)?;
                         if mailbox.is_none() {
                             // The stopped entry fulfilled kicks received through
                             // checkpointing; coalesce their signal and flag.
-                            let requested = requested_on_entry || self.interrupt.take_request();
+                            let requested = requests != 0 || self.interrupt.take_requests() != 0;
                             // WHP retains cancellation even while the CPU is
                             // idle. An expired former arm can therefore stop a
                             // fresh entry. With no current deadline/explicit
