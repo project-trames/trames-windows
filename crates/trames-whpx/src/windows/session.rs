@@ -154,3 +154,31 @@ fn standard_vdso_entries_clock_entropy_and_getcpu_use_real_guest_fast_paths() {
     assert!(stdout.contains("wall_denied_syscalls_fast_returns,50000\n"));
     assert!(stdout.contains("passed,1\n"));
 }
+
+#[test]
+fn uncontended_yield_coalesces_native_assignments() {
+    for cpus in [1, 20] {
+        let mut runtime = trames_session::Runtime::<Cpu>::load(
+            include_bytes!(concat!(env!("OUT_DIR"), "/yield.elf")),
+            &["native-yield".into()],
+            &[],
+        )
+        .unwrap();
+        runtime.cpu_count = cpus;
+        let exit = runtime
+            .run(&mut trames_linux::CapturedOutput::default(), u64::MAX)
+            .unwrap();
+        assert_eq!(exit.code, 0);
+        assert!(runtime.metrics.worker_syscalls >= 4096);
+        // Real WHP assignments retain their bounded physical quantum. Those
+        // deadline cancellations are required even with no guest competitor;
+        // explicit yields must no longer cause one assignment per syscall.
+        assert!(runtime.metrics.worker_slices < 256);
+        eprintln!(
+            "WHPX_YIELD cpus={cpus} syscalls={} assignments={} yields={}",
+            runtime.metrics.worker_syscalls,
+            runtime.metrics.worker_slices,
+            runtime.metrics.worker_task_yields,
+        );
+    }
+}

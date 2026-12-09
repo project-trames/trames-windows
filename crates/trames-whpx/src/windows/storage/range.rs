@@ -90,18 +90,17 @@ impl Range {
         if pages.is_empty() {
             return Ok(());
         }
-        let mut entries: Vec<_> = (0..pages.len())
-            .map(|i| PSAPI_WORKING_SET_EX_INFORMATION {
-                VirtualAddress: (self.pointer + offset + i * PAGE) as *mut _,
-                ..Default::default()
-            })
-            .collect();
+        let mut entries = [PSAPI_WORKING_SET_EX_INFORMATION::default(); LENGTH / PAGE];
+        let entries = &mut entries[..pages.len()];
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry.VirtualAddress = (self.pointer + offset + i * PAGE) as *mut _;
+        }
         // Native metadata only: this does not touch or create references to RAM.
         if unsafe {
             K32QueryWorkingSetEx(
                 GetCurrentProcess(),
                 entries.as_mut_ptr().cast(),
-                std::mem::size_of_val(entries.as_slice()) as u32,
+                std::mem::size_of_val(entries) as u32,
             )
         } == 0
         {

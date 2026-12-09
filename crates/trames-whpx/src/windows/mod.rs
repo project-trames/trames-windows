@@ -12,6 +12,8 @@ mod deadline;
 mod power;
 mod profile;
 #[cfg(test)]
+mod mm_probe;
+#[cfg(test)]
 mod session;
 mod storage;
 use self::api::{check, Api, RegisterValue as WHV_REGISTER_VALUE};
