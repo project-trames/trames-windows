@@ -71,3 +71,8 @@ GenuineIntel Family6 Model151 Stepping2、1Processor/20Cores、3.61GHz、单份2
 [最终9份源码SHA/日志/CPU描述/应用数据](windows-whpx-scalar-isa-20261209/evidence.zip)。
 [首轮ISA已通但元数据未完善的记录](windows-whpx-scalar-isa-20261209/attempt-before-topology.zip)。
 正式clean dev安装凭据另补；本阶段量化首先以SHA核对的源码构建完成，stable未替换。
+
+正式安装核验：clean dev `e6a9eb716e29319398750342337968f3033476fc` / Runtime
+`2f52cb1958b0a79ced3ca68632f9e5248ce6a94c`，9份源码SHA与Mesa recipe/files一致。
+EGL/RTX、60帧Vulkan与timer probe通过，Alpine cpus=all、全部guest停止；stable组件
+SHA-256未变。凭据为同目录installed-smoke/components JSON与timer CSV。
