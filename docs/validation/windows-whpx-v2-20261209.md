@@ -28,7 +28,7 @@ HLT is usable and about 5.6% / 0.21 microseconds faster here. Following the owne
 
 ## Native state and clock verification
 
-- Ring-0 probe passed XSAVE/FXSAVE × FSGSBASE/MSR, all four combinations: x87, MXCSR, XMM0–15, YMM0–15 and FS/GS restore correctly with only the final OUT exit. Test input/output lives on the second mailbox page, outside production control fields.
+- Ring-0 probe passed XSAVE/FXSAVE × FSGSBASE/MSR, all four combinations: x87, MXCSR, XMM0–15 and FS/GS restore correctly (YMM0–15 with XSAVE enabled) with only the final OUT exit. Test input/output lives on the second mailbox page, outside production control fields.
 - WHPX ordinary and profiler-enabled suites each passed 71 tests (2 ignored diagnostics), and strict Clippy passed. Tests cover complete syscall handoffs, 20 real vCPU YMM migration, signals/rt_sigreturn, fork/COW, invalid MXCSR, explicit host edits and canceled pending restores. The syscall hot-path test performs 1,000 syscalls with zero native register/XSAVE reads and only the existing RIP write.
 - Native vDSO seccomp proof denies the corresponding syscalls, then completes 50,000 realtime/coarse/gettimeofday/time calls. A 40,000-call wall-time loop takes about 0.83 ms; 1,000 raw clock syscalls take 24–28 ms. These are correctness/fast-path probes, not substitutes for application benchmarks.
 - The registered power callback was exercised with suspend/resume event values and verified frequency=0, fresh sample, sequence advance and guest read-only protection. Physical S3/S4 sleep was not tested; the user's PC was not put to sleep.
@@ -68,7 +68,7 @@ Stage 1 diagnostic attribution identified expensive peak-RSS native residency qu
 
 Real Firefox acceptance caught guest stack/TLS corruption from the overly broad register invalidation described above, then allocator / unmapped-address failures with the additional 64 KiB–1 MiB range path. A controlled build retaining Stage 2/4 and 2 MiB admissions but omitting subextent admissions passed both profile and trace Firefox runs (7.523 / 6.772 s first window, 11.285 / 10.533 s WebGL PASS, normal exit 0). These observations identify the subextent path as an implicated change, not a fully isolated instruction-level root cause.
 
-The owner explicitly prioritized finishing the other stages and avoiding accumulated local optimization complexity. The subextent API, size-class GPA allocator, variable-length backend ranges and tests specific to that withdrawn feature were therefore removed completely. Existing 2 MiB page borrowing, partial withdrawal, COW, accounting and cancellation coverage remains. There is no permanent diagnostic switch or new slow-path whitelist. The earlier Stage 1/2 benchmark rows above describe historical trials that included the now-withdrawn extension; the final row below is the delivered implementation.
+The owner explicitly prioritized finishing the other stages and avoiding accumulated local optimization complexity. The subextent API, size-class GPA allocator, variable-length backend ranges and tests specific to that withdrawn feature were therefore removed completely. Existing 2 MiB page borrowing, partial withdrawal, COW, accounting and cancellation coverage remains. There is no permanent diagnostic switch or new slow-path whitelist. The earlier Stage 1/2 benchmark rows above describe historical trials that included the now-withdrawn extension; the final row in the benchmark table is the delivered implementation.
 
 
 
@@ -148,5 +148,32 @@ Repository-wide gates are not claimed green.
 build logs](windows-whpx-v2-20261209/evidence.zip). Raw process traces, pixels,
 proprietary benchmark files and Geekbench claim keys are excluded. Profiler
 counters are measurements with overlapping scopes, not additive wall time.
-The clean installed Dev receipt is appended after installation. Stable remains
+The clean installed Dev receipt follows. Stable remains
 unchanged.
+
+
+## Clean Dev installation receipt
+
+Installed product `fc5c9ac4c8538188ef0e940055463115df502eeb`, Runtime
+`cd59c1721de2ccb0ce63bf8ed495e81ccef46cb6`, built
+`2026-12-09T10:59:06.1273173Z`, channel `dev`, `dirty=false`.
+All 46 final source hashes match. Guest Mesa files and recipe match their
+existing build manifest. Only the existing Dev installation and data were used.
+
+Installed hostname initialization/lookup passed. EGL selected zink on NVIDIA
+RTX 4070 SUPER (0.515 s), and 60 Vulkan frames completed with exit 0 (0.907 s).
+Six guest 2 ms timer/wait APIs each completed 30 samples with expected return
+values. Their medians range from 2.626 to 2.994 ms and maxima remain below 4.33 ms;
+this smoke run did not reproduce 15.6 ms quantization. This is a short idle
+acceptance sample, not a loaded scheduling latency guarantee.
+
+The original Alpine config is unchanged, every guest is stopped, and Stable
+component SHA-256 values match the pre-task baseline. The installed binary is
+from the production commit above; the following receipt commit changes only
+validation documentation, so it does not trigger another build or benchmark.
+
+[Installed metadata and smoke](windows-whpx-v2-20261209/installed-smoke.json),
+[component hashes](windows-whpx-v2-20261209/installed-components.json),
+[timer samples](windows-whpx-v2-20261209/installed-guest-timers.csv),
+[timer summary](windows-whpx-v2-20261209/installed-timer-summary.json),
+[clean build log](windows-whpx-v2-20261209/installed-build.log).

@@ -1,0 +1,76 @@
+{
+  "stable": {
+    "trames.exe": {
+      "sha256": "fbccc6be12c07ea8a51d00eaac731246359be3ec6da5b8856ce83c7948d23661",
+      "bytes": 35195904
+    },
+    "Trames.WinUI.exe": {
+      "sha256": "161e88cb7ca8b3947736cb82fb1f0713d006e6f1cc7df61294172c5575575d04",
+      "bytes": 358912
+    },
+    "Trames.WinUI.dll": {
+      "sha256": "25498fb8f6e984d0e998327422927e9a6f9381d353d5ad96f67e2b6515c6befa",
+      "bytes": 591872
+    },
+    "trames_win_gpu.dll": {
+      "sha256": "da87aa68a2d545be3507bea3de464584a612678db8ca2ff57fc7793a5c4fc0d9",
+      "bytes": 1182208
+    },
+    "trames-build.json": {
+      "sha256": "6e522828b3ecdbe90b5fba46ae92dc70009cf306c8f1354db7fbbc3281c3d93c",
+      "bytes": 297
+    },
+    "build": {
+      "version": 1,
+      "channel_protocol": 1,
+      "channel": "stable",
+      "product_revision": "f0a0170b53208c6287a047aa6d40480103c0e4b0",
+      "runtime_revision": "94ac007cba288f22fc7e3d21fd9bd689bcb61f3a",
+      "dirty": false,
+      "built_utc": "2026-12-07T16:54:24.6392793Z"
+    }
+  },
+  "dev": {
+    "trames.exe": {
+      "sha256": "dbbea05b2473694fcba403dd6cffd651a609802969bb056919d7cb300ab6d3f0",
+      "bytes": 36634624
+    },
+    "Trames.WinUI.exe": {
+      "sha256": "97a1832908dd5bcdbebc790ece448197ddadd72b6eccdbdaf06ff11e319a2405",
+      "bytes": 358912
+    },
+    "Trames.WinUI.dll": {
+      "sha256": "d039f2da34077a420314530acb0dcb7f68253c1a2af2cbff297a151fa843b15d",
+      "bytes": 591360
+    },
+    "trames_win_gpu.dll": {
+      "sha256": "c182a5b02985ce1818837a40579f7af88a902e50393ab24b36a5bf1a4e83ea63",
+      "bytes": 516096
+    },
+    "trames-build.json": {
+      "sha256": "90e353806b317831014e8bc0c5746e8ca3ac41841b60f9a1909438a9f4cac623",
+      "bytes": 294
+    },
+    "guest/amd64/musl/libEGL.so.1": {
+      "sha256": "e164588adae405143001e7765d596f363a84a2a1aefbc8b2d52273bd4b1c5959",
+      "bytes": 350496
+    },
+    "guest/amd64/musl/libgallium-25.1.9.so": {
+      "sha256": "a80fd135b0958a25411e0a68813c5ca5b150cb2d004b2540f09f552366759e2e",
+      "bytes": 18783936
+    },
+    "guest/amd64/musl/mesa-build.json": {
+      "sha256": "55069fdfe65c923a3125bf20a3bffb9815a94c415f1bd64e482446d27a86c132",
+      "bytes": 4249
+    },
+    "build": {
+      "version": 1,
+      "channel_protocol": 1,
+      "channel": "dev",
+      "product_revision": "fc5c9ac4c8538188ef0e940055463115df502eeb",
+      "runtime_revision": "cd59c1721de2ccb0ce63bf8ed495e81ccef46cb6",
+      "dirty": false,
+      "built_utc": "2026-12-09T10:59:06.1273173Z"
+    }
+  }
+}
