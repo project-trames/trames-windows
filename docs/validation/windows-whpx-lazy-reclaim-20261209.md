@@ -98,3 +98,9 @@ lazy_trim2240次/18455.123ms，lazy_decommit5472893段/17329.985ms，17.3秒是�
 解释。这里只完成懒惰回收与完整跑分门禁，未声称全程序接近原生或Firefox达3秒。
 
 [4份源码SHA、67项回归、公开探针、应用/计数/全核跑分证据](windows-whpx-lazy-reclaim-20261209/evidence.zip)。
+
+正式安装核验：clean dev `36c8791d2070e1de0fc7b0cc07437d6832701252` / Runtime
+`ce1f251410102086be023281a76ed9ccbeb1d939`，4份源码SHA与Mesa recipe/files一致。
+EGL/RTX4070SUPER 0.466s、Vulkan60帧0.853s、timer probe通过；Alpine cpus=all、
+全部guest停止，stable组件SHA-256未变。正式凭据在同目录installed-smoke/components
+JSON及installed-guest-timers.csv，复用已验证源码不重复完整CPU/GPU验收。
