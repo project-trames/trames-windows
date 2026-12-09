@@ -288,6 +288,7 @@ fn prepare(
         Some(trames_distro::systemd::prepare(&mut vfs)?)
     } else {
         trames_distro::boot::prepare_runtime_mounts(&mut vfs)?;
+        trames_distro::boot::prepare_hostname(&mut vfs)?;
         None
     };
     let login = config.resolve_login(&mut vfs);
