@@ -6,6 +6,7 @@ mod cpu;
 mod engine;
 mod features;
 mod writes;
+mod xsave;
 pub use cpu::{Cpu, Engine};
 mod deadline;
 mod profile;
@@ -37,7 +38,7 @@ pub fn probe() -> Result<String> {
     let api = Api::load()?;
     api.require_hypervisor()?;
     context::require_profile()?;
-    Ok("Windows x86_64; WHPX available; Runtime LP64 GPR/FXSAVE instruction profile".into())
+    Ok("Windows x86_64; WHPX available; Runtime LP64 native instruction profile".into())
 }
 
 struct Ram(NonNull<u8>);
@@ -416,6 +417,7 @@ pub struct Machine {
     pending_io: Option<u64>,
     mailbox_exception: bool,
     loaded_context: std::cell::RefCell<Option<context::LoadedContext>>,
+    xsave: Option<std::cell::RefCell<xsave::Buffer>>,
     processor: std::cell::Cell<Option<(u32, u32)>>,
     kernel_ready: std::cell::Cell<bool>,
     settled_event_proof: std::cell::Cell<bool>,
@@ -464,6 +466,7 @@ impl Machine {
             pending_io: None,
             mailbox_exception: false,
             loaded_context: std::cell::RefCell::new(None),
+            xsave: None,
             processor: std::cell::Cell::new(None),
             kernel_ready: std::cell::Cell::new(false),
             settled_event_proof: std::cell::Cell::new(false),

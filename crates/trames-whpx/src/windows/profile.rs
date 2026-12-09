@@ -26,6 +26,8 @@ const OPERATIONS: &[&str] = &[
     "unmap",
     "set",
     "get",
+    "get_xsave",
+    "set_xsave",
     "run",
     "cancel",
     "synchronize",

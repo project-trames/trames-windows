@@ -7,6 +7,7 @@ use trames_x86_64::checkpoint;
 /// execution and explicit register writes withdraw the observation.
 pub(super) struct LoadedContext {
     fp: X86_64FpState,
+    avx: Option<trames_execution::X86_64AvxState>,
     fs: (u16, u64),
     gs: (u16, u64),
     cr2: u64,
@@ -57,6 +58,9 @@ pub(super) fn cpuid(
             if core::arch::x86_64::__cpuid(0).eax < 4 || subleaf >= 32 {
                 return Ok([0; 4]);
             }
+            if r.eax & 31 == 0 {
+                return Ok([0; 4]);
+            }
             // Guest cores have private L1/L2 and share one last-level cache.
             // Counts follow Runtime slots, never the physical host's APIC gaps.
             let shared = if (r.eax >> 5) & 7 >= 3 { count } else { 1 };
@@ -64,6 +68,13 @@ pub(super) fn cpuid(
             r.edx &= 7;
         }
         7 if subleaf == 0 => return Ok([0, r.ebx & whp[1] & profile.structured, 0, 0]),
+        0x0d if profile.avx => {
+            return Ok(match subleaf {
+                0 => [7, 832, 832, 0],
+                2 => [256, 576, 0, 0],
+                _ => [0; 4],
+            })
+        }
         0x0b => {
             return Ok(match subleaf {
                 0 => [0, 1, 0x100, processor],
@@ -225,7 +236,9 @@ impl Machine {
             WHV_REGISTER_VALUE {
                 Reg64: self.tables.root_address(),
             },
-            WHV_REGISTER_VALUE { Reg64: 0x620 },
+            WHV_REGISTER_VALUE {
+                Reg64: 0x620 | if features::profile()?.avx { 1 << 18 } else { 0 },
+            },
             WHV_REGISTER_VALUE { Reg64: 0xd01 },
             WHV_REGISTER_VALUE {
                 Reg64: (0x23 << 48) | (8 << 32),
@@ -242,7 +255,15 @@ impl Machine {
             WHV_REGISTER_VALUE { Reg64: 0xffff_0ff0 },
             WHV_REGISTER_VALUE { Reg64: 0x400 },
         ];
-        self.set(&names, &values)
+        self.set(&names, &values)?;
+        if features::profile()?.avx {
+            self.set64(WHvX64RegisterXCr0, 7)?;
+            self.xsave = Some(std::cell::RefCell::new(super::xsave::Buffer::new(
+                &self.partition,
+                self.cpu.id,
+            )?));
+        }
+        Ok(())
     }
     #[cfg(test)]
     pub(super) fn set_processor(&self, processor: u32) -> Result<()> {
@@ -274,6 +295,15 @@ impl Machine {
         self.settled()?;
         let mut fp = state.fp.clone();
         fp.sanitize();
+        let avx = if self.xsave.is_some() {
+            Some(state.avx.clone().unwrap_or_default())
+        } else {
+            if state.avx.is_some() {
+                return Err(Error("AVX state requires the enabled XSAVE profile".into()));
+            }
+            None
+        };
+        let mut write_xsave = false;
         let fs = segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX);
         let gs = segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX);
         // This is the existing LP64-only profile: FS/GS selector and base
@@ -286,12 +316,19 @@ impl Machine {
         let mut values = Vec::with_capacity(34);
         {
             let loaded = self.loaded_context.borrow();
-            if loaded.as_ref().is_none_or(|old| old.fp.0 != fp.0) {
-                names.extend(fp_names());
-                values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
-                values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
-                values.push(vector(&fp.0[..16]));
-                values.push(vector(&fp.0[16..32]));
+            if loaded
+                .as_ref()
+                .is_none_or(|old| old.fp != fp || old.avx != avx)
+            {
+                if self.xsave.is_some() {
+                    write_xsave = true;
+                } else {
+                    names.extend(fp_names());
+                    values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
+                    values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
+                    values.push(vector(&fp.0[..16]));
+                    values.push(vector(&fp.0[16..32]));
+                }
             }
             for (name, value, key, old) in [
                 (
@@ -341,9 +378,21 @@ impl Machine {
         }
         names.push(WHvX64RegisterRip);
         values.push(WHV_REGISTER_VALUE { Reg64: RESUME });
+        if write_xsave {
+            // An error may have completed part of a native FP update. Withdraw
+            // every old observation before attempting the full bank restore.
+            self.loaded_context.borrow_mut().take();
+            self.xsave.as_ref().unwrap().borrow_mut().restore(
+                &self.partition,
+                self.cpu.id,
+                &fp,
+                avx.as_ref().unwrap(),
+            )?;
+        }
         self.set(&names, &values)?;
         self.loaded_context.replace(Some(LoadedContext {
             fp,
+            avx,
             fs: fs_key,
             gs: gs_key,
             cr2: state.fault_address,
@@ -444,11 +493,15 @@ impl Machine {
                 "checkpoint requires accepted syscall/exception OUT".into(),
             ));
         }
-        // One stopped-vCPU snapshot proves pending-event safety and captures
-        // FP/TLS/fault state together. Ordinary OUT checkpoints use mailbox
+        // A stopped-vCPU snapshot proves pending-event safety and captures
+        // TLS/fault state. XSAVE profiles read their complete FP category while
+        // this same vCPU remains stopped. Ordinary OUT checkpoints use mailbox
         // GPRs; a live CPL3 interruption includes its 18 GPRs in this same get.
         let mut names = Vec::with_capacity(50);
-        names.extend(fp_names());
+        let fp_registers = if self.xsave.is_some() { 0 } else { 26 };
+        if fp_registers != 0 {
+            names.extend(fp_names());
+        }
         names.extend([
             WHvX64RegisterFs,
             WHvX64RegisterGs,
@@ -480,7 +533,9 @@ impl Machine {
             ]);
         }
         let values = self.get(&names)?;
-        Self::require_settled(Self::events_from_values(&values[29..32]))?;
+        Self::require_settled(Self::events_from_values(
+            &values[fp_registers + 3..fp_registers + 6],
+        ))?;
         self.settled_event_proof.set(true);
         self.closed_event_sources.set(true);
         let mut state = X86_64UserState::default();
@@ -492,17 +547,28 @@ impl Machine {
             )
         };
         self.cpu.ram.copy(MAILBOX, output);
-        for i in 0..16 {
-            vector_bytes(values[i], &mut state.fp.0[160 + i * 16..176 + i * 16]);
+        if let Some(buffer) = &self.xsave {
+            let (fp, avx) = buffer.borrow_mut().capture(&self.partition, self.cpu.id)?;
+            state.fp = fp;
+            state.avx = Some(avx);
+        } else {
+            for i in 0..16 {
+                vector_bytes(values[i], &mut state.fp.0[160 + i * 16..176 + i * 16]);
+            }
+            for i in 0..8 {
+                vector_bytes(values[16 + i], &mut state.fp.0[32 + i * 16..48 + i * 16]);
+            }
+            vector_bytes(values[24], &mut state.fp.0[..16]);
+            vector_bytes(values[25], &mut state.fp.0[16..32]);
+            state.fp.sanitize();
         }
-        for i in 0..8 {
-            vector_bytes(values[16 + i], &mut state.fp.0[32 + i * 16..48 + i * 16]);
-        }
-        vector_bytes(values[24], &mut state.fp.0[..16]);
-        vector_bytes(values[25], &mut state.fp.0[16..32]);
-        state.fp.sanitize();
-        // SAFETY: requested SDK segment registers.
-        let (fs, gs) = unsafe { (values[26].Segment, values[27].Segment) };
+        // SAFETY: the SDK segment registers follow the optional legacy FP bank.
+        let (fs, gs) = unsafe {
+            (
+                values[fp_registers].Segment,
+                values[fp_registers + 1].Segment,
+            )
+        };
         state.fs_base = fs.Base;
         state.gs_base = gs.Base;
         state.fs_selector = fs.Selector;
@@ -529,15 +595,17 @@ impl Machine {
         } else {
             0
         };
-        state.fault_address = unsafe { values[28].Reg64 };
+        state.fault_address = unsafe { values[fp_registers + 2].Reg64 };
         if live_user {
-            let words: [u64; 18] = std::array::from_fn(|i| unsafe { values[32 + i].Reg64 });
+            let words: [u64; 18] =
+                std::array::from_fn(|i| unsafe { values[fp_registers + 6 + i].Reg64 });
             // repr(C), exactly the original eighteen mailbox-order u64 fields.
             state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
             state.orig_rax = u64::MAX;
         }
         self.loaded_context.replace(Some(LoadedContext {
             fp: state.fp.clone(),
+            avx: state.avx.clone(),
             fs: (state.fs_selector, state.fs_base),
             gs: (state.gs_selector, state.gs_base),
             cr2: state.fault_address,

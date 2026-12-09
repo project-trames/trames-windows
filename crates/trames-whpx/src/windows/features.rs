@@ -9,6 +9,7 @@ pub(super) struct Profile {
     pub extended: u32,
     pub rdtscp: u32,
     pub names: String,
+    pub avx: bool,
 }
 // WinHvPlatformDefs.h WHV_PROCESSOR_FEATURES bits, not CPUID bit positions.
 // Microsoft WHvGetCapability documents this independent capability namespace.
@@ -48,6 +49,27 @@ impl Profile {
             extended: masks[2],
             rdtscp: masks[3],
             names,
+            avx: false,
+        }
+    }
+    fn enable_avx(&mut self, processor: u64, xsave: u64, host_basic: u32, host_structured: u32) {
+        if xsave & 5 != 5 || host_basic & ((1 << 26) | (1 << 28)) != (1 << 26) | (1 << 28) {
+            return;
+        }
+        self.avx = true;
+        self.basic |= (1 << 26) | (1 << 27) | (1 << 28);
+        self.names.push_str(" xsave osxsave avx");
+        if host_basic & (1 << 12) != 0 && xsave & (1 << 4) != 0 {
+            self.basic |= 1 << 12;
+            self.names.push_str(" fma");
+        }
+        if host_basic & (1 << 29) != 0 && processor & (1 << 20) != 0 {
+            self.basic |= 1 << 29;
+            self.names.push_str(" f16c");
+        }
+        if host_structured & (1 << 5) != 0 && xsave & (1 << 3) != 0 {
+            self.structured |= 1 << 5;
+            self.names.push_str(" avx2");
         }
     }
     fn load() -> Result<Self> {
@@ -77,10 +99,43 @@ impl Profile {
             0
         };
         let extended = core::arch::x86_64::__cpuid(0x8000_0001);
-        Ok(Self::select(
+        let mut profile = Self::select(
             capabilities,
             [basic.ecx, structured, extended.ecx, extended.edx],
-        ))
+        );
+        if api.xsave.is_some() {
+            let mut platform = 0u64;
+            written = 0;
+            // SAFETY: exact initialized public capability buffers. Older WHP
+            // implementations may omit either optional XSAVE capability.
+            let available = unsafe {
+                api.capability(
+                    WHvCapabilityCodeFeatures,
+                    (&raw mut platform).cast(),
+                    8,
+                    &mut written,
+                )
+            } >= 0
+                && written == 8
+                && platform & 4 != 0;
+            if available {
+                let mut xsave = 0u64;
+                written = 0;
+                if unsafe {
+                    api.capability(
+                        WHvCapabilityCodeProcessorXsaveFeatures,
+                        (&raw mut xsave).cast(),
+                        8,
+                        &mut written,
+                    )
+                } >= 0
+                    && written == 8
+                {
+                    profile.enable_avx(capabilities, xsave, basic.ecx, structured);
+                }
+            }
+        }
+        Ok(profile)
     }
 }
 pub(super) fn profile() -> Result<&'static Profile> {
@@ -123,7 +178,14 @@ mod tests {
         let extended = query(0x8000_0001);
         assert_eq!(extended[2], profile.extended);
         assert_eq!(extended[3] & (1 << 27), profile.rdtscp);
-        assert_eq!(query(0x0d), [0; 4]);
+        assert_eq!(
+            query(0x0d),
+            if profile.avx {
+                [7, 832, 832, 0]
+            } else {
+                [0; 4]
+            }
+        );
         assert_eq!(query(0)[0], 0x16);
         assert_eq!(query(0x8000_0000)[0], 0x8000_0004);
         let brand: Vec<u8> = (0x8000_0002..=0x8000_0004)
@@ -163,6 +225,27 @@ mod tests {
                 );
             }
         }
+        for subleaf in 0..32 {
+            let mut state = X86_64UserState::for_exec(0x400000, 0x701000);
+            state.regs.rax = 4;
+            state.regs.rcx = subleaf;
+            machine.restore_user(&state).unwrap();
+            assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+            let state = machine.checkpoint_user().unwrap();
+            let eax = state.regs.r12 as u32;
+            if eax & 31 == 0 {
+                assert_eq!(
+                    [state.regs.r12, state.regs.r10, state.regs.r8, state.regs.r9],
+                    [0; 4]
+                );
+                break;
+            }
+            assert_eq!((eax >> 26) + 1, 20);
+            assert_eq!(
+                ((eax >> 14) & 4095) + 1,
+                if (eax >> 5) & 7 >= 3 { 20 } else { 1 }
+            );
+        }
         if profile.rdtscp != 0 {
             let code = [
                 0x0f, 0x01, 0xf9, 0x41, 0x89, 0xc8, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
@@ -177,6 +260,20 @@ mod tests {
                 assert_eq!(machine.checkpoint_user().unwrap().regs.r8, u64::from(slot));
             }
         }
+    }
+    #[test]
+    fn avx_profile_requires_full_state_support_and_individual_optional_capabilities() {
+        let mut profile = Profile::select(0, [0; 4]);
+        profile.enable_avx(u64::MAX, 1, u32::MAX, u32::MAX);
+        assert!(!profile.avx);
+        profile.enable_avx(0, 5, (1 << 26) | (1 << 28), 0);
+        assert!(profile.avx);
+        assert_eq!(profile.basic, (1 << 26) | (1 << 27) | (1 << 28));
+        assert_eq!(profile.structured, 0);
+        profile.enable_avx(1 << 20, 0x1d, u32::MAX, u32::MAX);
+        assert_ne!(profile.basic & (1 << 12), 0);
+        assert_ne!(profile.basic & (1 << 29), 0);
+        assert_eq!(profile.structured, 1 << 5);
     }
     #[test]
     fn optional_profile_requires_both_host_and_whp_and_never_advertises_xstate() {

@@ -92,6 +92,7 @@ struct AddressSpace {
 /// Only metadata for this task's explicit worker lease; no guest-memory pin.
 struct DeferredContext {
     fp: trames_execution::X86_64FpState,
+    avx: Option<trames_execution::X86_64AvxState>,
     fs: (u16, u64),
     gs: (u16, u64),
     cr2: u64,
@@ -100,6 +101,7 @@ impl DeferredContext {
     fn new(state: &X86_64UserState) -> Self {
         Self {
             fp: state.fp.clone(),
+            avx: state.avx.clone(),
             fs: (state.fs_selector, state.fs_base),
             gs: (state.gs_selector, state.gs_base),
             cr2: state.fault_address,
@@ -107,6 +109,7 @@ impl DeferredContext {
     }
     fn modified(&self, state: &X86_64UserState) -> bool {
         self.fp != state.fp
+            || self.avx != state.avx
             || self.fs != (state.fs_selector, state.fs_base)
             || self.gs != (state.gs_selector, state.gs_base)
             || self.cr2 != state.fault_address
@@ -116,6 +119,9 @@ impl DeferredContext {
         // Integer syscall results/PC and logical fault metadata belong to Runtime.
         if state.fp == self.fp {
             state.fp = observed.fp;
+        }
+        if state.avx == self.avx {
+            state.avx = observed.avx;
         }
         if (state.fs_selector, state.fs_base) == self.fs {
             state.fs_selector = observed.fs_selector;

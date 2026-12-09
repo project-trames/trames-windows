@@ -2045,3 +2045,149 @@ fn recycled_gpa_cannot_leak_through_an_inactive_root_or_expired_journal() {
         load(&mut e, &mut b, &mut registry, 22);
     }
 }
+
+#[test]
+fn complete_avx_task_bank_migrates_between_twenty_distinct_vcpus_and_owner_threads() {
+    if super::super::features::profile().unwrap().structured & (1 << 5) == 0 {
+        return;
+    }
+    use std::sync::mpsc;
+    let mut initial = X86_64UserState::for_exec(CODE, 0x701000);
+    initial.avx = Some(trames_execution::X86_64AvxState::default());
+    for reg in 0..16 {
+        for lane in 0..4 {
+            let value = (reg as u64 * 100 + lane as u64 + 1).to_le_bytes();
+            if lane < 2 {
+                initial.fp.0[160 + reg * 16 + lane * 8..168 + reg * 16 + lane * 8]
+                    .copy_from_slice(&value);
+            } else {
+                initial.avx.as_mut().unwrap().0
+                    [reg * 16 + (lane - 2) * 8..reg * 16 + (lane - 1) * 8]
+                    .copy_from_slice(&value);
+            }
+        }
+    }
+    let mut expected = initial.clone();
+    expected.fp.0[160..168].copy_from_slice(&21u64.to_le_bytes());
+    expected.fp.0[168..176].copy_from_slice(&22u64.to_le_bytes());
+    expected.avx.as_mut().unwrap().0[..8].copy_from_slice(&23u64.to_le_bytes());
+    expected.avx.as_mut().unwrap().0[8..16].copy_from_slice(&24u64.to_le_bytes());
+    let mut senders = Vec::new();
+    let mut receivers = Vec::new();
+    for _ in 0..21 {
+        let (send, receive) = mpsc::channel();
+        senders.push(send);
+        receivers.push(Some(receive));
+    }
+    let (ready_send, ready_receive) = mpsc::channel();
+    let mut releases = Vec::new();
+    let mut workers = Vec::new();
+    for slot in 0..20 {
+        let receive = receivers[slot].take().unwrap();
+        let send = senders[slot + 1].clone();
+        let ready = ready_send.clone();
+        let (release, released) = mpsc::channel();
+        releases.push(release);
+        workers.push(std::thread::spawn(move || {
+            let mut machine = Machine::new().unwrap();
+            machine.set_topology(slot as u32, 20).unwrap();
+            // vpaddq [rdi],ymm0,ymm0; getpid. No compiler-generated VZEROUPPER.
+            machine
+                .map_page(
+                    CODE,
+                    &[0xc5, 0xfd, 0xd4, 0x07, 0xb8, 39, 0, 0, 0, 0x0f, 0x05],
+                    super::super::Permissions::RX,
+                )
+                .unwrap();
+            let one: Vec<u8> = [1u64; 4].into_iter().flat_map(u64::to_le_bytes).collect();
+            machine
+                .map_page(DATA, &one, super::super::Permissions::READ)
+                .unwrap();
+            machine
+                .map_page(0x700000, &[], super::super::Permissions::RW)
+                .unwrap();
+            ready.send(machine.cpu.id).unwrap();
+            let mut state: X86_64UserState = receive.recv().unwrap();
+            state.regs.rip = CODE;
+            state.regs.rdi = DATA;
+            machine.restore_user(&state).unwrap();
+            assert!(matches!(
+                machine.run().unwrap(),
+                super::super::Exit::Syscall
+            ));
+            send.send(machine.checkpoint_user().unwrap()).unwrap();
+            // Keep all twenty vCPUs alive, preventing slot reuse from turning
+            // a migration check into repeated allocation of one virtual CPU.
+            let _ = released.recv();
+        }));
+    }
+    let cpus: std::collections::BTreeSet<_> = (0..20)
+        .map(|_| ready_receive.recv_timeout(Duration::from_secs(30)).unwrap())
+        .collect();
+    assert_eq!(cpus.len(), 20);
+    senders[0].send(initial).unwrap();
+    let actual = receivers[20]
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap();
+    for release in releases {
+        let _ = release.send(());
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert_eq!(actual.fp, expected.fp);
+    assert_eq!(actual.avx, expected.avx);
+    eprintln!("WHPX_AVX_MIGRATION vcpus=20 owner_threads=20 all_ymm_lanes=passed");
+}
+
+#[test]
+fn deferred_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replacement() {
+    if super::super::features::profile().unwrap().structured & (1 << 5) == 0 {
+        return;
+    }
+    let mut m = memory(&[0xc5, 0xfd, 0xd4, 0x07, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let one: Vec<u8> = [1u64; 4].into_iter().flat_map(u64::to_le_bytes).collect();
+    m.write(DATA, &one).unwrap();
+    m.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = m.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    e.begin_assignment().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x701000);
+    state.avx = Some(trames_execution::X86_64AvxState::default());
+    state.regs.rdi = DATA;
+    let run = |e: &mut Executor, state: &mut X86_64UserState, view: &mut View| {
+        state.regs.rip = CODE;
+        let outcome = e.run_deferred(state, view, Duration::from_secs(10), Default::default());
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    };
+    run(&mut e, &mut state, &mut view);
+    e.machine.register_traffic.clear();
+    let get = super::super::profile::test_calls("get_xsave");
+    let set = super::super::profile::test_calls("set_xsave");
+    for _ in 0..1000 {
+        run(&mut e, &mut state, &mut view);
+    }
+    assert_eq!(e.machine.register_traffic.gets.get(), 0);
+    assert_eq!(super::super::profile::test_calls("get_xsave"), get);
+    assert_eq!(super::super::profile::test_calls("set_xsave"), set);
+    // This is an explicit replacement of the complete upper bank. Partial
+    // field edits at task boundaries must materialize first, as for legacy FP.
+    state.avx = Some(trames_execution::X86_64AvxState([0xa5; 256]));
+    run(&mut e, &mut state, &mut view);
+    e.materialize(&mut state).unwrap();
+    e.finish_assignment();
+    assert_eq!(
+        u64::from_le_bytes(state.fp.0[160..168].try_into().unwrap()),
+        1002
+    );
+    let mut expected = trames_execution::X86_64AvxState([0xa5; 256]);
+    for lane in 0..2 {
+        expected.0[lane * 8..lane * 8 + 8].copy_from_slice(&0xa5a5_a5a5_a5a5_a5a6u64.to_le_bytes());
+    }
+    assert_eq!(state.avx, Some(expected));
+}

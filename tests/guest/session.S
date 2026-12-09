@@ -209,9 +209,9 @@ usr_handler:
     movl $84, %edi
     cmpw $0x3fff, 40(%rax)
     jne fail_fp
+    call avx_signal_check
     /* Clobber every tested bank in the handler; rt_sigreturn must restore it. */
-    pxor %xmm0, %xmm0
-    pxor %xmm15, %xmm15
+    call avx_clobber
     ldmxcsr handler_mxcsr(%rip)
     fninit
     fldz
@@ -245,6 +245,7 @@ set_fp:
 1:
     ldmxcsr desired_mxcsr(%rip)
     fld1
+    call avx_seed
     ret
 verify_fp:
     movl $85, %edi
@@ -266,6 +267,7 @@ verify_fp:
     movabsq $0x8000000000000000, %rax
     cmpq %rax, observed_x87(%rip)
     jne fail_fp
+    call avx_verify
     ret
 fail_fp:
     movl $60, %eax
@@ -315,6 +317,16 @@ scalar_instructions:
     movl $1, %eax
     cpuid
     movl %ecx, scalar_basic(%rip)
+    testl $0x04000000, %ecx
+    jz .Lno_xgetbv
+    movl $121, scalar_stage(%rip)
+    xorl %ecx, %ecx
+    xgetbv
+    cmpl $7, %eax
+    jne scalar_fail
+    testl %edx, %edx
+    jne scalar_fail
+.Lno_xgetbv:
     movl $7, %eax
     xorl %ecx, %ecx
     cpuid
@@ -477,6 +489,38 @@ scalar_instructions:
     cmpl $20, %ecx
     jae scalar_fail
 .Lscalar_skip_15:
+    testl $0x20, scalar_structured(%rip)
+    jz .Lscalar_skip_16
+    movl $116, scalar_stage(%rip)
+    vmovdqu avx_numbers(%rip), %ymm0
+    vpaddd %ymm0, %ymm0, %ymm0
+    vmovdqu %ymm0, avx_observed(%rip)
+    leaq avx_doubled(%rip), %r8
+    call avx_check_vector
+.Lscalar_skip_16:
+    testl $0x1000, scalar_basic(%rip)
+    jz .Lscalar_skip_17
+    movl $117, scalar_stage(%rip)
+    vmovups avx_ones(%rip), %ymm0
+    vmovups avx_twos(%rip), %ymm1
+    vmovups avx_threes(%rip), %ymm2
+    vfmadd132ps %ymm1, %ymm2, %ymm0
+    vmovdqu %ymm0, avx_observed(%rip)
+    leaq avx_fives(%rip), %r8
+    call avx_check_vector
+.Lscalar_skip_17:
+    testl $0x20000000, scalar_basic(%rip)
+    jz .Lscalar_skip_18
+    movl $118, scalar_stage(%rip)
+    vmovups avx_ones(%rip), %ymm0
+    vcvtps2ph $0, %ymm0, %xmm1
+    vcvtph2ps %xmm1, %ymm2
+    vcmpps $0, %ymm0, %ymm2, %ymm3
+    vmovmskps %ymm3, %eax
+    cmpl $255, %eax
+    jne scalar_fail
+.Lscalar_skip_18:
+    call avx_guest_xsave_roundtrip
     ret
 scalar_fail:
     movl scalar_stage(%rip), %edi
@@ -496,3 +540,559 @@ scalar_extended: .skip 4
 scalar_ext_edx: .skip 4
 scalar_stage: .skip 4
 expected_fp15: .skip 4
+
+.text
+avx_check_vector:
+    leaq avx_observed(%rip), %r9
+    movl $4, %r10d
+1:
+    movq (%r8), %rax
+    cmpq %rax, (%r9)
+    jne scalar_fail
+    addq $8, %r8
+    addq $8, %r9
+    decl %r10d
+    jnz 1b
+    ret
+avx_seed:
+    testl $0x10000000, scalar_basic(%rip)
+    jz .Lavx_seed_return
+    vinsertf128 $1, avx_patterns+16(%rip), %ymm0, %ymm0
+    vmovdqu avx_patterns+32(%rip), %ymm1
+    vmovdqu avx_patterns+64(%rip), %ymm2
+    vmovdqu avx_patterns+96(%rip), %ymm3
+    vmovdqu avx_patterns+128(%rip), %ymm4
+    vmovdqu avx_patterns+160(%rip), %ymm5
+    vmovdqu avx_patterns+192(%rip), %ymm6
+    vmovdqu avx_patterns+224(%rip), %ymm7
+    vmovdqu avx_patterns+256(%rip), %ymm8
+    vmovdqu avx_patterns+288(%rip), %ymm9
+    vmovdqu avx_patterns+320(%rip), %ymm10
+    vmovdqu avx_patterns+352(%rip), %ymm11
+    vmovdqu avx_patterns+384(%rip), %ymm12
+    vmovdqu avx_patterns+416(%rip), %ymm13
+    vmovdqu avx_patterns+448(%rip), %ymm14
+    vinsertf128 $1, avx_patterns+496(%rip), %ymm15, %ymm15
+.Lavx_seed_return:
+    ret
+avx_signal_check:
+    testl $0x10000000, scalar_basic(%rip)
+    jz .Lavx_signal_return
+    movl $119, %edi
+    testq $1, (%rdx)
+    jz fail_fp
+    cmpl $0x46505853, 464(%rax)
+    jne fail_fp
+    cmpl $836, 468(%rax)
+    jne fail_fp
+    cmpq $7, 472(%rax)
+    jne fail_fp
+    cmpl $832, 480(%rax)
+    jne fail_fp
+    cmpq $7, 512(%rax)
+    jne fail_fp
+    cmpq $0, 520(%rax)
+    jne fail_fp
+    cmpl $0x46505845, 832(%rax)
+    jne fail_fp
+    movq avx_patterns+16(%rip), %r8
+    cmpq %r8, 576(%rax)
+    jne fail_fp
+    movq avx_patterns+24(%rip), %r8
+    cmpq %r8, 584(%rax)
+    jne fail_fp
+    movq avx_patterns+48(%rip), %r8
+    cmpq %r8, 592(%rax)
+    jne fail_fp
+    movq avx_patterns+56(%rip), %r8
+    cmpq %r8, 600(%rax)
+    jne fail_fp
+    movq avx_patterns+80(%rip), %r8
+    cmpq %r8, 608(%rax)
+    jne fail_fp
+    movq avx_patterns+88(%rip), %r8
+    cmpq %r8, 616(%rax)
+    jne fail_fp
+    movq avx_patterns+112(%rip), %r8
+    cmpq %r8, 624(%rax)
+    jne fail_fp
+    movq avx_patterns+120(%rip), %r8
+    cmpq %r8, 632(%rax)
+    jne fail_fp
+    movq avx_patterns+144(%rip), %r8
+    cmpq %r8, 640(%rax)
+    jne fail_fp
+    movq avx_patterns+152(%rip), %r8
+    cmpq %r8, 648(%rax)
+    jne fail_fp
+    movq avx_patterns+176(%rip), %r8
+    cmpq %r8, 656(%rax)
+    jne fail_fp
+    movq avx_patterns+184(%rip), %r8
+    cmpq %r8, 664(%rax)
+    jne fail_fp
+    movq avx_patterns+208(%rip), %r8
+    cmpq %r8, 672(%rax)
+    jne fail_fp
+    movq avx_patterns+216(%rip), %r8
+    cmpq %r8, 680(%rax)
+    jne fail_fp
+    movq avx_patterns+240(%rip), %r8
+    cmpq %r8, 688(%rax)
+    jne fail_fp
+    movq avx_patterns+248(%rip), %r8
+    cmpq %r8, 696(%rax)
+    jne fail_fp
+    movq avx_patterns+272(%rip), %r8
+    cmpq %r8, 704(%rax)
+    jne fail_fp
+    movq avx_patterns+280(%rip), %r8
+    cmpq %r8, 712(%rax)
+    jne fail_fp
+    movq avx_patterns+304(%rip), %r8
+    cmpq %r8, 720(%rax)
+    jne fail_fp
+    movq avx_patterns+312(%rip), %r8
+    cmpq %r8, 728(%rax)
+    jne fail_fp
+    movq avx_patterns+336(%rip), %r8
+    cmpq %r8, 736(%rax)
+    jne fail_fp
+    movq avx_patterns+344(%rip), %r8
+    cmpq %r8, 744(%rax)
+    jne fail_fp
+    movq avx_patterns+368(%rip), %r8
+    cmpq %r8, 752(%rax)
+    jne fail_fp
+    movq avx_patterns+376(%rip), %r8
+    cmpq %r8, 760(%rax)
+    jne fail_fp
+    movq avx_patterns+400(%rip), %r8
+    cmpq %r8, 768(%rax)
+    jne fail_fp
+    movq avx_patterns+408(%rip), %r8
+    cmpq %r8, 776(%rax)
+    jne fail_fp
+    movq avx_patterns+432(%rip), %r8
+    cmpq %r8, 784(%rax)
+    jne fail_fp
+    movq avx_patterns+440(%rip), %r8
+    cmpq %r8, 792(%rax)
+    jne fail_fp
+    movq avx_patterns+464(%rip), %r8
+    cmpq %r8, 800(%rax)
+    jne fail_fp
+    movq avx_patterns+472(%rip), %r8
+    cmpq %r8, 808(%rax)
+    jne fail_fp
+    movq avx_patterns+496(%rip), %r8
+    cmpq %r8, 816(%rax)
+    jne fail_fp
+    movq avx_patterns+504(%rip), %r8
+    cmpq %r8, 824(%rax)
+    jne fail_fp
+.Lavx_signal_return:
+    ret
+avx_clobber:
+    testl $0x10000000, scalar_basic(%rip)
+    jz 1f
+    vzeroall
+    ret
+1:
+    pxor %xmm0, %xmm0
+    pxor %xmm15, %xmm15
+    ret
+avx_verify:
+    testl $0x10000000, scalar_basic(%rip)
+    jz .Lavx_verify_return
+    movl $120, %edi
+    vmovdqu %ymm0, avx_observed+0(%rip)
+    vmovdqu %ymm1, avx_observed+32(%rip)
+    vmovdqu %ymm2, avx_observed+64(%rip)
+    vmovdqu %ymm3, avx_observed+96(%rip)
+    vmovdqu %ymm4, avx_observed+128(%rip)
+    vmovdqu %ymm5, avx_observed+160(%rip)
+    vmovdqu %ymm6, avx_observed+192(%rip)
+    vmovdqu %ymm7, avx_observed+224(%rip)
+    vmovdqu %ymm8, avx_observed+256(%rip)
+    vmovdqu %ymm9, avx_observed+288(%rip)
+    vmovdqu %ymm10, avx_observed+320(%rip)
+    vmovdqu %ymm11, avx_observed+352(%rip)
+    vmovdqu %ymm12, avx_observed+384(%rip)
+    vmovdqu %ymm13, avx_observed+416(%rip)
+    vmovdqu %ymm14, avx_observed+448(%rip)
+    vmovdqu %ymm15, avx_observed+480(%rip)
+    movq avx_patterns+16(%rip), %rax
+    cmpq %rax, avx_observed+16(%rip)
+    jne fail_fp
+    movq avx_patterns+24(%rip), %rax
+    cmpq %rax, avx_observed+24(%rip)
+    jne fail_fp
+    movq avx_patterns+32(%rip), %rax
+    cmpq %rax, avx_observed+32(%rip)
+    jne fail_fp
+    movq avx_patterns+40(%rip), %rax
+    cmpq %rax, avx_observed+40(%rip)
+    jne fail_fp
+    movq avx_patterns+48(%rip), %rax
+    cmpq %rax, avx_observed+48(%rip)
+    jne fail_fp
+    movq avx_patterns+56(%rip), %rax
+    cmpq %rax, avx_observed+56(%rip)
+    jne fail_fp
+    movq avx_patterns+64(%rip), %rax
+    cmpq %rax, avx_observed+64(%rip)
+    jne fail_fp
+    movq avx_patterns+72(%rip), %rax
+    cmpq %rax, avx_observed+72(%rip)
+    jne fail_fp
+    movq avx_patterns+80(%rip), %rax
+    cmpq %rax, avx_observed+80(%rip)
+    jne fail_fp
+    movq avx_patterns+88(%rip), %rax
+    cmpq %rax, avx_observed+88(%rip)
+    jne fail_fp
+    movq avx_patterns+96(%rip), %rax
+    cmpq %rax, avx_observed+96(%rip)
+    jne fail_fp
+    movq avx_patterns+104(%rip), %rax
+    cmpq %rax, avx_observed+104(%rip)
+    jne fail_fp
+    movq avx_patterns+112(%rip), %rax
+    cmpq %rax, avx_observed+112(%rip)
+    jne fail_fp
+    movq avx_patterns+120(%rip), %rax
+    cmpq %rax, avx_observed+120(%rip)
+    jne fail_fp
+    movq avx_patterns+128(%rip), %rax
+    cmpq %rax, avx_observed+128(%rip)
+    jne fail_fp
+    movq avx_patterns+136(%rip), %rax
+    cmpq %rax, avx_observed+136(%rip)
+    jne fail_fp
+    movq avx_patterns+144(%rip), %rax
+    cmpq %rax, avx_observed+144(%rip)
+    jne fail_fp
+    movq avx_patterns+152(%rip), %rax
+    cmpq %rax, avx_observed+152(%rip)
+    jne fail_fp
+    movq avx_patterns+160(%rip), %rax
+    cmpq %rax, avx_observed+160(%rip)
+    jne fail_fp
+    movq avx_patterns+168(%rip), %rax
+    cmpq %rax, avx_observed+168(%rip)
+    jne fail_fp
+    movq avx_patterns+176(%rip), %rax
+    cmpq %rax, avx_observed+176(%rip)
+    jne fail_fp
+    movq avx_patterns+184(%rip), %rax
+    cmpq %rax, avx_observed+184(%rip)
+    jne fail_fp
+    movq avx_patterns+192(%rip), %rax
+    cmpq %rax, avx_observed+192(%rip)
+    jne fail_fp
+    movq avx_patterns+200(%rip), %rax
+    cmpq %rax, avx_observed+200(%rip)
+    jne fail_fp
+    movq avx_patterns+208(%rip), %rax
+    cmpq %rax, avx_observed+208(%rip)
+    jne fail_fp
+    movq avx_patterns+216(%rip), %rax
+    cmpq %rax, avx_observed+216(%rip)
+    jne fail_fp
+    movq avx_patterns+224(%rip), %rax
+    cmpq %rax, avx_observed+224(%rip)
+    jne fail_fp
+    movq avx_patterns+232(%rip), %rax
+    cmpq %rax, avx_observed+232(%rip)
+    jne fail_fp
+    movq avx_patterns+240(%rip), %rax
+    cmpq %rax, avx_observed+240(%rip)
+    jne fail_fp
+    movq avx_patterns+248(%rip), %rax
+    cmpq %rax, avx_observed+248(%rip)
+    jne fail_fp
+    movq avx_patterns+256(%rip), %rax
+    cmpq %rax, avx_observed+256(%rip)
+    jne fail_fp
+    movq avx_patterns+264(%rip), %rax
+    cmpq %rax, avx_observed+264(%rip)
+    jne fail_fp
+    movq avx_patterns+272(%rip), %rax
+    cmpq %rax, avx_observed+272(%rip)
+    jne fail_fp
+    movq avx_patterns+280(%rip), %rax
+    cmpq %rax, avx_observed+280(%rip)
+    jne fail_fp
+    movq avx_patterns+288(%rip), %rax
+    cmpq %rax, avx_observed+288(%rip)
+    jne fail_fp
+    movq avx_patterns+296(%rip), %rax
+    cmpq %rax, avx_observed+296(%rip)
+    jne fail_fp
+    movq avx_patterns+304(%rip), %rax
+    cmpq %rax, avx_observed+304(%rip)
+    jne fail_fp
+    movq avx_patterns+312(%rip), %rax
+    cmpq %rax, avx_observed+312(%rip)
+    jne fail_fp
+    movq avx_patterns+320(%rip), %rax
+    cmpq %rax, avx_observed+320(%rip)
+    jne fail_fp
+    movq avx_patterns+328(%rip), %rax
+    cmpq %rax, avx_observed+328(%rip)
+    jne fail_fp
+    movq avx_patterns+336(%rip), %rax
+    cmpq %rax, avx_observed+336(%rip)
+    jne fail_fp
+    movq avx_patterns+344(%rip), %rax
+    cmpq %rax, avx_observed+344(%rip)
+    jne fail_fp
+    movq avx_patterns+352(%rip), %rax
+    cmpq %rax, avx_observed+352(%rip)
+    jne fail_fp
+    movq avx_patterns+360(%rip), %rax
+    cmpq %rax, avx_observed+360(%rip)
+    jne fail_fp
+    movq avx_patterns+368(%rip), %rax
+    cmpq %rax, avx_observed+368(%rip)
+    jne fail_fp
+    movq avx_patterns+376(%rip), %rax
+    cmpq %rax, avx_observed+376(%rip)
+    jne fail_fp
+    movq avx_patterns+384(%rip), %rax
+    cmpq %rax, avx_observed+384(%rip)
+    jne fail_fp
+    movq avx_patterns+392(%rip), %rax
+    cmpq %rax, avx_observed+392(%rip)
+    jne fail_fp
+    movq avx_patterns+400(%rip), %rax
+    cmpq %rax, avx_observed+400(%rip)
+    jne fail_fp
+    movq avx_patterns+408(%rip), %rax
+    cmpq %rax, avx_observed+408(%rip)
+    jne fail_fp
+    movq avx_patterns+416(%rip), %rax
+    cmpq %rax, avx_observed+416(%rip)
+    jne fail_fp
+    movq avx_patterns+424(%rip), %rax
+    cmpq %rax, avx_observed+424(%rip)
+    jne fail_fp
+    movq avx_patterns+432(%rip), %rax
+    cmpq %rax, avx_observed+432(%rip)
+    jne fail_fp
+    movq avx_patterns+440(%rip), %rax
+    cmpq %rax, avx_observed+440(%rip)
+    jne fail_fp
+    movq avx_patterns+448(%rip), %rax
+    cmpq %rax, avx_observed+448(%rip)
+    jne fail_fp
+    movq avx_patterns+456(%rip), %rax
+    cmpq %rax, avx_observed+456(%rip)
+    jne fail_fp
+    movq avx_patterns+464(%rip), %rax
+    cmpq %rax, avx_observed+464(%rip)
+    jne fail_fp
+    movq avx_patterns+472(%rip), %rax
+    cmpq %rax, avx_observed+472(%rip)
+    jne fail_fp
+    movq avx_patterns+496(%rip), %rax
+    cmpq %rax, avx_observed+496(%rip)
+    jne fail_fp
+    movq avx_patterns+504(%rip), %rax
+    cmpq %rax, avx_observed+504(%rip)
+    jne fail_fp
+.Lavx_verify_return:
+    ret
+.section .rodata
+.align 32
+avx_numbers: .long 1,2,3,4,5,6,7,8
+avx_doubled: .long 2,4,6,8,10,12,14,16
+avx_ones: .float 1,1,1,1,1,1,1,1
+avx_twos: .float 2,2,2,2,2,2,2,2
+avx_threes: .float 3,3,3,3,3,3,3,3
+avx_fives: .float 5,5,5,5,5,5,5,5
+avx_patterns:
+    .byte 0,7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217
+    .byte 17,24,31,38,45,52,59,66,73,80,87,94,101,108,115,122,129,136,143,150,157,164,171,178,185,192,199,206,213,220,227,234
+    .byte 34,41,48,55,62,69,76,83,90,97,104,111,118,125,132,139,146,153,160,167,174,181,188,195,202,209,216,223,230,237,244,251
+    .byte 51,58,65,72,79,86,93,100,107,114,121,128,135,142,149,156,163,170,177,184,191,198,205,212,219,226,233,240,247,254,5,12
+    .byte 68,75,82,89,96,103,110,117,124,131,138,145,152,159,166,173,180,187,194,201,208,215,222,229,236,243,250,1,8,15,22,29
+    .byte 85,92,99,106,113,120,127,134,141,148,155,162,169,176,183,190,197,204,211,218,225,232,239,246,253,4,11,18,25,32,39,46
+    .byte 102,109,116,123,130,137,144,151,158,165,172,179,186,193,200,207,214,221,228,235,242,249,0,7,14,21,28,35,42,49,56,63
+    .byte 119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,3,10,17,24,31,38,45,52,59,66,73,80
+    .byte 136,143,150,157,164,171,178,185,192,199,206,213,220,227,234,241,248,255,6,13,20,27,34,41,48,55,62,69,76,83,90,97
+    .byte 153,160,167,174,181,188,195,202,209,216,223,230,237,244,251,2,9,16,23,30,37,44,51,58,65,72,79,86,93,100,107,114
+    .byte 170,177,184,191,198,205,212,219,226,233,240,247,254,5,12,19,26,33,40,47,54,61,68,75,82,89,96,103,110,117,124,131
+    .byte 187,194,201,208,215,222,229,236,243,250,1,8,15,22,29,36,43,50,57,64,71,78,85,92,99,106,113,120,127,134,141,148
+    .byte 204,211,218,225,232,239,246,253,4,11,18,25,32,39,46,53,60,67,74,81,88,95,102,109,116,123,130,137,144,151,158,165
+    .byte 221,228,235,242,249,0,7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182
+    .byte 238,245,252,3,10,17,24,31,38,45,52,59,66,73,80,87,94,101,108,115,122,129,136,143,150,157,164,171,178,185,192,199
+    .byte 255,6,13,20,27,34,41,48,55,62,69,76,83,90,97,104,111,118,125,132,139,146,153,160,167,174,181,188,195,202,209,216
+.bss
+.align 32
+avx_observed: .skip 512
+
+.text
+avx_guest_xsave_roundtrip:
+    testl $0x04000000, scalar_basic(%rip)
+    jz .Lguest_xsave_return
+    call set_fp
+    movl $7, %eax
+    xorl %edx, %edx
+    xsave64 avx_guest_xsave(%rip)
+    movl $122, scalar_stage(%rip)
+    cmpq $7, avx_guest_xsave+512(%rip)
+    jne scalar_fail
+    cmpq $0, avx_guest_xsave+520(%rip)
+    jne scalar_fail
+    movq avx_patterns+16(%rip), %rax
+    cmpq %rax, avx_guest_xsave+576(%rip)
+    jne scalar_fail
+    movq avx_patterns+24(%rip), %rax
+    cmpq %rax, avx_guest_xsave+584(%rip)
+    jne scalar_fail
+    movq avx_patterns+48(%rip), %rax
+    cmpq %rax, avx_guest_xsave+592(%rip)
+    jne scalar_fail
+    movq avx_patterns+56(%rip), %rax
+    cmpq %rax, avx_guest_xsave+600(%rip)
+    jne scalar_fail
+    movq avx_patterns+80(%rip), %rax
+    cmpq %rax, avx_guest_xsave+608(%rip)
+    jne scalar_fail
+    movq avx_patterns+88(%rip), %rax
+    cmpq %rax, avx_guest_xsave+616(%rip)
+    jne scalar_fail
+    movq avx_patterns+112(%rip), %rax
+    cmpq %rax, avx_guest_xsave+624(%rip)
+    jne scalar_fail
+    movq avx_patterns+120(%rip), %rax
+    cmpq %rax, avx_guest_xsave+632(%rip)
+    jne scalar_fail
+    movq avx_patterns+144(%rip), %rax
+    cmpq %rax, avx_guest_xsave+640(%rip)
+    jne scalar_fail
+    movq avx_patterns+152(%rip), %rax
+    cmpq %rax, avx_guest_xsave+648(%rip)
+    jne scalar_fail
+    movq avx_patterns+176(%rip), %rax
+    cmpq %rax, avx_guest_xsave+656(%rip)
+    jne scalar_fail
+    movq avx_patterns+184(%rip), %rax
+    cmpq %rax, avx_guest_xsave+664(%rip)
+    jne scalar_fail
+    movq avx_patterns+208(%rip), %rax
+    cmpq %rax, avx_guest_xsave+672(%rip)
+    jne scalar_fail
+    movq avx_patterns+216(%rip), %rax
+    cmpq %rax, avx_guest_xsave+680(%rip)
+    jne scalar_fail
+    movq avx_patterns+240(%rip), %rax
+    cmpq %rax, avx_guest_xsave+688(%rip)
+    jne scalar_fail
+    movq avx_patterns+248(%rip), %rax
+    cmpq %rax, avx_guest_xsave+696(%rip)
+    jne scalar_fail
+    movq avx_patterns+272(%rip), %rax
+    cmpq %rax, avx_guest_xsave+704(%rip)
+    jne scalar_fail
+    movq avx_patterns+280(%rip), %rax
+    cmpq %rax, avx_guest_xsave+712(%rip)
+    jne scalar_fail
+    movq avx_patterns+304(%rip), %rax
+    cmpq %rax, avx_guest_xsave+720(%rip)
+    jne scalar_fail
+    movq avx_patterns+312(%rip), %rax
+    cmpq %rax, avx_guest_xsave+728(%rip)
+    jne scalar_fail
+    movq avx_patterns+336(%rip), %rax
+    cmpq %rax, avx_guest_xsave+736(%rip)
+    jne scalar_fail
+    movq avx_patterns+344(%rip), %rax
+    cmpq %rax, avx_guest_xsave+744(%rip)
+    jne scalar_fail
+    movq avx_patterns+368(%rip), %rax
+    cmpq %rax, avx_guest_xsave+752(%rip)
+    jne scalar_fail
+    movq avx_patterns+376(%rip), %rax
+    cmpq %rax, avx_guest_xsave+760(%rip)
+    jne scalar_fail
+    movq avx_patterns+400(%rip), %rax
+    cmpq %rax, avx_guest_xsave+768(%rip)
+    jne scalar_fail
+    movq avx_patterns+408(%rip), %rax
+    cmpq %rax, avx_guest_xsave+776(%rip)
+    jne scalar_fail
+    movq avx_patterns+432(%rip), %rax
+    cmpq %rax, avx_guest_xsave+784(%rip)
+    jne scalar_fail
+    movq avx_patterns+440(%rip), %rax
+    cmpq %rax, avx_guest_xsave+792(%rip)
+    jne scalar_fail
+    movq avx_patterns+464(%rip), %rax
+    cmpq %rax, avx_guest_xsave+800(%rip)
+    jne scalar_fail
+    movq avx_patterns+472(%rip), %rax
+    cmpq %rax, avx_guest_xsave+808(%rip)
+    jne scalar_fail
+    movq avx_patterns+496(%rip), %rax
+    cmpq %rax, avx_guest_xsave+816(%rip)
+    jne scalar_fail
+    movq avx_patterns+504(%rip), %rax
+    cmpq %rax, avx_guest_xsave+824(%rip)
+    jne scalar_fail
+    call avx_clobber
+    fninit
+    ldmxcsr handler_mxcsr(%rip)
+    movl $7, %eax
+    xorl %edx, %edx
+    xrstor64 avx_guest_xsave(%rip)
+    call verify_fp
+    /* Standard XRSTOR initializes lanes with BV=0 but still loads MXCSR.
+     * Cross a mandatory full-state arch_prctl boundary before checking it. */
+    movq $0, avx_guest_xsave+512(%rip)
+    movl $0x3fc0, avx_guest_xsave+24(%rip)
+    movl $7, %eax
+    xorl %edx, %edx
+    xrstor64 avx_guest_xsave(%rip)
+    movl $158, %eax
+    movl $0x1003, %edi
+    leaq avx_fs(%rip), %rsi
+    syscall
+    testq %rax, %rax
+    jne scalar_fail
+    movl $124, scalar_stage(%rip)
+    stmxcsr observed_mxcsr(%rip)
+    cmpl $0x3fc0, observed_mxcsr(%rip)
+    jne scalar_fail
+    vmovdqu %ymm0, avx_observed+0(%rip)
+    vmovdqu %ymm1, avx_observed+32(%rip)
+    vmovdqu %ymm2, avx_observed+64(%rip)
+    vmovdqu %ymm3, avx_observed+96(%rip)
+    vmovdqu %ymm4, avx_observed+128(%rip)
+    vmovdqu %ymm5, avx_observed+160(%rip)
+    vmovdqu %ymm6, avx_observed+192(%rip)
+    vmovdqu %ymm7, avx_observed+224(%rip)
+    vmovdqu %ymm8, avx_observed+256(%rip)
+    vmovdqu %ymm9, avx_observed+288(%rip)
+    vmovdqu %ymm10, avx_observed+320(%rip)
+    vmovdqu %ymm11, avx_observed+352(%rip)
+    vmovdqu %ymm12, avx_observed+384(%rip)
+    vmovdqu %ymm13, avx_observed+416(%rip)
+    vmovdqu %ymm14, avx_observed+448(%rip)
+    vmovdqu %ymm15, avx_observed+480(%rip)
+    leaq avx_observed(%rip), %r8
+    movl $64, %r9d
+1:
+    cmpq $0, (%r8)
+    jne scalar_fail
+    addq $8, %r8
+    decl %r9d
+    jnz 1b
+.Lguest_xsave_return:
+    ret
+.bss
+.align 64
+avx_guest_xsave: .skip 832
+avx_fs: .skip 8

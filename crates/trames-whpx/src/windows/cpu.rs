@@ -187,7 +187,13 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
     const EXACT_INSTRUCTIONS: bool = false;
     fn new(pc: u64, sp: u64) -> Self {
         Self {
-            state: X86_64UserState::for_exec(pc, sp),
+            state: {
+                let mut state = X86_64UserState::for_exec(pc, sp);
+                if super::features::profile().is_ok_and(|p| p.avx) {
+                    state.avx = Some(Default::default());
+                }
+                state
+            },
             deferred: None,
             processor: 0,
             processors: 1,

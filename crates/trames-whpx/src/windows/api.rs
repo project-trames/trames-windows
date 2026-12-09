@@ -62,10 +62,108 @@ impl Drop for Module {
     }
 }
 
+type GetState = unsafe extern "system" fn(
+    WHV_PARTITION_HANDLE,
+    u32,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE,
+    *mut c_void,
+    u32,
+    *mut u32,
+) -> HRESULT;
+type SetState = unsafe extern "system" fn(
+    WHV_PARTITION_HANDLE,
+    u32,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE,
+    *const c_void,
+    u32,
+) -> HRESULT;
+type GetXsave =
+    unsafe extern "system" fn(WHV_PARTITION_HANDLE, u32, *mut c_void, u32, *mut u32) -> HRESULT;
+type SetXsave = unsafe extern "system" fn(WHV_PARTITION_HANDLE, u32, *const c_void, u32) -> HRESULT;
+
+/// Both generations are public WHP APIs. Availability never raises the baseline
+/// backend's Windows version requirement; absent XSAVE keeps its FXSAVE profile.
+pub(super) enum XsaveApi {
+    State { read: GetState, write: SetState },
+    Legacy { read: GetXsave, write: SetXsave },
+}
+impl XsaveApi {
+    unsafe fn load(module: HMODULE) -> Option<Self> {
+        macro_rules! resolve {
+            ($name:literal, $ty:ty) => {{
+                // SAFETY: exact public SDK prototype; Api owns the DLL lease.
+                unsafe { GetProcAddress(module, concat!($name, "\0").as_ptr()) }.map(|p| unsafe {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(p)
+                })
+            }};
+        }
+        if let (Some(read), Some(write)) = (
+            resolve!("WHvGetVirtualProcessorState", GetState),
+            resolve!("WHvSetVirtualProcessorState", SetState),
+        ) {
+            return Some(Self::State { read, write });
+        }
+        match (
+            resolve!("WHvGetVirtualProcessorXsaveState", GetXsave),
+            resolve!("WHvSetVirtualProcessorXsaveState", SetXsave),
+        ) {
+            (Some(read), Some(write)) => Some(Self::Legacy { read, write }),
+            _ => None,
+        }
+    }
+    pub unsafe fn get(
+        &self,
+        partition: WHV_PARTITION_HANDLE,
+        cpu: u32,
+        buffer: *mut c_void,
+        size: u32,
+        written: *mut u32,
+    ) -> HRESULT {
+        let _measurement = super::profile::enter("get_xsave");
+        // SAFETY: forwards the original stopped-vCPU and writable-buffer contract.
+        unsafe {
+            match self {
+                Self::State { read, .. } => read(
+                    partition,
+                    cpu,
+                    WHvVirtualProcessorStateTypeXsaveState,
+                    buffer,
+                    size,
+                    written,
+                ),
+                Self::Legacy { read, .. } => read(partition, cpu, buffer, size, written),
+            }
+        }
+    }
+    pub unsafe fn set(
+        &self,
+        partition: WHV_PARTITION_HANDLE,
+        cpu: u32,
+        buffer: *const c_void,
+        size: u32,
+    ) -> HRESULT {
+        let _measurement = super::profile::enter("set_xsave");
+        // SAFETY: forwards the original stopped-vCPU and complete-buffer contract.
+        unsafe {
+            match self {
+                Self::State { write, .. } => write(
+                    partition,
+                    cpu,
+                    WHvVirtualProcessorStateTypeXsaveState,
+                    buffer,
+                    size,
+                ),
+                Self::Legacy { write, .. } => write(partition, cpu, buffer, size),
+            }
+        }
+    }
+}
+
 macro_rules! api {
     ($($field:ident: $export:literal ($($name:ident: $arg:ty),*) ),* $(,)?) => {
         pub(super) struct Api {
             $(pub $field: unsafe extern "system" fn($($arg),*) -> HRESULT,)*
+            pub xsave: Option<XsaveApi>,
             _module: Module,
         }
         impl Api {
@@ -93,7 +191,9 @@ macro_rules! api {
                         std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn($($arg),*) -> HRESULT>(address)
                     };
                 )*
-                Ok(Self { $($field,)* _module: module })
+                // SAFETY: optional function pairs use the same retained DLL.
+                let xsave = unsafe { XsaveApi::load(handle) };
+                Ok(Self { $($field,)* xsave, _module: module })
             }
         }
     };
