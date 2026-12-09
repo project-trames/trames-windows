@@ -67,3 +67,8 @@ Apple clippy未启native-code触发现有unused项，修正目标/生产特性�
 
 [3份源码SHA、完整回归/对照/过滤ETW/Geekbench结果](windows-whpx-publication-20261209/evidence.zip)。
 正式clean dev安装凭据另补；上述首先验证的是SHA核对源码构建，stable未被替换。
+
+正式安装：clean dev `cc5f686ba7492260268d0f7e2d35e139bf256c55` / Runtime
+`2104bc7b2c107db1b8c8210b361642d5a96e7d8d`。3份源码SHA、Mesa recipe/files一致；
+EGL/RTX、60帧Vulkan、timer probe通过；Alpine cpus=all，全部guest停止，stable组件
+SHA-256与既有基线相同。见同目录installed-smoke/components JSON和timer CSV。
