@@ -67,7 +67,15 @@ pub(super) fn cpuid(
             r.eax = (r.eax & 0x3fff) | ((shared - 1).min(4095) << 14) | ((count - 1).min(63) << 26);
             r.edx &= 7;
         }
-        7 if subleaf == 0 => return Ok([0, r.ebx & whp[1] & profile.structured, 0, 0]),
+        7 if subleaf == 0 => {
+            return Ok([
+                u32::from(profile.structured1 != 0),
+                r.ebx & whp[1] & profile.structured,
+                0,
+                0,
+            ])
+        }
+        7 if subleaf == 1 => return Ok([r.eax & whp[0] & profile.structured1, 0, 0, 0]),
         0x0d if profile.avx => {
             return Ok(match subleaf {
                 0 => [7, 832, 832, 0],

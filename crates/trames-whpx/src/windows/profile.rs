@@ -33,11 +33,14 @@ const OPERATIONS: &[&str] = &[
     "synchronize",
     "mm_pause",
     "mm_resume",
+    "mm_resume_mailbox",
+    "mm_resume_monitor",
     "mm_tlb_flush",
     "mm_fallback_context",
     "mm_fallback_deadline",
     "mm_abort",
     "cold_user_deadline",
+    "slice_renew",
     "cold_user_control",
     "cold_user_memory",
     "cold_user_lease",
@@ -94,6 +97,7 @@ const OPERATIONS: &[&str] = &[
     "sync_pages_examined",
     "sync_pages_removed",
     "sync_chunks_examined",
+    "sync_chunks_retired",
     "pf_new_zero",
     "pf_new_copy",
     "pf_retained",
@@ -141,8 +145,12 @@ pub(super) struct Measurement {
 impl Measurement {
     /// Split an existing measured interval without another clock sample.
     pub(super) fn also(&mut self, operation: &'static str) {
-        self.secondary = Some(OPERATIONS.iter().position(|name| *name == operation)
-            .expect("known profile category"));
+        self.secondary = Some(
+            OPERATIONS
+                .iter()
+                .position(|name| *name == operation)
+                .expect("known profile category"),
+        );
     }
     pub(super) fn classify(&mut self, operation: &'static str) {
         self.operation = OPERATIONS

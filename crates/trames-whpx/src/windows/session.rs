@@ -209,3 +209,36 @@ fn twenty_core_mapping_shootdown_preserves_registers_and_synchronous_faults() {
         "not enough successful in-place interruptions: {resumed}"
     );
 }
+
+#[test]
+fn avx_vnni_dot_products_survive_signal_frames_and_twenty_runtime_slots() {
+    if features::profile().unwrap().structured1 == 0 {
+        return;
+    }
+    assert!(
+        <Cpu as trames_engine::Cpu<trames_execution::X86_64Abi>>::feature_names()
+            .split_whitespace()
+            .any(|name| name == "avx_vnni")
+    );
+    let mut runtime = trames_session::Runtime::<Cpu>::load(
+        include_bytes!(concat!(env!("OUT_DIR"), "/avx-vnni.elf")),
+        &["avx-vnni".into()],
+        &[],
+    )
+    .unwrap();
+    runtime.cpu_count = 20;
+    let mut output = trames_linux::CapturedOutput::default();
+    let exit = runtime.run(&mut output, u64::MAX).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout.read(65536)).into_owned();
+    assert_eq!(
+        exit.code,
+        0,
+        "{stdout}; stderr={:?}",
+        output.stderr.read(65536)
+    );
+    assert_eq!(
+        stdout,
+        "AVX_VNNI slots=20 signals=20 lanes=8 result=16 PASS\n"
+    );
+    eprintln!("{stdout}");
+}

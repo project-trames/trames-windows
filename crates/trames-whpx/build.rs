@@ -15,6 +15,7 @@ fn main() {
         "mailbox-probe",
         "yield",
         "mm-shootdown",
+        "avx-vnni",
     ] {
         println!("cargo:rerun-if-changed=../../tests/guest/{name}.S");
     }
@@ -41,6 +42,7 @@ fn main() {
         "mailbox-probe",
         "yield",
         "mm-shootdown",
+        "avx-vnni",
     ] {
         let source = if name == "vdso" {
             "../../runtime/tests/abi/vdso-amd64.c".to_owned()

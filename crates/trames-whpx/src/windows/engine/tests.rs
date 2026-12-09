@@ -118,7 +118,7 @@ fn assignment_keeps_short_syscall_budget_and_rearms_shorter_deadline() {
         );
     }
     assert!(matches!(
-        e.run(&mut state, &mut view, Duration::from_millis(15)),
+        e.run(&mut state, &mut view, Duration::from_millis(1)),
         Outcome::Syscall { .. }
     ));
     let short = e.budget.as_ref().unwrap().0;
@@ -131,6 +131,20 @@ fn assignment_keeps_short_syscall_budget_and_rearms_shorter_deadline() {
     ));
     assert_eq!(state, saved);
     assert!(e.budget.is_none());
+    let residency = e.residency_end;
+    assert!(
+        matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Yield { .. }
+        ),
+        "a cold return cannot reset the same assignment's residency cap"
+    );
+    assert_eq!(state, saved);
+    assert_eq!(e.residency_end, residency);
+    // The production worker releases its execution lease after Yield. A fresh
+    // assignment owns a new residency budget, just as it owns a new quantum.
+    e.finish_assignment();
+    e.begin_assignment().unwrap();
     assert!(matches!(
         e.run(&mut state, &mut view, Duration::from_secs(1)),
         Outcome::Syscall { .. }
@@ -1215,10 +1229,29 @@ fn journal_expiry_checks_only_changed_cached_chunks() {
     load(&mut e, &mut memory, &mut registry, 713);
     assert_eq!(e.mapping_inspections, before + 32);
     assert!(!e.pages[&CHANGED].info.writable);
+    let inspected = e.mapping_inspections;
+    let retired = super::super::profile::test_calls("sync_chunks_retired");
     memory.unmap(CHANGED, 32 * PAGE as u64).unwrap();
     update_cold(&mut memory, &mut registry);
     load(&mut e, &mut memory, &mut registry, 713);
+    assert_eq!(
+        e.mapping_inspections, inspected,
+        "an absent chunk needs no leaf metadata queries"
+    );
+    assert_eq!(
+        super::super::profile::test_calls("sync_chunks_retired"),
+        retired + 1
+    );
     assert!(!e.chunks.contains_key(&(CHANGED / RANGE)));
+    // The neighboring hot load above crossed the real monitor TLB boundary.
+    // A load from the removed chunk must now fault before retiring.
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = CHANGED;
+    let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+    assert!(matches!(outcome, Outcome::Fault(_)), "{outcome:?}");
+    assert_eq!(state.regs.rip, CODE);
 }
 
 #[test]
@@ -2309,4 +2342,341 @@ fn cancelled_address_space_switch_preserves_pending_mailbox_context() {
         "capture must retain FP that has not reached hardware yet"
     );
     machine.retire_address_space(previous);
+}
+
+#[test]
+fn memory_request_at_mailbox_pauses_without_cancel_or_xsave_and_revokes_pte() {
+    struct Pause<'a> {
+        memory: &'a mut Memory,
+        registry: &'a mut Registry,
+        calls: usize,
+    }
+    impl trames_engine::MemoryPause for Pause<'_> {
+        fn pause(&mut self, view: &mut Option<Box<View>>) -> bool {
+            self.calls += 1;
+            drop(view.take());
+            self.memory.unmap(DATA, 4096).unwrap();
+            self.memory.map(DATA, 4096, Permissions::RW).unwrap();
+            self.memory.write_array(DATA, 99u64.to_le_bytes()).unwrap();
+            self.memory.commit_parallel().unwrap();
+            let mut next = self.memory.parallel_view(self.registry).unwrap();
+            next.enable_hardware();
+            *view = Some(Box::new(next));
+            true
+        }
+    }
+    for interrupted_monitor in [false, true] {
+        // Replace a hot PTE while retaining its old RAM so stale translation
+        // cannot accidentally read the new value from a recycled physical page.
+        let mut memory = memory(&[0x48, 0x8b, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        memory.write_array(DATA, 17u64.to_le_bytes()).unwrap();
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA;
+        let mut e = Executor::new().unwrap();
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 17);
+        let original = e.pages[&DATA].owner.upgrade().unwrap();
+        state.regs.rip = CODE;
+        state.fs_base = DATA + 0x100;
+        state.gs_base = DATA + 0x200;
+        state.fp.0[160..176].fill(0x5a);
+        if let Some(avx) = &mut state.avx {
+            avx.0.fill(0x7b);
+        }
+        let expected_fp = state.fp.clone();
+        let expected_avx = state.avx.clone();
+        let mut view = Some(Box::new(view));
+        let mut pause = Pause {
+            memory: &mut memory,
+            registry: &mut registry,
+            calls: 0,
+        };
+        let before_monitor = super::super::profile::test_calls("mm_resume_monitor");
+        if interrupted_monitor {
+            e.machine.cancellation().cancel().unwrap();
+            e.machine.memory_interrupt_after_native_return = true;
+        } else {
+            e.memory_interrupt_on_entry = true;
+        }
+        let before_cancel = super::super::profile::test_calls("cancel");
+        let before_xsave = super::super::profile::test_calls("get_xsave");
+        let outcome = e.run_with_memory_pause(
+            &mut state,
+            &mut view,
+            Duration::from_secs(1),
+            Default::default(),
+            &mut pause,
+        );
+        assert_eq!(pause.calls, 1);
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert_eq!(state.regs.rbx, 99, "the hot PTE must use replacement RAM");
+        assert_ne!(
+            e.pages[&DATA].owner.upgrade().unwrap().physical_address(),
+            original.physical_address()
+        );
+        assert_eq!(super::super::profile::test_calls("cancel"), before_cancel);
+        // The ordinary final syscall handoff may capture FP. The in-place pause
+        // itself, including synchronization, must have issued neither native API.
+        assert_eq!(e.memory_resume_traffic, Some((before_cancel, before_xsave)));
+        assert_eq!(
+            super::super::profile::test_calls("mm_resume_monitor"),
+            before_monitor + u64::from(interrupted_monitor)
+        );
+        assert_eq!(state.fs_base, DATA + 0x100);
+        assert_eq!(state.gs_base, DATA + 0x200);
+        assert_eq!(state.fp, expected_fp);
+        assert_eq!(state.avx, expected_avx);
+    }
+}
+
+#[test]
+fn native_return_closes_run_admission_before_control_and_measurement_tail() {
+    for cpuid in [false, true] {
+        let mut machine = super::super::Machine::new().unwrap();
+        let code: &[u8] = if cpuid {
+            &[0x0f, 0xa2, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]
+        } else {
+            &[0xb8, 39, 0, 0, 0, 0x0f, 0x05]
+        };
+        machine
+            .map_page(CODE, code, super::super::Permissions::RX)
+            .unwrap();
+        machine
+            .restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000))
+            .unwrap();
+        let interrupt = Interrupt::new(machine.cancellation());
+        machine.memory_interrupt_after_native_return = true;
+        let before = super::super::profile::test_calls("cancel");
+        let runs = super::super::profile::test_calls("run");
+        let exit = machine.run_interruptible(Some(&interrupt)).unwrap();
+        if cpuid {
+            assert!(matches!(exit, super::super::Exit::Canceled));
+            assert!(machine.clean_user_stop());
+            assert_eq!(machine.capture(Location::User).unwrap().regs.rip, CODE + 2);
+        } else {
+            assert!(matches!(exit, super::super::Exit::Syscall));
+            assert!(machine.clean_mapping_stop());
+        }
+        assert_eq!(interrupt.take_requests(), Interrupt::MEMORY);
+        assert_eq!(super::super::profile::test_calls("cancel"), before);
+        assert_eq!(super::super::profile::test_calls("run"), runs + 1);
+    }
+}
+
+#[test]
+fn aborted_monitor_mapping_pause_returns_without_touching_relinquished_view() {
+    use trames_x86_64::monitor;
+    struct Abort;
+    impl trames_engine::MemoryPause for Abort {
+        fn pause(&mut self, view: &mut Option<Box<View>>) -> bool {
+            drop(view.take());
+            false
+        }
+    }
+    let mut memory = memory(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    state.regs.rip = CODE;
+    state.fs_base = DATA;
+    let expected = state.clone();
+    e.machine.cancellation().cancel().unwrap();
+    e.machine.memory_interrupt_after_native_return = true;
+    let mut view = Some(Box::new(view));
+    let before = super::super::profile::test_calls("mm_abort");
+    let outcome = e.run_with_memory_pause(
+        &mut state,
+        &mut view,
+        Duration::from_secs(1),
+        Default::default(),
+        &mut Abort,
+    );
+    assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
+    assert!(view.is_none());
+    assert!(memory.parallel_views_quiescent());
+    assert_eq!(super::super::profile::test_calls("mm_abort"), before + 1);
+    assert_eq!(state, expected);
+    assert!(
+        e.machine.mutable_checkpoint().is_ok(),
+        "the cold return completed its checkpoint"
+    );
+    // A completed syscall/fault may require View-dependent dispatch. Its save
+    // must reach the ordinary event boundary before relinquishing that View.
+    let mut exit = super::super::WHV_RUN_VP_EXIT_CONTEXT::default();
+    exit.VpContext.Cs.Selector = checkpoint::KERNEL_CS;
+    for offset in [
+        monitor::SYSCALL_OFFSET,
+        0x700,
+        monitor::CONTEXT_SAVE_OFFSET,
+        monitor::EXCEPTION_OFFSET,
+    ] {
+        exit.VpContext.Rip = monitor::VIRTUAL_BASE + offset;
+        assert!(!matches!(
+            e.machine.stopped_location(&exit),
+            super::super::Stop::Monitor
+        ));
+    }
+}
+
+#[test]
+#[ignore = "native 2ms timer/16ms residency acceptance; run on an idle host"]
+fn uncontended_user_deadlines_renew_until_bounded_residency_then_capture_once() {
+    struct Continue;
+    impl trames_engine::MemoryPause for Continue {
+        fn pause(&mut self, _: &mut Option<Box<View>>) -> bool {
+            false
+        }
+        fn can_extend_slice(&self) -> bool {
+            true
+        }
+    }
+    // inc rax; jmp back. This never reaches a syscall or changes mappings.
+    let mut memory = memory(&[0x48, 0xff, 0xc0, 0xeb, 0xfb, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut view = Some(Box::new(view));
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    state.regs.rip = CODE + 5;
+    assert!(matches!(
+        e.run(
+            &mut state,
+            view.as_deref_mut().unwrap(),
+            Duration::from_secs(1)
+        ),
+        Outcome::Syscall { .. }
+    ));
+    state.regs.rip = CODE;
+    state.regs.rax = 0;
+    let before_xsave = super::super::profile::test_calls("get_xsave");
+    let before_renew = super::super::profile::test_calls("slice_renew");
+    let outcome = e.run_with_memory_pause(
+        &mut state,
+        &mut view,
+        Duration::from_millis(2),
+        Default::default(),
+        &mut Continue,
+    );
+    assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
+    assert!(state.regs.rax > 0);
+    assert!(super::super::profile::test_calls("slice_renew") > before_renew);
+    assert_eq!(
+        super::super::profile::test_calls("get_xsave") - before_xsave,
+        1,
+        "only the final cold handoff captures state"
+    );
+}
+
+#[test]
+fn competing_slice_obligation_keeps_the_first_deadline_as_a_cold_handoff() {
+    struct Competitor;
+    impl trames_engine::MemoryPause for Competitor {
+        fn pause(&mut self, _: &mut Option<Box<View>>) -> bool {
+            false
+        }
+        fn can_extend_slice(&self) -> bool {
+            false
+        }
+    }
+    let mut memory = memory(&[0x48, 0xff, 0xc0, 0xeb, 0xfb]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut view = Some(Box::new(view));
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    let before = super::super::profile::test_calls("slice_renew");
+    let outcome = e.run_with_memory_pause(
+        &mut state,
+        &mut view,
+        Duration::from_millis(2),
+        Default::default(),
+        &mut Competitor,
+    );
+    assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
+    assert_eq!(super::super::profile::test_calls("slice_renew"), before);
+}
+
+#[test]
+#[ignore = "Stage4A native host/WHP DefaultResult and VEX instruction prerequisite probe"]
+fn avx_vnni_prerequisite_probe_records_default_cpuid_and_executes_dot_product() {
+    let mut memory = memory(&[
+        0xb8, 7, 0, 0, 0, 0xb9, 1, 0, 0, 0, 0x0f, 0xa2, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+    ]);
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    let mut e = Executor::new().unwrap();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    let default = e
+        .machine
+        .vnni_default
+        .get()
+        .expect("WHP CPUID 7:1 DefaultResult observed");
+    let host = std::arch::x86_64::__cpuid_count(7, 1);
+    let mut xsave_capability = 0u64;
+    let mut written = 0;
+    let status = unsafe {
+        e.machine.partition.api.capability(
+            super::super::WHvCapabilityCodeProcessorXsaveFeatures,
+            (&raw mut xsave_capability).cast(),
+            8,
+            &mut written,
+        )
+    };
+    eprintln!(
+        "VNNI prerequisite host_eax={:#x} whp_default={default:?} xsave_capability={xsave_capability:#x} status={status:#x} bytes={written}",
+        host.eax
+    );
+    if host.eax & 16 == 0 || default[0] & 16 == 0 {
+        eprintln!("VNNI SKIP: host or WHP does not advertise AVX-VNNI; guest policy unchanged");
+        return;
+    }
+    drop(view);
+    memory.protect(CODE, 4096, Permissions::RW).unwrap();
+    // vmovd/vpbroadcastd of byte 1 and signed byte 2, zero accumulator,
+    // VEX vpdpbusd ymm2,ymm0,ymm1; vmovdqu [rdi],ymm2; getpid.
+    memory
+        .write(
+            CODE,
+            &[
+                0xb8, 0x01, 0x01, 0x01, 0x01, 0xc5, 0xf9, 0x6e, 0xc0, 0xc4, 0xe2, 0x7d, 0x58, 0xc0,
+                0xb8, 0x02, 0x02, 0x02, 0x02, 0xc5, 0xf9, 0x6e, 0xc8, 0xc4, 0xe2, 0x7d, 0x58, 0xc9,
+                0xc5, 0xed, 0xef, 0xd2, 0xc4, 0xe2, 0x7d, 0x50, 0xd1, 0xc5, 0xfe, 0x7f, 0x17, 0xb8,
+                0x27, 0x00, 0x00, 0x00, 0x0f, 0x05,
+            ],
+        )
+        .unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    state.regs.rip = CODE;
+    state.regs.rdi = DATA;
+    let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+    assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+    let expected = [8u32.to_le_bytes(); 8].concat();
+    assert_eq!(view.read_array::<32>(DATA).unwrap().as_slice(), expected);
+    eprintln!("VNNI numeric PASS: eight lanes = 8; signal/migration acceptance and CPUID exposure still pending");
 }

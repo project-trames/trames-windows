@@ -30,6 +30,15 @@ enum ExecutionMemory<'a> {
     ),
 }
 impl ExecutionMemory<'_> {
+    fn can_extend_slice(&self) -> bool {
+        match self {
+            Self::Borrowed(_) => false,
+            Self::Parkable(_, pause) => pause.can_extend_slice(),
+        }
+    }
+    fn parkable(&self) -> bool {
+        matches!(self, Self::Parkable(..))
+    }
     fn pause(&mut self) -> bool {
         match self {
             Self::Borrowed(_) => false,
@@ -132,6 +141,7 @@ pub(crate) struct Executor {
     assignment: bool,
     budget: Option<(Instant, Deadline)>,
     deadline: Option<Instant>,
+    residency_end: Option<Instant>,
     pages: BTreeMap<u64, Page>,
     chunks: BTreeMap<u64, CachedChunk>,
     ranges: BTreeMap<u64, NativeRange>,
@@ -139,6 +149,10 @@ pub(crate) struct Executor {
     memory_id: u64,
     spaces: BTreeMap<u64, AddressSpace>,
     clock: u64,
+    #[cfg(test)]
+    memory_interrupt_on_entry: bool,
+    #[cfg(test)]
+    memory_resume_traffic: Option<(u64, u64)>,
     #[cfg(test)]
     shadow_faults: usize,
     #[cfg(test)]
@@ -173,6 +187,7 @@ impl Executor {
             assignment: false,
             budget: None,
             deadline: None,
+            residency_end: None,
             pages: BTreeMap::new(),
             chunks: BTreeMap::new(),
             ranges: BTreeMap::new(),
@@ -180,6 +195,10 @@ impl Executor {
             memory_id: 0,
             spaces: BTreeMap::new(),
             clock: 0,
+            #[cfg(test)]
+            memory_interrupt_on_entry: false,
+            #[cfg(test)]
+            memory_resume_traffic: None,
             #[cfg(test)]
             shadow_faults: 0,
             #[cfg(test)]
@@ -212,6 +231,7 @@ impl Executor {
         drop(self.budget.take());
         self.assignment = false;
         self.deadline = None;
+        self.residency_end = None;
     }
     pub fn interrupt(&self) -> Arc<dyn trames_execution::ExecutionInterrupt> {
         self.interrupt.clone()
@@ -340,7 +360,9 @@ impl Executor {
                         fallback = match reason {
                             HardwareMappingReset::Cow => "sync_fallback_cow",
                             HardwareMappingReset::Snapshot => "sync_fallback_snapshot",
-                            HardwareMappingReset::OversizedChange => "sync_fallback_oversized_change",
+                            HardwareMappingReset::OversizedChange => {
+                                "sync_fallback_oversized_change"
+                            }
                             HardwareMappingReset::HistoryExpired => "sync_fallback_history_expired",
                         };
                         super::profile::count(
@@ -459,7 +481,21 @@ impl Executor {
                 }));
                 for &key in &chunks {
                     let base = key * RANGE;
-                    addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
+                    if memory.hardware_mapping_chunk_version(base).is_none() {
+                        // Runtime proves the entire chunk absent. Detach its
+                        // stopped PT once; no leaf permission/storage query can
+                        // preserve a mapping in this interval.
+                        self.machine
+                            .map_range(base, None, RANGE)
+                            .map_err(Self::host)?;
+                        for (va, _) in self.pages.extract_if(base..base + RANGE, |_, _| true) {
+                            self.writes.replace(va, None);
+                        }
+                        self.chunks.remove(&key);
+                        super::profile::count("sync_chunks_retired", 1);
+                    } else {
+                        addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
+                    }
                 }
             }
             super::profile::count("sync_pages_selected", addresses.len());
@@ -873,7 +909,11 @@ impl Executor {
             "amd64 event/save did not reach its bounded user checkpoint".into(),
         ))
     }
-    fn checkpoint(&mut self, state: &mut X86_64UserState, user_capture: &'static str) -> Result<Option<u8>> {
+    fn checkpoint(
+        &mut self,
+        state: &mut X86_64UserState,
+        user_capture: &'static str,
+    ) -> Result<Option<u8>> {
         let events = self.machine.events()?;
         if events.unsupported {
             return Err(Error(
@@ -999,10 +1039,22 @@ impl Executor {
             // A retained short-syscall budget still includes all host work;
             // explicit wall deadlines can never be renewed by preparation.
             let begin = Instant::now();
+            let residency_end = if self.assignment {
+                *self
+                    .residency_end
+                    .get_or_insert(begin + crate::slice::MAX_RESIDENCY)
+            } else {
+                begin + crate::slice::MAX_RESIDENCY
+            };
             let requested_end = self
                 .deadline
                 .map_or(begin + quantum, |end| end.min(begin + quantum));
-            let (end, mut guard) = match retained {
+            let requested_end = if self.assignment {
+                requested_end.min(residency_end)
+            } else {
+                requested_end
+            };
+            let (mut end, mut guard) = match retained {
                 Some((end, guard)) if end <= requested_end => (end, Some(guard)),
                 Some((_, guard)) => {
                     drop(guard);
@@ -1025,11 +1077,21 @@ impl Executor {
             }
             let mut lease_retry = None;
             loop {
-                let requested_on_entry = self.interrupt.take_requests();
-                if requested_on_entry != 0 {
-                    self.machine.cancellation().cancel().map_err(Self::host)?;
+                #[cfg(test)]
+                if std::mem::take(&mut self.memory_interrupt_on_entry) {
+                    trames_execution::ExecutionInterrupt::request_memory_exit(
+                        self.interrupt.as_ref(),
+                    );
                 }
-                let event = self.machine.event();
+                let requested_on_entry = self.interrupt.take_requests();
+                // Requests latched while stopped are handled at that boundary.
+                // A racing request is rejected by native run admission or kicks
+                // the admitted run; do not issue a second unconditional cancel.
+                let event = if requested_on_entry != 0 {
+                    Ok(Event::Interrupted)
+                } else {
+                    self.machine.event_interruptible(&self.interrupt)
+                };
                 unpublished = true;
                 if let Ok(Event::Exception {
                     vector: 14,
@@ -1099,27 +1161,75 @@ impl Executor {
                     Event::Exception { .. } => unreachable!("normalized exception"),
                     Event::Interrupted | Event::Lease(_) => {
                         let requests = requested_on_entry | self.interrupt.take_requests();
-                        if event == Event::Interrupted && requests == Interrupt::MEMORY {
-                            if !self.machine.clean_user_stop() {
+                        // Renew only an uncontended verified continuation. Timer rundown
+                        // finishes the old callback before rearming; admission
+                        // rechecks latched signals/mm/stop requests before running.
+                        if event == Event::Interrupted
+                            && requests == 0
+                            && self.timer.expired()
+                            && self.machine.clean_mapping_stop()
+                            && memory.can_extend_slice()
+                        {
+                            drop(guard.take());
+                            if let Some(next) = crate::slice::next_deadline(
+                                Instant::now(),
+                                quantum,
+                                residency_end,
+                                self.deadline,
+                            ) {
+                                end = next;
+                                guard = Some(
+                                    self.timer
+                                        .arm(
+                                            end.saturating_duration_since(Instant::now())
+                                                .max(Duration::from_nanos(1)),
+                                        )
+                                        .map_err(Self::host)?,
+                                );
+                                super::profile::count("slice_renew", 1);
+                                continue;
+                            }
+                        }
+                        if event == Event::Interrupted
+                            && requests == Interrupt::MEMORY
+                            && memory.parkable()
+                        {
+                            if !self.machine.clean_mapping_stop() {
                                 super::profile::count("mm_fallback_context", 1);
                             } else if self.timer.expired() || Instant::now() >= end {
                                 super::profile::count("mm_fallback_deadline", 1);
                             } else {
+                                let mailbox_pause = self.machine.mailbox_stop();
                                 let paused = {
                                     let _measurement = super::profile::enter("mm_pause");
                                     memory.pause()
                                 };
                                 if paused {
                                     let sync = self.synchronize(memory).and_then(|()| {
-                                        self.machine.flush_user_tables().map_err(Self::host)
+                                        if !self.machine.mailbox_stop() {
+                                            self.machine.flush_user_tables().map_err(Self::host)
+                                        } else {
+                                            Ok(())
+                                        }
                                     });
                                     if let Err(error) = sync {
-                                        *state = self
-                                            .capture_complete(Location::User)
+                                        self.checkpoint(state, "cold_user_memory")
                                             .map_err(Self::host)?;
                                         return Err(error);
                                     }
+                                    #[cfg(test)]
+                                    {
+                                        self.memory_resume_traffic = Some((
+                                            super::profile::test_calls("cancel"),
+                                            super::profile::test_calls("get_xsave"),
+                                        ));
+                                    }
                                     super::profile::count("mm_resume", 1);
+                                    if mailbox_pause {
+                                        super::profile::count("mm_resume_mailbox", 1);
+                                    } else if !self.machine.clean_user_stop() {
+                                        super::profile::count("mm_resume_monitor", 1);
+                                    }
                                     if !self.interrupt.ordinary_requested()
                                         && !self.timer.expired()
                                         && Instant::now() < end

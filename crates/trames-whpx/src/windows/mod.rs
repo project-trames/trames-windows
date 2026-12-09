@@ -27,7 +27,7 @@ use std::{
 };
 use trames_execution::{X86_64Registers, X86_64UserState};
 use trames_x86_64::{
-    monitor,
+    checkpoint, monitor,
     paging::{TablePage, Tables},
 };
 use windows_sys::Win32::System::{Hypervisor::*, Memory::*};
@@ -348,6 +348,9 @@ enum Stop {
     Initial,
     Mailbox,
     User,
+    // Trusted restore code uses private control RAM and has a full mailbox.
+    // Mapping edits are legal; a partial live bank is not a task checkpoint.
+    Monitor,
     Interrupted,
     Failed,
 }
@@ -435,6 +438,10 @@ pub struct Machine {
     _owner: std::marker::PhantomData<Rc<()>>,
     #[cfg(test)]
     register_traffic: RegisterTraffic,
+    #[cfg(test)]
+    vnni_default: std::cell::Cell<Option<[u32; 4]>>,
+    #[cfg(test)]
+    memory_interrupt_after_native_return: bool,
 }
 fn page(cpu: &Arc<Processor>) -> Result<Page> {
     let reused = cpu.control_free.lock().unwrap().pop();
@@ -481,6 +488,10 @@ impl Machine {
             _owner: std::marker::PhantomData,
             #[cfg(test)]
             register_traffic: RegisterTraffic::default(),
+            #[cfg(test)]
+            vnni_default: std::cell::Cell::new(None),
+            #[cfg(test)]
+            memory_interrupt_after_native_return: false,
         };
         machine.configure()?;
         machine.cpu.ram.put(
@@ -615,17 +626,25 @@ impl Machine {
         }
     }
     fn mapping_checkpoint(&self) -> Result<()> {
-        if self.stop == Stop::User {
+        if self.stop == Stop::User || self.stop == Stop::Monitor && self.closed_event_sources.get()
+        {
             Ok(())
         } else {
             self.mutable_checkpoint()
         }
     }
+    pub(super) fn clean_mapping_stop(&self) -> bool {
+        self.closed_event_sources.get()
+            && matches!(self.stop, Stop::Mailbox | Stop::User | Stop::Monitor)
+    }
     pub(super) fn clean_user_stop(&self) -> bool {
         self.stop == Stop::User
     }
+    pub(super) fn mailbox_stop(&self) -> bool {
+        self.stop == Stop::Mailbox
+    }
     pub(super) fn flush_user_tables(&mut self) -> Result<()> {
-        assert!(self.clean_user_stop());
+        assert!(matches!(self.stop, Stop::User | Stop::Monitor));
         self.after_flush();
         if self.tlb_pending != TlbFlush::None
             || self.tlb_inflight != TlbFlush::None
@@ -633,7 +652,8 @@ impl Machine {
             || !self.retired_spaces.is_empty()
         {
             // Native probe proves same-value CR3 writes invalidate hot removed
-            // and downgraded PTEs. No GPR/FP/TLS state is transported here.
+            // and downgraded PTEs. This also covers a monitor interrupted after
+            // its own flush point. No GPR/FP/TLS state is transported here.
             let _measurement = profile::enter("mm_tlb_flush");
             self.set64(WHvX64RegisterCr3, self.tables.root_address())?;
             self.tlb_pending = TlbFlush::None;
@@ -762,8 +782,11 @@ impl Machine {
         }
         Ok(())
     }
-    #[allow(non_upper_case_globals)] // Windows SDK constants.
     pub fn run(&mut self) -> Result<Exit> {
+        self.run_interruptible(None)
+    }
+    #[allow(non_upper_case_globals)] // Windows SDK constants.
+    fn run_interruptible(&mut self, interrupt: Option<&deadline::Interrupt>) -> Result<Exit> {
         if self.stop == Stop::Failed {
             return Err(Error("cannot resume failed WHPX machine".into()));
         }
@@ -780,15 +803,44 @@ impl Machine {
             self.prepare_tlb_entry();
         }
         let pending_io = self.pending_io.take();
-        self.stop = Stop::Failed;
         self.settled_event_proof.set(false);
         if let Some(next) = pending_io {
-            self.set64(WHvX64RegisterRip, next)?;
+            if let Err(error) = self.set64(WHvX64RegisterRip, next) {
+                self.stop = Stop::Failed;
+                return Err(error);
+            }
         }
         loop {
             let mut exit = WHV_RUN_VP_EXIT_CONTEXT::default();
-            // SAFETY: same owner thread, sole vCPU run, no live RAM borrows.
-            check(
+            let status = if let Some(interrupt) = interrupt {
+                let Some(running) = interrupt.enter_run() else {
+                    // Preparation executed no guest instruction. Preserve this
+                    // mailbox/user boundary when a stopped request won entry.
+                    return Ok(Exit::Canceled);
+                };
+                let _measurement = profile::enter("run");
+                self.stop = Stop::Failed;
+                // SAFETY: same owner thread, sole admitted vCPU run, no RAM
+                // borrows. Close admission before profiling/exit processing:
+                // both happen while WHP has already stopped the processor.
+                let status = unsafe {
+                    (self.partition.api.run)(
+                        self.partition.handle,
+                        self.cpu.id,
+                        (&raw mut exit).cast(),
+                        size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
+                    )
+                };
+                drop(running);
+                #[cfg(test)]
+                if std::mem::take(&mut self.memory_interrupt_after_native_return) {
+                    trames_execution::ExecutionInterrupt::request_memory_exit(interrupt);
+                }
+                status
+            } else {
+                self.stop = Stop::Failed;
+                // SAFETY: same stopped owner contract; direct probe callers
+                // have no scheduler admission token.
                 unsafe {
                     self.partition.api.run(
                         self.partition.handle,
@@ -796,9 +848,9 @@ impl Machine {
                         (&raw mut exit).cast(),
                         size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
                     )
-                },
-                "WHvRunVirtualProcessor",
-            )?;
+                }
+            };
+            check(status, "WHvRunVirtualProcessor")?;
             match exit.ExitReason {
                 WHvRunVpExitReasonX64IoPortAccess => {
                     // SAFETY: discriminant proves this union alternative.
@@ -872,7 +924,10 @@ impl Machine {
                         }
                     });
                 }
-                WHvRunVpExitReasonX64Cpuid => self.cpuid(&exit)?,
+                WHvRunVpExitReasonX64Cpuid => {
+                    self.cpuid(&exit)?;
+                    self.stop = self.stopped_location(&exit);
+                }
                 WHvRunVpExitReasonMemoryAccess => {
                     let memory = unsafe { exit.Anonymous.MemoryAccess };
                     if !self.partition.known_page(memory.Gpa) {
@@ -885,16 +940,7 @@ impl Machine {
                     return Ok(Exit::Lease(memory.Gpa));
                 }
                 WHvRunVpExitReasonCanceled => {
-                    let state = unsafe { exit.VpContext.ExecutionState.AsUINT16 };
-                    self.stop = if self.closed_event_sources.get()
-                        && exit.VpContext.Cs.Selector == 0x33
-                        && state & 3 == 3
-                        && state & ((1 << 6) | (1 << 12)) == 0
-                    {
-                        Stop::User
-                    } else {
-                        Stop::Interrupted
-                    };
+                    self.stop = self.stopped_location(&exit);
                     return Ok(Exit::Canceled);
                 }
                 other => {
@@ -906,8 +952,38 @@ impl Machine {
             }
         }
     }
+    fn stopped_location(&self, exit: &WHV_RUN_VP_EXIT_CONTEXT) -> Stop {
+        let state = unsafe { exit.VpContext.ExecutionState.AsUINT16 };
+        if self.closed_event_sources.get()
+            && exit.VpContext.Cs.Selector == 0x33
+            && state & 3 == 3
+            && state & ((1 << 6) | (1 << 12)) == 0
+        {
+            Stop::User
+        } else if self.closed_event_sources.get()
+            && exit.VpContext.Cs.Selector == checkpoint::KERNEL_CS
+            && state & 3 == 0
+            && state & ((1 << 6) | (1 << 12)) == 0
+            && checkpoint::location(exit.VpContext.Rip, checkpoint::KERNEL_CS)
+                == Some(checkpoint::Location::Restoring)
+        {
+            // Continue this exact restore command without editing its live bank.
+            // Saving/exception stops need normal event handling: pause may
+            // relinquish View custody, so it cannot finish then repair a fault
+            // or dispatch a syscall with the old View already gone.
+            Stop::Monitor
+        } else {
+            Stop::Interrupted
+        }
+    }
     pub(super) fn event(&mut self) -> Result<Event> {
-        Ok(match self.run()? {
+        self.event_with_interrupt(None)
+    }
+    fn event_interruptible(&mut self, interrupt: &deadline::Interrupt) -> Result<Event> {
+        self.event_with_interrupt(Some(interrupt))
+    }
+    fn event_with_interrupt(&mut self, interrupt: Option<&deadline::Interrupt>) -> Result<Event> {
+        Ok(match self.run_interruptible(interrupt)? {
             Exit::Syscall => Event::Doorbell(1),
             Exit::Exception {
                 vector,
@@ -1137,6 +1213,15 @@ impl Machine {
     }
     fn cpuid(&self, exit: &WHV_RUN_VP_EXIT_CONTEXT) -> Result<()> {
         let input = unsafe { exit.Anonymous.CpuidAccess };
+        #[cfg(test)]
+        if input.Rax as u32 == 7 && input.Rcx as u32 == 1 {
+            self.vnni_default.set(Some([
+                input.DefaultResultRax as u32,
+                input.DefaultResultRbx as u32,
+                input.DefaultResultRcx as u32,
+                input.DefaultResultRdx as u32,
+            ]));
+        }
         let (processor, count) = self.processor.get().unwrap_or((0, 1));
         let output = context::cpuid(
             input.Rax as u32,

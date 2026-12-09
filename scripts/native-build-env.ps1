@@ -5,11 +5,16 @@ $developer = if (Test-Path $vswhere) {
     & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find Common7\Tools\VsDevCmd.bat | Select-Object -First 1
 }
 if (-not $developer) { throw 'Visual Studio C++ x64 build tools and Windows SDK are required.' }
-$environment = & cmd.exe /d /s /c "`"$developer`" -arch=x64 -host_arch=x64 >nul && set"
-if ($LASTEXITCODE -ne 0) { throw 'Visual Studio environment setup failed.' }
-foreach ($line in $environment) {
-    if ($line -match '^([^=]+)=(.*)$') {
-        [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+# build-gui can be called by an already initialized native validation shell.
+# VsDevCmd appends INCLUDE/LIB on each call, changing CFLAGS and forcing all C
+# dependencies to rebuild. Reuse its existing x64-host/x64-target environment.
+if (-not $env:VSCMD_VER -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64') {
+    $environment = & cmd.exe /d /s /c "`"$developer`" -arch=x64 -host_arch=x64 >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw 'Visual Studio environment setup failed.' }
+    foreach ($line in $environment) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+        }
     }
 }
 if (-not $env:TRAMES_X86_CLANG) {
@@ -35,7 +40,9 @@ $env:CC_SHELL_ESCAPED_FLAGS = '1'
 $env:CFLAGS_x86_64_pc_windows_msvc = ($env:INCLUDE.Split(';') | Where-Object { $_ } | ForEach-Object { '-idirafter "' + $_.Replace('\', '/') + '"' }) -join ' '
 $portable = Join-Path $HOME 'source\tools'
 $portablePerl = Join-Path $portable 'perl\perl\bin'
-if (Test-Path (Join-Path $portablePerl 'perl.exe')) { $env:PATH = $portablePerl + ';' + $env:PATH }
+if ((Test-Path (Join-Path $portablePerl 'perl.exe')) -and $env:PATH.Split(';') -notcontains $portablePerl) {
+    $env:PATH = $portablePerl + ';' + $env:PATH
+}
 $perl = Get-Command perl.exe -ErrorAction SilentlyContinue
 if (-not $perl) { throw 'Native Perl with core modules is required to build vendored OpenSSL.' }
 & $perl.Source -MFile::Copy -MFindBin -e 'exit 0'
