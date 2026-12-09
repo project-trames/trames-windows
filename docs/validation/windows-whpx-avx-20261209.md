@@ -85,3 +85,8 @@ Geekbench专有程序、数据、claim key、原始系统ETW和NGEN PDB不进入
 
 [18份源码SHA、公开API探针、跨平台日志、应用计数与跑分](windows-whpx-avx-20261209/evidence.zip)。
 正式clean dev安装凭据另补。
+
+正式安装核验：clean dev `16678e10ac6a40a7a56657e1f40c8a4d245eb618` / Runtime
+`ce1f251410102086be023281a76ed9ccbeb1d939`，18份源码SHA和Mesa recipe/files一致。
+EGL/RTX4070SUPER、60帧Vulkan、timer probe通过；cpus=all、全部guest停止，stable
+组件SHA-256未变。凭据见同目录installed-smoke/components JSON与timer CSV。
