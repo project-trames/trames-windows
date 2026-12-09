@@ -49,12 +49,6 @@ impl Buffer {
         // allocation is not guest RAM and no native operation is still active.
         unsafe { std::slice::from_raw_parts(self.storage.as_ptr().cast(), self.size as usize) }
     }
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: same owned bounds, exclusive original worker's RefCell borrow.
-        unsafe {
-            std::slice::from_raw_parts_mut(self.storage.as_mut_ptr().cast(), self.size as usize)
-        }
-    }
     fn word(&self, offset: usize) -> u64 {
         u64::from_le_bytes(self.bytes()[offset..offset + 8].try_into().unwrap())
     }
@@ -101,30 +95,5 @@ impl Buffer {
         }
         X86_64AvxState::from_xsave(&user, 7)
             .ok_or_else(|| Error("invalid WHP user XSAVE components".into()))
-    }
-    pub fn restore(
-        &mut self,
-        partition: &Partition,
-        cpu: u32,
-        fp: &X86_64FpState,
-        avx: &X86_64AvxState,
-    ) -> Result<()> {
-        let user = avx.to_xsave(fp);
-        let present = (self.word(512) & !X86_64AvxState::XFEATURES) | X86_64AvxState::XFEATURES;
-        let bytes = self.bytes_mut();
-        // Replace architectural user components only. Retain the API's MXCSR
-        // mask, software bytes, full compaction mask, reserved fields and tail.
-        bytes[..28].copy_from_slice(&user[..28]);
-        bytes[32..416].copy_from_slice(&user[32..416]);
-        bytes[576..832].copy_from_slice(&user[576..832]);
-        bytes[512..520].copy_from_slice(&present.to_le_bytes());
-        let api = partition.api.xsave.as_ref().unwrap();
-        let size = self.size;
-        // SAFETY: same stopped owner; complete API format with its opaque
-        // per-vCPU components retained, never a guest-provided native buffer.
-        check(
-            unsafe { api.set(partition.handle, cpu, self.pointer(), size) },
-            "WHP set complete XSAVE state",
-        )
     }
 }

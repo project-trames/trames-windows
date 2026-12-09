@@ -7,6 +7,7 @@ pub(super) struct Domain {
     tsc: u64,
     reference: u64,
     frequency: u64,
+    power: &'static super::power::Power,
 }
 impl Domain {
     pub fn calibrate(partition: &Arc<Partition>) -> Result<Self> {
@@ -74,6 +75,7 @@ impl Domain {
         // These values share one native exit timestamp. A separate before/after
         // reference query cannot establish this epoch, especially on first run.
         Ok(Self {
+            power: super::power::Power::shared()?,
             tsc: sample.Tsc,
             reference: sample.ReferenceTime,
             frequency,
@@ -100,14 +102,18 @@ impl Domain {
         Ok(value)
     }
     pub fn sample(&self, partition: &Partition) -> Option<trames_engine::ClockSample> {
+        if self.power.suspended() {
+            return None;
+        }
         let reference = Self::property(partition, WHvPartitionPropertyCodeReferenceTime).ok()?;
         let delta = i128::from(reference) - i128::from(self.reference);
         let ticks = i128::from(self.tsc) + delta * i128::from(self.frequency) / 10_000_000;
         Some(trames_engine::ClockSample {
             ticks: ticks.try_into().ok()?,
             frequency: self.frequency,
-            // Reference time is not a wall clock across save/suspend. Keep wall
-            // and boottime on the existing Runtime authority on this backend.
+            // This counter alone cannot age a snapshot across host suspend.
+            // Native power notifications invalidate/rebase the shared clock;
+            // wall time still comes from Runtime's original host sample.
             includes_suspend: false,
         })
     }

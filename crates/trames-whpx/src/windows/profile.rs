@@ -52,6 +52,8 @@ const OPERATIONS: &[&str] = &[
     "map_storage_imported",
     "map_storage_reuse",
     "map_range_new",
+    "query_range_residency",
+    "query_range_residency_pages",
     "pf_absent",
     "pf_cached",
     "pf_upgrade",
@@ -61,6 +63,22 @@ const OPERATIONS: &[&str] = &[
     "sync_noop",
     "sync_range_retire",
     "sync_page_scan",
+    "sync_journal_overflow",
+    "sync_journal",
+    "sync_incremental_scan",
+    "sync_fallback_scan",
+    "sync_page_select",
+    "sync_page_validate",
+    "sync_pages_selected",
+    "sync_pages_examined",
+    "sync_pages_removed",
+    "sync_chunks_examined",
+    "pf_new_zero",
+    "pf_new_copy",
+    "pf_retained",
+    "pf_read",
+    "pf_write",
+    "pf_execute",
     "sync_write_refresh",
     "warm_page_reuse",
     "warm_page_release",
@@ -145,6 +163,19 @@ pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
         operation,
         start: Instant::now(),
     })
+}
+/// Aggregate metadata already known at the measured boundary. No extra guest
+/// queries, timer or reporting IO is needed for these cardinalities.
+pub(super) fn count(operation: &'static str, count: usize) {
+    if let Some(Some(profile)) = PROFILE.get() {
+        let operation = OPERATIONS
+            .iter()
+            .position(|name| *name == operation)
+            .expect("known profile category");
+        profile.counters[operation]
+            .calls
+            .fetch_add(count as u64, Relaxed);
+    }
 }
 pub(super) fn syscall(number: u64) {
     if let Some(Some(profile)) = PROFILE.get() {

@@ -9,6 +9,7 @@ mod writes;
 mod xsave;
 pub use cpu::{Cpu, Engine};
 mod deadline;
+mod power;
 mod profile;
 #[cfg(test)]
 mod session;
@@ -1003,6 +1004,18 @@ impl Machine {
     fn set(&self, names: &[WHV_REGISTER_NAME], values: &[WHV_REGISTER_VALUE]) -> Result<()> {
         assert_eq!(names.len(), values.len());
         self.loaded_context.borrow_mut().take();
+        // Only writes to the captured bank invalidate its mailbox. CR3/RIP,
+        // topology and event writes must preserve a pending monitor restore:
+        // a cancellation can checkpoint it before FP/TLS reach hardware.
+        if names.iter().any(|name| {
+            [WHvX64RegisterFs, WHvX64RegisterGs, WHvX64RegisterCr2].contains(name)
+                || (WHvX64RegisterXmm0..=WHvX64RegisterXmmControlStatus).contains(name)
+        }) {
+            self.cpu.ram.put(
+                MAILBOX + monitor::CONTEXT_SAVED_OFFSET as usize,
+                &0u64.to_le_bytes(),
+            );
+        }
         if names.iter().any(|name| {
             [
                 WHvX64RegisterCs,
@@ -1267,3 +1280,9 @@ mod tests {
 fn closed_out_event_state(execution: u16, rflags: u64) -> bool {
     execution & !0x08 == 0x14 && rflags & 0x500 == 0
 }
+
+#[cfg(test)]
+mod mailbox_probe;
+
+#[cfg(test)]
+mod doorbell_probe;

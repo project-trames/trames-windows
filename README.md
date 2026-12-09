@@ -95,7 +95,11 @@ stdout、stderr、退出状态、耗时和二进制 SHA-256，每个命令有 30
 
 原有 guest 页保持 canonical ownership；宿主借用只撤销对应物理页的硬件别名，
 同一原生文件的别名共享原有资源门。生产路径不增加协调线程或轮询总线。
-基础上下文支持 FS/GS、x87 与 SSE2；当前不广告 AVX/XSAVE/AMX/CET。
+上下文支持 FS/GS、x87/SSE，以及宿主与 WHP 共同支持的 AVX/AVX2 和 FSGSBASE；
+不广告 AMX/CET。Ring 0 邮箱保存完整 FP/TLS，普通 syscall 不读取 WHP 寄存器或 XSAVE，
+没有 syscall 白名单或延迟状态所有权。冷中断才读取原生完整状态；变化的 FP/TLS 由
+monitor 恢复。布局与 checkpoint 契约见 [共享 x86 monitor](runtime/docs/architecture/x86-monitor.md)。
+标准 vDSO 时钟复用 Runtime 的宿主样本，Windows 电源通知使休眠前样本失效、恢复后重采样。
 
 证据：[原生桌面验收](docs/validation/win32-desktop-20261207.md)、
 [完整 Runtime Session](docs/validation/whpx-runtime-session-20261207.md)、

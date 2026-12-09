@@ -8,7 +8,7 @@ fn run(command: &mut Command) {
 }
 fn main() {
     println!("cargo:rerun-if-env-changed=TRAMES_X86_CLANG");
-    for name in ["session", "stdio", "cancel-stdio"] {
+    for name in ["session", "stdio", "cancel-stdio", "mailbox-probe"] {
         println!("cargo:rerun-if-changed=../../tests/guest/{name}.S");
     }
     println!("cargo:rerun-if-changed=../../runtime/tests/abi/vdso-amd64.c");
@@ -26,7 +26,7 @@ fn main() {
     };
     let linker = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim())
         .join(format!("lib/rustlib/{host}/bin/{name}"));
-    for name in ["session", "stdio", "cancel-stdio", "vdso"] {
+    for name in ["session", "stdio", "cancel-stdio", "vdso", "mailbox-probe"] {
         let source = if name == "vdso" {
             "../../runtime/tests/abi/vdso-amd64.c".to_owned()
         } else {
@@ -50,6 +50,24 @@ fn main() {
                 ])
                 .arg(out.join(format!("{name}.o"))),
         );
+        if name == "mailbox-probe" {
+            run(Command::new(&linker)
+                .args([
+                    "-flavor",
+                    "gnu",
+                    "-m",
+                    "elf_x86_64",
+                    "-Ttext=0",
+                    "--image-base=0",
+                    "--oformat=binary",
+                    "-e",
+                    "_start",
+                    "-o",
+                ])
+                .arg(out.join("mailbox-probe.bin"))
+                .arg(out.join("mailbox-probe.o")));
+            continue;
+        }
         run(Command::new(&linker)
             .args([
                 "-flavor",

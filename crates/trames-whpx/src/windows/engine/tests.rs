@@ -557,25 +557,40 @@ fn native_registered_private_page_retires_old_gpa_before_hardware_reentry() {
 
 #[test]
 fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
-    const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+    native_extent_execution(DATA, RANGE);
+}
+fn native_extent_execution(base: u64, length: u64) {
+    let load = |e: &mut Executor, memory: &mut Memory, registry: &mut Registry, expected: u64| {
+        let mut view = memory.parallel_view(registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = base;
+        let outcome = e.run(&mut state, &mut view, Duration::from_secs(1));
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert_eq!(state.regs.rbx, expected);
+        drop(view);
+        memory.commit_parallel().unwrap();
+    };
     let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
     memory.map(CODE, 4096, Permissions::RW).unwrap();
     memory.write(CODE, LOAD).unwrap();
     memory.protect(CODE, 4096, Permissions::RX).unwrap();
-    memory.map(DATA, LENGTH, Permissions::RW).unwrap();
+    memory
+        .map(base, length.max(0x20000), Permissions::RW)
+        .unwrap();
     memory.prepare_hardware().unwrap();
     let mut registry = Registry::default();
     registry.use_hardware();
     let mut e = Executor::new().unwrap();
     load(&mut e, &mut memory, &mut registry, 0);
-    let owner = e.ranges[&DATA].owner.upgrade().unwrap();
+    let owner = e.ranges[&base].owner.upgrade().unwrap();
     let faults = e.shadow_faults;
     let mut bulk_view = memory.parallel_view(&mut registry).unwrap();
     bulk_view.enable_hardware();
     let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
-    for offset in (4096..LENGTH).step_by(4096) {
+    for offset in (4096..length).step_by(4096) {
         state.regs.rip = CODE;
-        state.regs.rdi = DATA + offset;
+        state.regs.rdi = base + offset;
         assert!(matches!(
             e.run(&mut state, &mut bulk_view, Duration::from_secs(1)),
             Outcome::Syscall { .. }
@@ -584,18 +599,30 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     }
     assert_eq!(
         e.shadow_faults, faults,
-        "all 512 leaves were admitted by one range fault"
+        "all extent leaves were admitted by one range fault"
     );
+    let mut second = Executor::new().unwrap();
+    state.regs.rip = CODE;
+    state.regs.rdi = base;
+    assert!(matches!(
+        second.run(&mut state, &mut bulk_view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert!(Arc::ptr_eq(
+        &owner,
+        &second.ranges[&base].owner.upgrade().unwrap()
+    ));
+    drop(second);
     drop(bulk_view);
     memory.commit_parallel().unwrap();
     let gpa = owner.physical_address();
-    assert!(gpa.is_multiple_of(LENGTH));
-    assert!(e.vm.known_page(gpa + LENGTH - 4096));
+    assert!(gpa.is_multiple_of(length));
+    assert!(e.vm.known_page(gpa + length - 4096));
     owner.begin_host_page(0);
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
     let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
-    state.regs.rdi = DATA + 4096;
+    state.regs.rdi = base + 4096;
     assert!(matches!(
         e.run(&mut state, &mut view, Duration::from_secs(1)),
         Outcome::Syscall { .. }
@@ -605,7 +632,7 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
         "another page remains executable while this page is borrowed"
     );
     state.regs.rip = CODE;
-    state.regs.rdi = DATA;
+    state.regs.rdi = base;
     assert!(matches!(
         e.run(&mut state, &mut view, Duration::from_secs(1)),
         Outcome::Yield { .. }
@@ -624,15 +651,15 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     assert_eq!(state.regs.rbx, 99);
     drop(view);
     memory.commit_parallel().unwrap();
-    assert_eq!(memory.read_array::<8>(DATA).unwrap(), 99u64.to_le_bytes());
+    assert_eq!(memory.read_array::<8>(base).unwrap(), 99u64.to_le_bytes());
     let mut child = memory.clone();
-    child.write_array(DATA, 713u64.to_le_bytes()).unwrap();
+    child.write_array(base, 713u64.to_le_bytes()).unwrap();
     child.prepare_hardware().unwrap();
     load(&mut e, &mut child, &mut registry, 713);
     load(&mut e, &mut memory, &mut registry, 99);
     memory
         .protect(
-            DATA + 4096,
+            base + 4096,
             4096,
             Permissions {
                 read: false,
@@ -644,7 +671,7 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
     state.regs.rip = CODE;
-    state.regs.rdi = DATA + 4096;
+    state.regs.rdi = base + 4096;
     assert!(matches!(
         e.run(&mut state, &mut view, Duration::from_secs(1)),
         Outcome::Fault(_)
@@ -653,6 +680,10 @@ fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
 
 #[test]
 fn bulk_range_native_store_is_preserved_by_unmaterialized_fork_and_partial_unmap() {
+    let group = trames_memory::MemoryCgroup::new(None);
+    let target_group = Arc::new(trames_memory::CgroupMemoryTarget::default());
+    target_group.set(Some(group.clone()));
+    let _scope = target_group.scope();
     const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
     let store = [0x48, 0x89, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05];
     let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
@@ -679,7 +710,13 @@ fn bulk_range_native_store_is_preserved_by_unmaterialized_fork_and_partial_unmap
     drop(view);
     memory.commit_parallel().unwrap();
     // Do not materialize a software page in the parent before the fork.
+    let before = group.current();
     let mut child = memory.clone();
+    assert_eq!(
+        group.current(),
+        before,
+        "fork preserves one physical cgroup charge"
+    );
     assert_eq!(child.read_array::<8>(target).unwrap(), 713u64.to_le_bytes());
     child.write_array(target, 99u64.to_le_bytes()).unwrap();
     assert_eq!(
@@ -699,7 +736,9 @@ fn bulk_range_native_store_is_preserved_by_unmaterialized_fork_and_partial_unmap
 
 #[test]
 fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expiry() {
-    const LENGTH: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
+    partial_extent_retirement(DATA, RANGE);
+}
+fn partial_extent_retirement(base: u64, length: u64) {
     fn step(
         e: &mut Executor,
         memory: &mut Memory,
@@ -727,26 +766,27 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
     a.map(CODE, 4096, Permissions::RW).unwrap();
     a.write(CODE, &code).unwrap();
     a.protect(CODE, 4096, Permissions::RX).unwrap();
-    a.map(DATA, LENGTH, Permissions::RW).unwrap();
+    a.map(base, length.max(0x20000), Permissions::RW).unwrap();
     a.prepare_hardware().unwrap();
     let mut registry = Registry::default();
     registry.use_hardware();
     let mut e = Executor::new().unwrap();
-    let hole = DATA + PAGE as u64;
-    let readonly = DATA + 2 * PAGE as u64;
-    let neighbor = DATA + 3 * PAGE as u64;
+    let hole = base + PAGE as u64;
+    let readonly = base + 2 * PAGE as u64;
+    let neighbor = base + 3 * PAGE as u64;
     for (address, value) in [(hole, 91), (readonly, 272), (neighbor, 713)] {
         assert!(matches!(
             step(&mut e, &mut a, &mut registry, address, Some(value)).0,
             Outcome::Syscall { .. }
         ));
     }
-    assert_eq!(e.ranges[&DATA].pages(), 512);
-    assert!(
-        e.machine.tables.is_user_2m(DATA),
-        "bulk admission must install a real PS PDE"
+    assert_eq!(e.ranges[&base].pages(), length as usize / PAGE);
+    assert_eq!(
+        e.machine.tables.is_user_2m(base),
+        length == RANGE,
+        "only complete aligned extents install a PS PDE"
     );
-    let original = e.ranges[&DATA].owner.upgrade().unwrap().physical_address();
+    let original = e.ranges[&base].owner.upgrade().unwrap().physical_address();
     // Reconcile an inactive root, not only the current address space.
     let mut b = memory(LOAD);
     load(&mut e, &mut b, &mut registry, 0);
@@ -760,11 +800,11 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
         e.shadow_faults, faults,
         "unchanged neighbor must not refault"
     );
-    let range = &e.ranges[&DATA];
+    let range = &e.ranges[&base];
     assert_eq!(range.owner.upgrade().unwrap().physical_address(), original);
-    assert_eq!(range.pages(), 510);
+    assert_eq!(range.pages(), length as usize / PAGE - 2);
     assert!(
-        !e.machine.tables.is_user_2m(DATA),
+        !e.machine.tables.is_user_2m(base),
         "partial invalidation must split the large PDE"
     );
     assert!(!range.contains(hole) && !range.contains(readonly) && range.contains(neighbor));
@@ -780,10 +820,10 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
         "discard must not expose the old range byte"
     );
     assert!(e.pages.contains_key(&hole));
-    assert_eq!(e.ranges[&DATA].pages(), 510);
+    assert_eq!(e.ranges[&base].pages(), length as usize / PAGE - 2);
     // Exceed the bounded mapping journal while the range and a sparse hole
     // coexist. A whole-2MiB unmap here would silently erase the valid hole PTE.
-    for round in 0..40 {
+    for round in 0..520 {
         a.protect(
             CODE,
             4096,
@@ -798,23 +838,76 @@ fn partial_bulk_retirement_keeps_neighbors_and_sparse_holes_across_journal_expir
     }
     // Also change this chunk: unchanged persistent chunk stamps can retain a
     // range even when another chunk's interval history has expired.
-    a.protect(DATA + 4 * PAGE as u64, PAGE as u64, Permissions::R)
+    a.protect(base + 4 * PAGE as u64, PAGE as u64, Permissions::R)
         .unwrap();
     let (outcome, state) = step(&mut e, &mut a, &mut registry, hole, None);
     assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
     assert_eq!(state.regs.rbx, 0);
     assert!(
-        !e.ranges.contains_key(&DATA),
+        !e.ranges.contains_key(&base),
         "expired journal takes full masked fallback"
     );
     let (outcome, state) = step(&mut e, &mut a, &mut registry, neighbor, None);
     assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
     assert_eq!(state.regs.rbx, 713);
-    a.unmap(DATA, LENGTH).unwrap();
+    a.unmap(base, length).unwrap();
     assert!(matches!(
         step(&mut e, &mut a, &mut registry, neighbor, None).0,
         Outcome::Fault(Fault::Memory { .. })
     ));
+}
+
+#[test]
+fn mapping_journal_visits_only_intersecting_bulk_ranges() {
+    const COUNT: u64 = 64;
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(DATA, COUNT * RANGE, Permissions::RW).unwrap();
+    memory.map(CODE, PAGE as u64, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    e.synchronize(&view).unwrap();
+    for i in 0..COUNT {
+        e.map_page(&view, DATA + i * RANGE, Access::Write, CODE)
+            .unwrap();
+    }
+    drop(view);
+    memory.commit_parallel().unwrap();
+    let before = e.range_inspections;
+    memory.protect(CODE, PAGE as u64, Permissions::R).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    e.synchronize(&view).unwrap();
+    assert_eq!(
+        e.range_inspections, before,
+        "unrelated edits do not walk bulk mappings"
+    );
+    assert_eq!(e.ranges.len(), COUNT as usize);
+    drop(view);
+    memory.commit_parallel().unwrap();
+    let hole = DATA + 17 * RANGE + PAGE as u64;
+    memory.unmap(hole, PAGE as u64).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    e.synchronize(&view).unwrap();
+    assert_eq!(e.range_inspections, before + 1);
+    assert_eq!(e.ranges[&(hole & !(RANGE - 1))].pages(), 511);
+    drop(view);
+    memory.commit_parallel().unwrap();
+    // Editing a hole changes the chunk stamp but cannot retire its 511 live
+    // neighboring leaves, even when it contributes no mapped leaf itself.
+    memory.map(hole, PAGE as u64, Permissions::R).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    e.synchronize(&view).unwrap();
+    assert_eq!(e.range_inspections, before + 2);
+    assert_eq!(e.ranges[&(hole & !(RANGE - 1))].pages(), 511);
+    assert!(!e.ranges[&(hole & !(RANGE - 1))].contains(hole));
+    assert!(e.machine.tables.is_user_2m(DATA));
+    assert!(e.machine.tables.is_user_2m(DATA + (COUNT - 1) * RANGE));
 }
 
 #[test]
@@ -887,7 +980,7 @@ fn warmed_syscall_register_traffic_is_bounded() {
         started.elapsed().as_nanos()
     );
     assert!(
-        t.gets.get() <= iterations && t.sets.get() <= iterations,
+        t.gets.get() == 0 && t.sets.get() == iterations,
         "ordinary mailbox roundtrip must batch its register transfer"
     );
     assert!(
@@ -1096,7 +1189,7 @@ fn journal_expiry_checks_only_changed_cached_chunks() {
     memory.commit_parallel().unwrap();
     let before = e.mapping_inspections;
     let update_cold = |memory: &mut Memory, registry: &mut Registry| {
-        for i in 0..80 {
+        for i in 0..520 {
             memory
                 .protect(
                     COLD,
@@ -1661,6 +1754,7 @@ fn stopped_context_cache_tracks_task_changes_and_explicit_register_writes() {
         )
         .unwrap();
     assert!(machine.loaded_context.borrow().is_none());
+    assert_eq!(machine.checkpoint_user().unwrap().fs_base, DATA);
     machine.restore_user(&b).unwrap();
     assert!(matches!(
         machine.run().unwrap(),
@@ -1721,7 +1815,7 @@ fn closed_event_proof_rejects_unknown_exit_bits_and_explicit_nmi_state() {
 }
 
 #[test]
-fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
+fn mailbox_syscalls_return_complete_state_before_migration() {
     // fld1; mov eax,0x12345678; movd xmm0,eax; getpid
     let mut memory = memory(&[
         0xd9, 0xe8, 0xb8, 0x78, 0x56, 0x34, 0x12, 0x66, 0x0f, 0x6e, 0xc0, 0xb8, 39, 0, 0, 0, 0x0f,
@@ -1736,7 +1830,7 @@ fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
     let mut e = Executor::new().unwrap();
     e.begin_assignment().unwrap();
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1744,13 +1838,12 @@ fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
         ),
         Outcome::Syscall { .. }
     ));
-    assert!(e.deferred_identity().is_some());
     e.machine.register_traffic.clear();
     let began = Instant::now();
     for _ in 0..1000 {
         state.regs.rip = CODE + 2;
         assert!(matches!(
-            e.run_deferred(
+            e.run_with_media(
                 &mut state,
                 &mut view,
                 Duration::from_secs(1),
@@ -1760,11 +1853,11 @@ fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
         ));
     }
     let t = &e.machine.register_traffic;
-    eprintln!("WHPX_DEFERRED_REGISTER_TRAFFIC {{\"iterations\":1000,\"gets\":{},\"sets\":{},\"set_registers\":{},\"total_ns\":{}}}", t.gets.get(),t.sets.get(),t.set_registers.get(),began.elapsed().as_nanos());
+    eprintln!("WHPX_MAILBOX_REGISTER_TRAFFIC {{\"iterations\":1000,\"gets\":{},\"sets\":{},\"set_registers\":{},\"total_ns\":{}}}", t.gets.get(),t.sets.get(),t.set_registers.get(),began.elapsed().as_nanos());
     assert_eq!(
         t.gets.get(),
         0,
-        "same-worker GPR-only entries need no FP/event get"
+        "complete syscall mailboxes need no FP/event get"
     );
     assert_eq!(
         t.set_registers.get(),
@@ -1772,12 +1865,10 @@ fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
         "same live context resumes with RIP only"
     );
     state.regs.rax = 77; // a completed Runtime syscall result must survive.
-    e.materialize(&mut state).unwrap();
     assert_eq!(state.regs.rax, 77);
     assert_eq!(&state.fp.0[160..164], &0x1234_5678u32.to_le_bytes());
     assert_ne!(state.fp.0[4], 0, "x87 register stack is actual guest state");
     assert_eq!(state.fs_base, DATA);
-    assert!(e.deferred_identity().is_none());
     e.finish_assignment();
     let saved = state.fp.clone();
     state.regs.rip = CODE + 2;
@@ -1788,12 +1879,12 @@ fn deferred_syscalls_keep_fp_live_and_materialize_before_migration() {
     ));
     assert_eq!(
         state.fp, saved,
-        "full materialization survives a different vCPU"
+        "complete mailbox state survives a different vCPU"
     );
 }
 
 #[test]
-fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
+fn mailbox_preserves_explicit_host_fp_and_tls_edits() {
     // movd xmm0,esi; mov rbx,fs:[0]; syscall
     let mut memory = memory(&[
         0x66, 0x0f, 0x6e, 0xc6, 0x64, 0x48, 0x8b, 0x1c, 0x25, 0, 0, 0, 0, 0x0f, 0x05,
@@ -1816,7 +1907,7 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
     let mut e = Executor::new().unwrap();
     e.begin_assignment().unwrap();
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1829,7 +1920,7 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
     state.regs.rip = CODE + 4; // skip MOVD: TLS edits must preserve live XMM0.
     state.regs.rax = 39;
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1838,14 +1929,12 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
         Outcome::Syscall { .. }
     ));
     assert_eq!(state.regs.rbx, 22);
-    e.materialize(&mut state).unwrap();
     assert_eq!(&state.fp.0[160..164], &0x11223344u32.to_le_bytes());
-    // The FP field is a complete bank value. Partial FP edits must first
-    // materialize; replacing that value deliberately overrides the whole bank.
+    // Partial and whole-bank host edits apply to the complete returned state.
     state.regs.rip = CODE + 4;
     state.regs.rax = 39;
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1859,7 +1948,7 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
     state.regs.rip = CODE + 4;
     state.regs.rax = 39;
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1867,7 +1956,6 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
         ),
         Outcome::Syscall { .. }
     ));
-    e.materialize(&mut state).unwrap();
     e.finish_assignment();
     assert_eq!(&state.fp.0[160..164], &0x55667788u32.to_le_bytes());
     assert_eq!(&state.fp.0[176..192], &[0x55; 16]);
@@ -1875,7 +1963,7 @@ fn deferred_materialization_preserves_explicit_host_fp_and_tls_edits() {
 }
 
 #[test]
-fn deferred_deadline_interrupt_and_real_fault_return_complete_state() {
+fn deadline_interrupt_and_real_fault_return_complete_state() {
     for stop in 0..3 {
         // movd xmm0,esi; getpid; UD2
         let mut memory = memory(&[
@@ -1890,7 +1978,7 @@ fn deferred_deadline_interrupt_and_real_fault_return_complete_state() {
         let mut e = Executor::new().unwrap();
         e.begin_assignment().unwrap();
         assert!(matches!(
-            e.run_deferred(
+            e.run_with_media(
                 &mut state,
                 &mut view,
                 Duration::from_secs(1),
@@ -1907,7 +1995,7 @@ fn deferred_deadline_interrupt_and_real_fault_return_complete_state() {
         } else {
             Duration::from_secs(1)
         };
-        let result = e.run_deferred(&mut state, &mut view, duration, Default::default());
+        let result = e.run_with_media(&mut state, &mut view, duration, Default::default());
         if stop == 2 {
             assert!(
                 matches!(
@@ -1920,14 +2008,13 @@ fn deferred_deadline_interrupt_and_real_fault_return_complete_state() {
             assert!(matches!(result, Outcome::Yield { .. }), "{result:?}");
             assert_eq!(state.regs.rax, 99);
         }
-        assert!(e.deferred_identity().is_none());
         assert_eq!(&state.fp.0[160..164], &0x55667788u32.to_le_bytes());
         e.finish_assignment();
     }
 }
 
 #[test]
-fn deferred_tls_observation_and_context_syscall_take_the_complete_path() {
+fn mailbox_observes_guest_tls_selector_and_base() {
     // Load the known DPL3 data descriptor into FS; movd xmm0,esi; arch_prctl.
     let mut memory = memory(&[
         0xb8, 0x2b, 0, 0, 0, 0x8e, 0xe0, 0x66, 0x0f, 0x6e, 0xc6, 0xb8, 158, 0, 0, 0, 0x0f, 0x05,
@@ -1942,7 +2029,7 @@ fn deferred_tls_observation_and_context_syscall_take_the_complete_path() {
     let mut e = Executor::new().unwrap();
     e.begin_assignment().unwrap();
     assert!(matches!(
-        e.run_deferred(
+        e.run_with_media(
             &mut state,
             &mut view,
             Duration::from_secs(1),
@@ -1950,10 +2037,6 @@ fn deferred_tls_observation_and_context_syscall_take_the_complete_path() {
         ),
         Outcome::Syscall { .. }
     ));
-    assert!(
-        e.deferred_identity().is_none(),
-        "arch_prctl must never observe deferred TLS"
-    );
     assert_eq!(state.fs_selector, 0x2b);
     assert_eq!(
         state.fs_base, 0,
@@ -2143,7 +2226,7 @@ fn complete_avx_task_bank_migrates_between_twenty_distinct_vcpus_and_owner_threa
 }
 
 #[test]
-fn deferred_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replacement() {
+fn mailbox_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replacement() {
     if super::super::features::profile().unwrap().structured & (1 << 5) == 0 {
         return;
     }
@@ -2162,7 +2245,7 @@ fn deferred_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replace
     state.regs.rdi = DATA;
     let run = |e: &mut Executor, state: &mut X86_64UserState, view: &mut View| {
         state.regs.rip = CODE;
-        let outcome = e.run_deferred(state, view, Duration::from_secs(10), Default::default());
+        let outcome = e.run_with_media(state, view, Duration::from_secs(10), Default::default());
         assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
     };
     run(&mut e, &mut state, &mut view);
@@ -2175,11 +2258,9 @@ fn deferred_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replace
     assert_eq!(e.machine.register_traffic.gets.get(), 0);
     assert_eq!(super::super::profile::test_calls("get_xsave"), get);
     assert_eq!(super::super::profile::test_calls("set_xsave"), set);
-    // This is an explicit replacement of the complete upper bank. Partial
-    // field edits at task boundaries must materialize first, as for legacy FP.
+    // Explicit replacement of the complete returned upper bank.
     state.avx = Some(trames_execution::X86_64AvxState([0xa5; 256]));
     run(&mut e, &mut state, &mut view);
-    e.materialize(&mut state).unwrap();
     e.finish_assignment();
     assert_eq!(
         u64::from_le_bytes(state.fp.0[160..168].try_into().unwrap()),
@@ -2190,4 +2271,42 @@ fn deferred_avx_syscalls_skip_fp_apis_and_observe_an_explicit_upper_bank_replace
         expected.0[lane * 8..lane * 8 + 8].copy_from_slice(&0xa5a5_a5a5_a5a5_a5a6u64.to_le_bytes());
     }
     assert_eq!(state.avx, Some(expected));
+}
+
+#[test]
+fn cancelled_address_space_switch_preserves_pending_mailbox_context() {
+    let mut machine = Machine::new().unwrap();
+    machine
+        .map_page(CODE, &[0x0f, 0x05], super::super::Permissions::RX)
+        .unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.fs_base = DATA;
+    state.fp.0[160..176].fill(0x11);
+    machine.restore_user(&state).unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
+    state = machine.checkpoint_user().unwrap();
+    state.fs_base = DATA + PAGE as u64;
+    state.fp.0[160..176].fill(0x22);
+    machine.restore_user(&state).unwrap();
+    let next = machine.new_address_space().unwrap();
+    let previous = machine.switch_address_space(next).unwrap();
+    machine.cancellation().cancel().unwrap();
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Canceled
+    ));
+    assert_eq!(machine.location().unwrap(), Some(Location::Restoring));
+    let actual = machine.capture(Location::Restoring).unwrap();
+    assert_eq!(
+        actual.fs_base, state.fs_base,
+        "CR3 does not change the pending TLS restore"
+    );
+    assert_eq!(
+        actual.fp, state.fp,
+        "capture must retain FP that has not reached hardware yet"
+    );
+    machine.retire_address_space(previous);
 }

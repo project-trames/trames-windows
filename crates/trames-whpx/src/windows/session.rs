@@ -151,5 +151,6 @@ fn standard_vdso_entries_clock_entropy_and_getcpu_use_real_guest_fast_paths() {
     assert!(stdout.contains("exports,12\n"));
     assert!(stdout.contains("runtime_slots,20\n"));
     assert!(stdout.contains("denied_syscalls_fast_returns,10000\n"));
+    assert!(stdout.contains("wall_denied_syscalls_fast_returns,50000\n"));
     assert!(stdout.contains("passed,1\n"));
 }

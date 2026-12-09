@@ -279,7 +279,7 @@ fn media_entry_rejects_unknown_functions_and_changed_marker() {
 }
 
 #[test]
-fn explicit_worker_state_contract_rejects_stale_clones_and_wrong_workers() {
+fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     // movd xmm0,esi; getpid
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
     let mut registry = Registry::default();
@@ -295,19 +295,9 @@ fn explicit_worker_state_contract_rejects_stale_clones_and_wrong_workers() {
         cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
         Outcome::Syscall { .. }
     ));
-    assert!(cpu.deferred.is_some());
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpu.architectural_state()))
-            .is_err()
-    );
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cpu.clone())).is_err());
     let mut other = Engine::default();
-    assert!(matches!(
-        cpu.run_scheduled_deferred(&mut other, &mut view, 0, false),
-        Outcome::Fault(Fault::Host(_))
-    ));
+    assert_eq!(cpu.clone().architectural_state(), cpu.architectural_state());
     cpu.set_syscall_result(77);
-    cpu.materialize_execution_state(&mut engine).unwrap();
     Cpu::finish_execution(&mut engine);
     let full = cpu.architectural_state();
     assert_eq!(full.regs.rax, 77);
@@ -322,11 +312,10 @@ fn explicit_worker_state_contract_rejects_stale_clones_and_wrong_workers() {
         cpu.run_parallel(&mut other, &mut view, 0),
         Outcome::Syscall { .. }
     ));
-    assert!(cpu.deferred.is_none());
 }
 
 #[test]
-fn ordinary_public_entry_materializes_a_preceding_worker_lease() {
+fn ordinary_public_entry_preserves_complete_worker_state() {
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
     let mut registry = Registry::default();
     registry.use_hardware();
@@ -346,7 +335,6 @@ fn ordinary_public_entry_materializes_a_preceding_worker_lease() {
         cpu.run_parallel(&mut engine, &mut view, 0),
         Outcome::Syscall { .. }
     ));
-    assert!(cpu.deferred.is_none());
     assert_eq!(
         &cpu.architectural_state().fp.0[160..164],
         &0x12344321u32.to_le_bytes()

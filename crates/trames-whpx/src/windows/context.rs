@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use trames_execution::X86_64FpState;
+use trames_execution::{X86_64AvxState, X86_64FpState};
 use trames_x86_64::checkpoint;
 
 /// Values observed on this stopped processor. No task or guest-byte ownership;
@@ -160,15 +160,6 @@ pub(super) fn install_descriptors(ram: &Ram) {
         ram.put(0x7000 + vector * 16, &gate);
     }
 }
-fn vector(bytes: &[u8]) -> WHV_REGISTER_VALUE {
-    WHV_REGISTER_VALUE {
-        Reg128: WHV_UINT128 {
-            Dword: std::array::from_fn(|i| {
-                u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
-            }),
-        },
-    }
-}
 fn vector_bytes(value: WHV_REGISTER_VALUE, output: &mut [u8]) {
     // SAFETY: WHvGetVirtualProcessorRegisters filled this 128-bit register.
     for (word, bytes) in unsafe { value.Reg128.Dword }
@@ -237,7 +228,13 @@ impl Machine {
                 Reg64: self.tables.root_address(),
             },
             WHV_REGISTER_VALUE {
-                Reg64: 0x620 | if features::profile()?.avx { 1 << 18 } else { 0 },
+                Reg64: 0x620
+                    | if features::profile()?.avx { 1 << 18 } else { 0 }
+                    | if features::profile()?.structured & 1 != 0 {
+                        1 << 16
+                    } else {
+                        0
+                    },
             },
             WHV_REGISTER_VALUE { Reg64: 0xd01 },
             WHV_REGISTER_VALUE {
@@ -263,6 +260,18 @@ impl Machine {
                 self.cpu.id,
             )?));
         }
+        let control = monitor::CONTEXT_ENABLED
+            | if self.xsave.is_some() {
+                monitor::CONTEXT_XSAVE
+            } else {
+                0
+            }
+            | if features::profile()?.structured & 1 != 0 {
+                monitor::CONTEXT_FSGSBASE
+            } else {
+                0
+            };
+        self.context_word(monitor::CONTEXT_CONTROL_OFFSET, control);
         Ok(())
     }
     #[cfg(test)]
@@ -303,51 +312,54 @@ impl Machine {
             }
             None
         };
-        let mut write_xsave = false;
-        let fs = segment(state.fs_selector, state.fs_base, 0xc0f3, u32::MAX);
-        let gs = segment(state.gs_selector, state.gs_base, 0xc0f3, u32::MAX);
-        // This is the existing LP64-only profile: FS/GS selector and base
-        // affect guest execution, while hidden limit/attributes do not (Intel
-        // SDM 3A, 3.4.4). WHP may normalize those hidden fields on execution;
-        // comparing their raw representation would force an unnecessary set.
         let fs_key = (state.fs_selector, state.fs_base);
         let gs_key = (state.gs_selector, state.gs_base);
-        let mut names = Vec::with_capacity(34);
-        let mut values = Vec::with_capacity(34);
+        let mut names = Vec::with_capacity(8);
+        let mut values = Vec::with_capacity(8);
+        // Retain unacknowledged restore commands if a cancellation stopped in
+        // the monitor. Each bit is cleared only after its architectural write.
+        let mut control = self
+            .cpu
+            .ram
+            .word(MAILBOX + monitor::CONTEXT_CONTROL_OFFSET as usize);
         {
             let loaded = self.loaded_context.borrow();
             if loaded
                 .as_ref()
                 .is_none_or(|old| old.fp != fp || old.avx != avx)
             {
-                if self.xsave.is_some() {
-                    write_xsave = true;
-                } else {
-                    names.extend(fp_names());
-                    values.extend((0..16).map(|i| vector(&fp.0[160 + i * 16..176 + i * 16])));
-                    values.extend((0..8).map(|i| vector(&fp.0[32 + i * 16..48 + i * 16])));
-                    values.push(vector(&fp.0[..16]));
-                    values.push(vector(&fp.0[16..32]));
-                }
+                self.put_context_fp(&fp, avx.as_ref());
+                control |= monitor::CONTEXT_RESTORE_FP;
             }
-            for (name, value, key, old) in [
+            if loaded
+                .as_ref()
+                .is_none_or(|old| old.fs != fs_key || old.gs != gs_key)
+            {
+                self.context_word(monitor::FS_BASE_OFFSET, state.fs_base);
+                self.context_word(monitor::GS_BASE_OFFSET, state.gs_base);
+                control |= monitor::CONTEXT_RESTORE_TLS;
+            }
+            // Selector changes are cold; the normal zero-selector TLS base
+            // update is entirely performed by the monitor.
+            for (name, key, old, offset) in [
                 (
                     WHvX64RegisterFs,
-                    fs,
                     fs_key,
-                    loaded.as_ref().map(|old| old.fs),
+                    loaded.as_ref().map(|old| old.fs.0),
+                    monitor::FS_SELECTOR_OFFSET,
                 ),
                 (
                     WHvX64RegisterGs,
-                    gs,
                     gs_key,
-                    loaded.as_ref().map(|old| old.gs),
+                    loaded.as_ref().map(|old| old.gs.0),
+                    monitor::GS_SELECTOR_OFFSET,
                 ),
             ] {
-                if old != Some(key) {
+                if old != Some(key.0) {
                     names.push(name);
-                    values.push(value);
+                    values.push(segment(key.0, key.1, 0xc0f3, u32::MAX));
                 }
+                self.context_word(offset, key.0.into());
             }
             if loaded
                 .as_ref()
@@ -359,6 +371,7 @@ impl Machine {
                 });
             }
         }
+        self.context_word(monitor::CONTEXT_CONTROL_OFFSET, control);
         self.put_user_mailbox(state);
         if !self.kernel_ready.get() {
             names.extend([
@@ -378,18 +391,8 @@ impl Machine {
         }
         names.push(WHvX64RegisterRip);
         values.push(WHV_REGISTER_VALUE { Reg64: RESUME });
-        if write_xsave {
-            // An error may have completed part of a native FP update. Withdraw
-            // every old observation before attempting the full bank restore.
-            self.loaded_context.borrow_mut().take();
-            self.xsave.as_ref().unwrap().borrow_mut().restore(
-                &self.partition,
-                self.cpu.id,
-                &fp,
-                avx.as_ref().unwrap(),
-            )?;
-        }
         self.set(&names, &values)?;
+        self.context_word(monitor::CONTEXT_SAVED_OFFSET, 1);
         self.loaded_context.replace(Some(LoadedContext {
             fp,
             avx,
@@ -421,33 +424,27 @@ impl Machine {
             self.cpu.ram.put(MAILBOX + at, &value.to_le_bytes());
         }
     }
-    /// Same stopped processor under the explicit worker deferred-state lease.
-    /// The caller owns the GPR result; FP/TLS remain live and are not overwritten.
-    pub(super) fn restore_live(&mut self, state: &X86_64UserState) -> Result<()> {
-        let _restore = super::profile::enter("restore");
-        let _live = super::profile::enter("restore_live");
-        self.mutable_checkpoint()?;
-        if !self.kernel_ready.get() || !checkpoint::restorable(state) {
-            return Err(Error(
-                "deferred restore requires the same complete kernel checkpoint".into(),
-            ));
-        }
-        self.settled()?;
-        self.put_user_mailbox(state);
-        self.set64(WHvX64RegisterRip, RESUME)?;
-        self.pending_io = None;
-        self.mailbox_exception = false;
-        Ok(())
+    fn context_word(&self, offset: u64, value: u64) {
+        self.cpu
+            .ram
+            .put(MAILBOX + offset as usize, &value.to_le_bytes());
     }
-    pub(super) fn capture_syscall_gpr(&self, state: &mut X86_64UserState) -> Result<()> {
-        let _measurement = super::profile::enter("checkpoint_mailbox");
-        if self.stop != Stop::Mailbox || self.mailbox_exception {
-            return Err(Error(
-                "deferred capture requires an authenticated syscall OUT".into(),
-            ));
+    fn put_context_fp(&self, fp: &X86_64FpState, avx: Option<&X86_64AvxState>) {
+        if let Some(avx) = avx {
+            self.cpu
+                .ram
+                .put(MAILBOX + monitor::XSAVE_OFFSET as usize, &avx.to_xsave(fp));
+        } else {
+            self.cpu
+                .ram
+                .put(MAILBOX + monitor::XSAVE_OFFSET as usize, &fp.0);
         }
+    }
+    fn checkpoint_mailbox(&self) -> Result<X86_64UserState> {
+        let _measurement = super::profile::enter("checkpoint_mailbox");
         self.settled()?;
-        // SAFETY: local initialized repr(C) bank, no reference into guest RAM.
+        let mut state = X86_64UserState::default();
+        // SAFETY: initialized repr(C) GPR bank; no borrowed guest RAM.
         let output = unsafe {
             std::slice::from_raw_parts_mut(
                 (&raw mut state.regs).cast(),
@@ -455,13 +452,56 @@ impl Machine {
             )
         };
         self.cpu.ram.copy(MAILBOX, output);
+        if self.xsave.is_some() {
+            let mut bytes = [0; X86_64AvxState::XSAVE_SIZE];
+            self.cpu
+                .ram
+                .copy(MAILBOX + monitor::XSAVE_OFFSET as usize, &mut bytes);
+            let (fp, avx) = X86_64AvxState::from_xsave(&bytes, 7)
+                .ok_or_else(|| Error("invalid monitor XSAVE components".into()))?;
+            state.fp = fp;
+            state.avx = Some(avx);
+        } else {
+            self.cpu
+                .ram
+                .copy(MAILBOX + monitor::XSAVE_OFFSET as usize, &mut state.fp.0);
+            state.fp.sanitize();
+        }
+        state.fs_base = self
+            .cpu
+            .ram
+            .word(MAILBOX + monitor::FS_BASE_OFFSET as usize);
+        state.gs_base = self
+            .cpu
+            .ram
+            .word(MAILBOX + monitor::GS_BASE_OFFSET as usize);
+        state.fs_selector =
+            self.cpu
+                .ram
+                .word(MAILBOX + monitor::FS_SELECTOR_OFFSET as usize) as u16;
+        state.gs_selector =
+            self.cpu
+                .ram
+                .word(MAILBOX + monitor::GS_SELECTOR_OFFSET as usize) as u16;
         state.cs = 0x33;
         state.ss = 0x2b;
-        state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
-        state.error_code = self.cpu.ram.word(MAILBOX + 0xa0);
-        state.fault_address = self.cpu.ram.word(MAILBOX + 0xb0);
         state.orig_rax = self.cpu.ram.word(MAILBOX + 0xc8);
-        Ok(())
+        if self.mailbox_exception {
+            state.trap = self.cpu.ram.word(MAILBOX + 0xb8);
+            state.error_code = self.cpu.ram.word(MAILBOX + 0xa0);
+        }
+        state.fault_address = self.cpu.ram.word(MAILBOX + 0xb0);
+        self.remember_context(&state);
+        Ok(state)
+    }
+    fn remember_context(&self, state: &X86_64UserState) {
+        self.loaded_context.replace(Some(LoadedContext {
+            fp: state.fp.clone(),
+            avx: state.avx.clone(),
+            fs: (state.fs_selector, state.fs_base),
+            gs: (state.gs_selector, state.gs_base),
+            cr2: state.fault_address,
+        }));
     }
 
     pub(super) fn settled(&self) -> Result<()> {
@@ -492,6 +532,15 @@ impl Machine {
             return Err(Error(
                 "checkpoint requires accepted syscall/exception OUT".into(),
             ));
+        }
+        if !live_user
+            && self
+                .cpu
+                .ram
+                .word(MAILBOX + monitor::CONTEXT_SAVED_OFFSET as usize)
+                == 1
+        {
+            return self.checkpoint_mailbox();
         }
         // A stopped-vCPU snapshot proves pending-event safety and captures
         // TLS/fault state. XSAVE profiles read their complete FP category while
@@ -603,13 +652,9 @@ impl Machine {
             state.regs = unsafe { std::mem::transmute::<[u64; 18], X86_64Registers>(words) };
             state.orig_rax = u64::MAX;
         }
-        self.loaded_context.replace(Some(LoadedContext {
-            fp: state.fp.clone(),
-            avx: state.avx.clone(),
-            fs: (state.fs_selector, state.fs_base),
-            gs: (state.gs_selector, state.gs_base),
-            cr2: state.fault_address,
-        }));
+        // A cold capture may observe live state while the mailbox is stale
+        // (CPL3 interruption or a shadow #PF). The next restore publishes it.
+        self.loaded_context.borrow_mut().take();
         Ok(state)
     }
 }

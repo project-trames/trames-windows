@@ -45,8 +45,9 @@ impl NativeRange {
         if start >= end {
             return Ok(());
         }
-        let mut slot = ((start - base) / PAGE as u64) as usize;
-        let until = (end - base).div_ceil(PAGE as u64) as usize;
+        let chunk = base & !(RANGE - 1);
+        let mut slot = ((start - chunk) / PAGE as u64) as usize;
+        let until = (end - chunk).div_ceil(PAGE as u64) as usize;
         while slot < until {
             if self.mapped[slot / 64] & (1 << (slot % 64)) == 0 {
                 slot += 1;
@@ -57,7 +58,7 @@ impl NativeRange {
                 slot += 1;
             }
             machine.map_range(
-                base + (first * PAGE) as u64,
+                chunk + (first * PAGE) as u64,
                 None,
                 ((slot - first) * PAGE) as u64,
             )?;
@@ -89,54 +90,8 @@ struct AddressSpace {
     publication: Option<trames_memory::HardwarePublication>,
     used: u64,
 }
-/// Only metadata for this task's explicit worker lease; no guest-memory pin.
-struct DeferredContext {
-    fp: trames_execution::X86_64FpState,
-    avx: Option<trames_execution::X86_64AvxState>,
-    fs: (u16, u64),
-    gs: (u16, u64),
-    cr2: u64,
-}
-impl DeferredContext {
-    fn new(state: &X86_64UserState) -> Self {
-        Self {
-            fp: state.fp.clone(),
-            avx: state.avx.clone(),
-            fs: (state.fs_selector, state.fs_base),
-            gs: (state.gs_selector, state.gs_base),
-            cr2: state.fault_address,
-        }
-    }
-    fn modified(&self, state: &X86_64UserState) -> bool {
-        self.fp != state.fp
-            || self.avx != state.avx
-            || self.fs != (state.fs_selector, state.fs_base)
-            || self.gs != (state.gs_selector, state.gs_base)
-            || self.cr2 != state.fault_address
-    }
-    fn observe(self, state: &mut X86_64UserState, observed: X86_64UserState) {
-        // Preserve explicit host edits; fill only the unchanged deferred fields.
-        // Integer syscall results/PC and logical fault metadata belong to Runtime.
-        if state.fp == self.fp {
-            state.fp = observed.fp;
-        }
-        if state.avx == self.avx {
-            state.avx = observed.avx;
-        }
-        if (state.fs_selector, state.fs_base) == self.fs {
-            state.fs_selector = observed.fs_selector;
-            state.fs_base = observed.fs_base;
-        }
-        if (state.gs_selector, state.gs_base) == self.gs {
-            state.gs_selector = observed.gs_selector;
-            state.gs_base = observed.gs_base;
-        }
-    }
-}
 pub(crate) struct Executor {
     machine: Machine,
-    identity: u64,
-    deferred: Option<DeferredContext>,
     vm: Arc<Vm>,
     timer: Timer,
     interrupt: Arc<Interrupt>,
@@ -156,6 +111,8 @@ pub(crate) struct Executor {
     write_frame_queries: usize,
     #[cfg(test)]
     mapping_inspections: usize,
+    #[cfg(test)]
+    range_inspections: usize,
     version: Option<(u64, u64)>,
     publication: Option<trames_memory::HardwarePublication>,
     wait: Option<Arc<HardwareWait>>,
@@ -170,24 +127,12 @@ impl Executor {
     }
 
     pub fn new() -> Result<Self> {
-        // Allocation identity, once per worker engine. No per-entry atomics or
-        // task-address ownership guesses; a deferred task cannot change engines.
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let identity = NEXT
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |next| next.checked_add(1),
-            )
-            .expect("WHPX engine identity exhausted");
         let machine = Machine::new()?;
         let vm = machine.partition.clone();
         let timer = Timer::new(machine.cancellation())?;
         let interrupt = Interrupt::new(machine.cancellation());
         Ok(Self {
             machine,
-            identity,
-            deferred: None,
             vm,
             timer,
             interrupt,
@@ -207,6 +152,8 @@ impl Executor {
             write_frame_queries: 0,
             #[cfg(test)]
             mapping_inspections: 0,
+            #[cfg(test)]
+            range_inspections: 0,
             version: None,
             publication: None,
             wait: None,
@@ -216,40 +163,15 @@ impl Executor {
         })
     }
     pub fn begin_assignment(&mut self) -> Result<()> {
-        if self.assignment || self.deferred.is_some() {
+        if self.assignment {
             return Err(Error("nested amd64 worker assignment".into()));
         }
         self.assignment = true;
         Ok(())
     }
-    pub(super) fn deferred_identity(&self) -> Option<u64> {
-        self.deferred.as_ref().map(|_| self.identity)
-    }
-    pub(super) fn require_deferred_owner(&self, identity: Option<u64>) -> Result<()> {
-        if identity != self.deferred_identity() {
-            return Err(Error(
-                "deferred CPU state belongs to a different task/worker".into(),
-            ));
-        }
-        Ok(())
-    }
-    pub(super) fn materialize(&mut self, state: &mut X86_64UserState) -> Result<()> {
-        if let Some(baseline) = self.deferred.take() {
-            let _measurement = super::profile::enter("materialize");
-            match self.machine.capture(Location::Restoring) {
-                Ok(observed) => baseline.observe(state, observed),
-                Err(error) => {
-                    self.deferred = Some(baseline);
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
-    }
     fn capture_complete(&mut self, location: Location) -> Result<X86_64UserState> {
         let _measurement = super::profile::enter("full_handoff");
         let state = self.machine.capture(location)?;
-        self.deferred = None;
         Ok(state)
     }
     pub fn finish_assignment(&mut self) {
@@ -348,12 +270,13 @@ impl Executor {
             // Unchanged cached roots keep their canonical bindings and version.
             while self.spaces.len() + 1 > CACHED_SPACES
                 || self.pages.len()
-                    + self.ranges.len() * (RANGE as usize / PAGE)
+                    + self.ranges.values().map(NativeRange::pages).sum::<usize>()
                     + self
                         .spaces
                         .values()
                         .map(|space| {
-                            space.pages.len() + space.ranges.len() * (RANGE as usize / PAGE)
+                            space.pages.len()
+                                + space.ranges.values().map(NativeRange::pages).sum::<usize>()
                         })
                         .sum::<usize>()
                     > CACHED_PAGES
@@ -367,42 +290,66 @@ impl Executor {
                 self.machine.retire_address_space(old.root);
             }
         }
-        // Exact Runtime intervals preserve unrelated bulk bindings. COW,
-        // expired journals and disabled native accounting retain the complete
-        // fallback; only this range's remaining bits may be withdrawn.
-        if self.version.map(|v| v.0) != Some(version.0) || !memory.hardware_ranges_enabled() {
+        let mapping_changed = self.version.map(|v| v.0) != Some(version.0);
+        let ranges_enabled = memory.hardware_ranges_enabled();
+        // Consume Runtime's interval journal once for both bulk and sparse
+        // bindings. Only an expired journal/COW replacement requires examining
+        // all cached chunk stamps; ordinary mmap edits visit their intersections.
+        let changes = if mapping_changed {
+            let _measurement = super::profile::enter("sync_journal");
+            self.version
+                .and_then(|v| memory.hardware_mapping_ranges(v.0))
+        } else {
+            None
+        };
+        if mapping_changed && changes.is_none() && self.version.is_some() {
+            let _measurement = super::profile::enter("sync_journal_overflow");
+        }
+        if mapping_changed || !ranges_enabled {
             let _measurement = super::profile::enter("sync_range_retire");
-            for (&base, range) in &mut self.ranges {
-                let current = memory.hardware_mapping_chunk_version(base);
-                let live = range.owner.upgrade().is_some_and(|owner| owner.is_live());
-                if memory.hardware_ranges_enabled() && live && range.version == current {
-                    continue;
-                }
-                let changes = (memory.hardware_ranges_enabled() && live)
-                    .then(|| {
-                        self.version
-                            .and_then(|v| memory.hardware_mapping_ranges(v.0))
-                    })
-                    .flatten();
-                let mut precise = false;
-                if let Some(changes) = changes {
-                    for changed in changes {
-                        if changed.start < base + RANGE && changed.end > base {
-                            range
-                                .withdraw(&mut self.machine, base, changed.start, changed.end)
-                                .map_err(Self::host)?;
-                            precise = true;
+            let mut retired = std::mem::take(&mut self.chunks_scratch);
+            retired.clear();
+            if let Some(changes) = changes.clone().filter(|_| ranges_enabled) {
+                for changed in changes {
+                    let first = changed.start & !(RANGE - 1);
+                    for (&base, range) in self.ranges.range_mut(first..changed.end) {
+                        #[cfg(test)]
+                        {
+                            self.range_inspections += 1;
+                        }
+                        range
+                            .withdraw(&mut self.machine, base, changed.start, changed.end)
+                            .map_err(Self::host)?;
+                        range.version = memory.hardware_mapping_chunk_version(base);
+                        if range.pages() == 0 {
+                            retired.push(base);
                         }
                     }
                 }
-                if !precise {
+            } else {
+                for (&base, range) in &mut self.ranges {
+                    #[cfg(test)]
+                    {
+                        self.range_inspections += 1;
+                    }
+                    let current = memory.hardware_mapping_chunk_version(base);
+                    let live = range.owner.upgrade().is_some_and(|owner| owner.is_live());
+                    if ranges_enabled && live && range.version == current {
+                        continue;
+                    }
+                    // Full fallback still removes only this range's remaining
+                    // leaves: sparse pages may already own holes in the chunk.
                     range
                         .withdraw(&mut self.machine, base, base, base + RANGE)
                         .map_err(Self::host)?;
+                    retired.push(base);
                 }
-                range.version = current;
             }
-            self.ranges.retain(|_, range| range.pages() != 0);
+            for &base in &retired {
+                self.ranges.remove(&base);
+            }
+            retired.clear();
+            self.chunks_scratch = retired;
         }
         let publication_changed = self
             .publication
@@ -415,16 +362,20 @@ impl Executor {
             // memberships. Ordinary canonical RAM has one VM-private dirty bit.
             refresh_writes.extend(self.writes.bindings.keys().copied());
         }
-        if self.version.map(|v| v.0) != Some(version.0) {
+        if mapping_changed {
             let _measurement = super::profile::enter("sync_page_scan");
+            let _detail = super::profile::enter(if changes.is_some() {
+                "sync_incremental_scan"
+            } else {
+                "sync_fallback_scan"
+            });
+            let pages_before = self.pages.len();
+            let selection = super::profile::enter("sync_page_select");
             let mut addresses = std::mem::take(&mut self.selected_scratch);
             let mut chunks = std::mem::take(&mut self.chunks_scratch);
             addresses.clear();
             chunks.clear();
-            if let Some(ranges) = self
-                .version
-                .and_then(|v| memory.hardware_mapping_ranges(v.0))
-            {
+            if let Some(ranges) = changes {
                 for range in ranges {
                     addresses.extend(self.pages.range(range.start..range.end).map(|(&va, _)| va));
                     let first = range.start / RANGE;
@@ -441,10 +392,15 @@ impl Executor {
                     addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
                 }
             }
+            super::profile::count("sync_pages_selected", addresses.len());
             addresses.sort_unstable();
             addresses.dedup();
             chunks.sort_unstable();
             chunks.dedup();
+            super::profile::count("sync_pages_examined", addresses.len());
+            super::profile::count("sync_chunks_examined", chunks.len());
+            drop(selection);
+            let _validation = super::profile::enter("sync_page_validate");
             for &va in &addresses {
                 #[cfg(test)]
                 {
@@ -508,6 +464,7 @@ impl Executor {
                     chunk.version = memory.hardware_mapping_chunk_version(key * RANGE);
                 }
             }
+            super::profile::count("sync_pages_removed", pages_before - self.pages.len());
             addresses.clear();
             chunks.clear();
             self.selected_scratch = addresses;
@@ -566,14 +523,11 @@ impl Executor {
         let mut path = super::profile::enter("pf_slow");
         let vm = &self.vm;
         if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
-            // Admit the untouched extent before a page check materializes its
-            // sparse first page. Runtime refuses nonuniform/bounded/COW cases.
-            // Keep 4KiB PTEs and exact page byte gates after native GPA admission.
-            unsafe { memory.export_hardware_range(va, || vm.range()) }
-                .map_err(|error| Self::memory(pc, error))?;
-            // export_range may return an older extent after a fork. The
-            // separate Runtime proof also checks COW and uniform private RW.
-            if let Some(range) = memory.hardware_block_range(va) {
+            // The original Runtime proof admits a complete private RW 2 MiB
+            // block, including its current COW epoch, without another lookup.
+            if let Some(range) = unsafe { memory.export_hardware_range(va, || vm.range()) }
+                .map_err(|error| Self::memory(pc, error))?
+            {
                 if let Some(path) = &mut path {
                     path.classify("pf_range_2m");
                 }
@@ -607,12 +561,14 @@ impl Executor {
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
         let created = std::cell::Cell::new(false);
+        let zero = std::cell::Cell::new(false);
         let (owner, info) = unsafe {
             memory.export_hardware_page_with_mapping(
                 va,
                 access,
                 |bytes| {
                     created.set(true);
+                    zero.set(bytes.is_none());
                     if memory.hardware_ranges_enabled() {
                         vm.dense_page(bytes)
                     } else {
@@ -626,6 +582,24 @@ impl Executor {
             )
         }
         .map_err(|error| Self::memory(pc, error))?;
+        super::profile::count(
+            if !created.get() {
+                "pf_retained"
+            } else if zero.get() {
+                "pf_new_zero"
+            } else {
+                "pf_new_copy"
+            },
+            1,
+        );
+        super::profile::count(
+            match access {
+                Access::Read => "pf_read",
+                Access::Write => "pf_write",
+                Access::Execute => "pf_execute",
+            },
+            1,
+        );
         if !created.get() {
             if let Some(path) = &mut path {
                 path.classify("pf_fast");
@@ -690,8 +664,9 @@ impl Executor {
         for address in addresses {
             if self
                 .ranges
-                .get(&(address & !(RANGE - 1)))
-                .is_some_and(|range| range.contains(address))
+                .range(..=address)
+                .next_back()
+                .is_some_and(|(&base, range)| address - base < RANGE && range.contains(address))
             {
                 if readonly {
                     break;
@@ -872,34 +847,6 @@ impl Executor {
         quantum: Duration,
         media: trames_x86_64::native::MediaCalls,
     ) -> Outcome {
-        self.run_with_media_mode(state, memory, quantum, media, false)
-    }
-    pub(super) fn run_deferred(
-        &mut self,
-        state: &mut X86_64UserState,
-        memory: &mut View,
-        quantum: Duration,
-        media: trames_x86_64::native::MediaCalls,
-    ) -> Outcome {
-        self.run_with_media_mode(state, memory, quantum, media, true)
-    }
-    fn run_with_media_mode(
-        &mut self,
-        state: &mut X86_64UserState,
-        memory: &mut View,
-        quantum: Duration,
-        media: trames_x86_64::native::MediaCalls,
-        allow_deferred: bool,
-    ) -> Outcome {
-        if self
-            .deferred
-            .as_ref()
-            .is_some_and(|old| !allow_deferred || old.modified(state))
-        {
-            if let Err(error) = self.materialize(state) {
-                return Outcome::Fault(Self::host(error));
-            }
-        }
         self.wait = None;
         let logical_fault = (
             state.trap,
@@ -944,11 +891,7 @@ impl Executor {
                     }));
                 }
             }
-            if self.deferred.is_some() {
-                self.machine.restore_live(state).map_err(Self::host)?;
-            } else {
-                self.machine.restore(state).map_err(Self::host)?;
-            }
+            self.machine.restore(state).map_err(Self::host)?;
             self.synchronize(memory)?;
             // Match ARM: fresh user time starts after cold transport setup.
             // A retained short-syscall budget still includes all host work;
@@ -1042,26 +985,13 @@ impl Executor {
                 };
                 let mailbox = match mailbox_event {
                     Event::Doorbell(value) => {
-                        if value == 1
-                            && allow_deferred
-                            && self.assignment
-                            && deferred_syscall(self.machine.cpu.ram.word(super::MAILBOX + 0xc8))
-                        {
-                            self.machine
-                                .capture_syscall_gpr(state)
-                                .map_err(Self::host)?;
-                            if self.deferred.is_none() {
-                                self.deferred = Some(DeferredContext::new(state));
-                            }
-                        } else {
-                            *state = self
-                                .capture_complete(if value == 1 {
-                                    Location::Restoring
-                                } else {
-                                    Location::Exception
-                                })
-                                .map_err(Self::host)?;
-                        }
+                        *state = self
+                            .capture_complete(if value == 1 {
+                                Location::Restoring
+                            } else {
+                                Location::Exception
+                            })
+                            .map_err(Self::host)?;
                         Some(value)
                     }
                     Event::Exception { .. } => unreachable!("normalized exception"),
@@ -1211,16 +1141,6 @@ impl Executor {
         } else {
             result
         };
-        // Every public handoff is complete except the explicitly permitted
-        // ordinary syscall in this same bounded assignment. Errors/deadlines/
-        // pre-entry cancellation also materialize the previous live bank.
-        if self.deferred.is_some()
-            && (!matches!(&result, Ok(Outcome::Syscall { .. })) || self.wait.is_some())
-        {
-            if let Err(error) = self.materialize(state) {
-                return Outcome::Fault(Self::host(error));
-            }
-        }
         match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -1250,12 +1170,3 @@ fn access_from_error(error: u64) -> Access {
 
 #[cfg(test)]
 mod tests;
-
-/// Explicit raw amd64 GPR-only entries. Context, clone/exec, signal return,
-/// ptrace and unknown calls take the complete path before Runtime dispatch.
-fn deferred_syscall(number: u64) -> bool {
-    matches!(number, 0..=3 | 5..=14 | 16..=28 | 32..=35 | 39..=55
-        | 61..=99 | 102..=122 | 186 | 187 | 202..=204 | 217 | 218
-        | 221 | 228 | 229 | 233 | 254 | 270 | 271 | 280 | 281 | 285
-        | 288 | 290..=294 | 302 | 318 | 332 | 439)
-}

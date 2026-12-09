@@ -81,6 +81,8 @@ impl Range {
         (wait, generation.wrapping_add(page.generation))
     }
     fn resident(&self, offset: usize, pages: &mut [u8]) -> std::result::Result<(), MemoryError> {
+        let _measurement = super::profile::enter("query_range_residency");
+        super::profile::count("query_range_residency_pages", pages.len());
         if !offset.is_multiple_of(PAGE) || offset > LENGTH || pages.len() > (LENGTH - offset) / PAGE
         {
             return Err(MemoryError::InvalidRange);
