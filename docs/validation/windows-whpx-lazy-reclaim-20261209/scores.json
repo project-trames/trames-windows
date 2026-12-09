@@ -1,0 +1,123 @@
+{
+  "verified_on": "2026-12-09",
+  "verification": "Official public score pages read via native Firefox accessibility (CUA); HTTP/web retrieval returned 403. Only the task-owned new tab was used and closed.",
+  "guest": {
+    "url": "https://browser.geekbench.com/v6/cpu/19575759",
+    "single": 1291,
+    "multi": 2978,
+    "build": "Geekbench 6.7.1 for Linux AVX2",
+    "logical_cpus": 20,
+    "seconds": 687.027
+  },
+  "host": {
+    "url": "https://browser.geekbench.com/v6/cpu/19572622",
+    "single": 1907,
+    "multi": 11883,
+    "build": "Geekbench 6.7.1 for Windows AVX2",
+    "physical_cores": 12,
+    "logical_cpus": 20,
+    "seconds": 305.456
+  },
+  "guest_percent_of_host": {
+    "single": 67.7,
+    "multi": 25.06
+  },
+  "workloads": {
+    "File Compression": {
+      "guest_single": 617,
+      "guest_multi": 1081,
+      "host_single": 1859,
+      "host_multi": 5652
+    },
+    "Navigation": {
+      "guest_single": 811,
+      "guest_multi": 1911,
+      "host_single": 1944,
+      "host_multi": 13310
+    },
+    "HTML5 Browser": {
+      "guest_single": 1727,
+      "guest_multi": 5605,
+      "host_single": 1880,
+      "host_multi": 11574
+    },
+    "PDF Renderer": {
+      "guest_single": 682,
+      "guest_multi": 492,
+      "host_single": 2106,
+      "host_multi": 13929
+    },
+    "Photo Library": {
+      "guest_single": 1118,
+      "guest_multi": 1396,
+      "host_single": 1865,
+      "host_multi": 16167
+    },
+    "Clang": {
+      "guest_single": 2166,
+      "guest_multi": 16680,
+      "host_single": 1764,
+      "host_multi": 24491
+    },
+    "Text Processing": {
+      "guest_single": 1187,
+      "guest_multi": 937,
+      "host_single": 2176,
+      "host_multi": 2811
+    },
+    "Asset Compression": {
+      "guest_single": 2136,
+      "guest_multi": 15514,
+      "host_single": 1884,
+      "host_multi": 24251
+    },
+    "Object Detection": {
+      "guest_single": 807,
+      "guest_multi": 649,
+      "host_single": 1709,
+      "host_multi": 6492
+    },
+    "Background Blur": {
+      "guest_single": 2683,
+      "guest_multi": 5913,
+      "host_single": 2248,
+      "host_multi": 12762
+    },
+    "Horizon Detection": {
+      "guest_single": 2453,
+      "guest_multi": 6681,
+      "host_single": 2389,
+      "host_multi": 15654
+    },
+    "Object Remover": {
+      "guest_single": 1663,
+      "guest_multi": 8518,
+      "host_single": 1722,
+      "host_multi": 13477
+    },
+    "HDR": {
+      "guest_single": 1372,
+      "guest_multi": 2016,
+      "host_single": 1909,
+      "host_multi": 11884
+    },
+    "Photo Filter": {
+      "guest_single": 507,
+      "guest_multi": 986,
+      "host_single": 1739,
+      "host_multi": 8112
+    },
+    "Ray Tracer": {
+      "guest_single": 2080,
+      "guest_multi": 20922,
+      "host_single": 1700,
+      "host_multi": 30697
+    },
+    "Structure from Motion": {
+      "guest_single": 2224,
+      "guest_multi": 7200,
+      "host_single": 1780,
+      "host_multi": 13316
+    }
+  }
+}

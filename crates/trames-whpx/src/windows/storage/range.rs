@@ -42,16 +42,6 @@ impl Range {
             "WHvMapGpaRange(anonymous extent)",
         )
     }
-    pub(super) fn retire_page(&self, offset: usize) -> bool {
-        debug_assert!(offset.is_multiple_of(PAGE) && offset < LENGTH);
-        let _measurement = super::super::profile::enter("unmap_retire");
-        let status = unsafe {
-            self.partition
-                .api
-                .unmap(self.partition.handle, self.gpa + offset as u64, PAGE as u64)
-        };
-        status >= 0
-    }
     fn unmap(&self, offset: usize, len: usize) {
         let _measurement = super::profile::enter("unmap_borrow");
         assert!(

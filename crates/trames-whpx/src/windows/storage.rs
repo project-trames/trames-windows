@@ -771,15 +771,18 @@ mod tests {
         drop(anchor);
         assert_eq!(
             test_calls("unmap"),
-            unmaps + 1,
-            "empty arena revokes its one 2 MiB registration"
+            unmaps,
+            "idle arena stays registered within the lazy cache bound"
         );
         assert_eq!(vm.slot_count(), live_before);
+        assert!(vm.known_page(gpa));
+        drop(allocator);
+        assert_eq!(test_calls("unmap"), unmaps + 1);
         assert!(!vm.known_page(gpa));
     }
 
     #[test]
-    fn warm_limit_preserves_the_original_coalesced_cold_batch() {
+    fn lazy_pressure_decommits_free_runs_with_no_gpa_withdrawal_and_keeps_exact_charge() {
         use crate::windows::profile::test_calls;
         let vm = Partition::shared().unwrap();
         let pending = std::mem::take(&mut vm.storage.addresses.lock().unwrap().retired);
@@ -800,12 +803,28 @@ mod tests {
                 page.pointer().write_bytes(0xcc, PAGE);
             }
         }
+        let pointers: Vec<_> = pages.iter().map(|p| p.pointer).collect();
         let unmaps = test_calls("unmap");
         drop(pages);
         assert_eq!(
             test_calls("unmap"),
-            unmaps + 1,
-            "64 adjacent over-budget slots retain one native withdrawal"
+            unmaps,
+            "pressure retains source-VA registration"
+        );
+        use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION};
+        let mut committed = 0;
+        for pointer in pointers {
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            assert_ne!(
+                unsafe { VirtualQuery(pointer as _, &mut info, std::mem::size_of_val(&info)) },
+                0
+            );
+            assert!(info.State == MEM_COMMIT || info.State == MEM_RESERVE);
+            committed += usize::from(info.State == MEM_COMMIT);
+        }
+        assert_eq!(
+            committed, 2,
+            "cached host commit obeys the exact two-page bound"
         );
         assert!(vm.storage.addresses.lock().unwrap().retired.is_empty());
         assert_eq!(vm.slot_count(), before + 1);
@@ -813,8 +832,8 @@ mod tests {
         let replacements: Vec<_> = (0..66).map(|_| allocate()).collect();
         assert_eq!(
             test_calls("map"),
-            maps + 64,
-            "two warm slots remain mapped; 64 cold slots are mapped only after recommit"
+            maps,
+            "warm reuse and cold recommit both retain their GPA registration"
         );
         for page in &replacements {
             assert_eq!(unsafe { page.pointer().cast::<u64>().read() }, 0);
@@ -865,5 +884,147 @@ mod tests {
             drop(replacement);
             drop(anchor);
         }
+    }
+    #[test]
+    fn lazy_idle_arenas_reuse_whole_working_sets_and_evict_whole_ranges_at_pressure() {
+        use crate::windows::profile::test_calls;
+        let vm = Partition::shared().unwrap();
+        let allocator = dense::Allocator::with_warm_limit(512);
+        let allocate = || {
+            Storage::new(
+                &vm,
+                Backing::Private(allocator.allocate_reserved(&vm).unwrap()),
+            )
+            .unwrap()
+        };
+        let live = vm.slot_count();
+        let maps = test_calls("map");
+        let unmaps = test_calls("unmap");
+        let decommits = test_calls("lazy_decommit");
+        let mut addresses = BTreeSet::new();
+        for cycle in 0..3 {
+            let pages: Vec<_> = (0..512).map(|_| allocate()).collect();
+            let current: BTreeSet<_> = pages.iter().map(|p| p.gpa).collect();
+            if cycle == 0 {
+                addresses = current;
+            } else {
+                assert_eq!(current, addresses);
+            }
+            assert_eq!(vm.slot_count(), live + 512);
+            for p in &pages {
+                assert_eq!(unsafe { p.pointer().cast::<u64>().read() }, 0);
+                unsafe {
+                    p.pointer().write_bytes(0xa5, PAGE);
+                }
+            }
+            drop(pages);
+            assert_eq!(vm.slot_count(), live);
+            assert_eq!(test_calls("map"), maps + 1);
+            assert_eq!(test_calls("unmap"), unmaps);
+            assert_eq!(test_calls("lazy_decommit"), decommits);
+        }
+        let pages: Vec<_> = (0..513).map(|_| allocate()).collect();
+        let extra = pages[512].gpa;
+        drop(pages);
+        assert_eq!(test_calls("map"), maps + 2);
+        assert_eq!(
+            test_calls("unmap"),
+            unmaps + 1,
+            "pressure prefers the complete 512-page idle arena"
+        );
+        assert_eq!(test_calls("lazy_decommit"), decommits);
+        assert!(addresses.iter().all(|gpa| !vm.known_page(*gpa)));
+        assert!(vm.known_page(extra));
+        assert_eq!(vm.slot_count(), live);
+        drop(allocator);
+        assert_eq!(test_calls("unmap"), unmaps + 2);
+        assert!(!vm.known_page(extra));
+    }
+
+    #[test]
+    fn lazy_pressure_recommit_is_zero_and_coherent_on_twenty_native_vcpus() {
+        use crate::windows::{profile::test_calls, Exit, Machine, Permissions};
+        use trames_execution::X86_64UserState;
+        use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION};
+        const CODE: u64 = 0x400000;
+        const DATA: u64 = 0x1_0000_0000;
+        let vm = Partition::shared().unwrap();
+        let allocator = dense::Allocator::with_warm_limit(0);
+        let allocate = || {
+            Storage::new(
+                &vm,
+                Backing::Private(allocator.allocate_reserved(&vm).unwrap()),
+            )
+            .unwrap()
+        };
+        let anchor = allocate();
+        let mut code = vec![0x90; 64];
+        code[..10].copy_from_slice(&[0x48, 0x8b, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        code[32..39].copy_from_slice(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+        let mut machines: Vec<_> = (0..20)
+            .map(|_| {
+                let mut machine = Machine::new().unwrap();
+                machine.map_page(CODE, &code, Permissions::RX).unwrap();
+                machine
+            })
+            .collect();
+        assert_eq!(
+            machines
+                .iter()
+                .map(|m| m.cpu.id)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            20
+        );
+        let execute = |machine: &mut Machine, offset| {
+            let mut state = X86_64UserState::for_exec(CODE + offset, 0x701000);
+            state.regs.rdi = DATA;
+            machine.restore_user(&state).unwrap();
+            assert!(matches!(machine.run().unwrap(), Exit::Syscall));
+            machine.checkpoint_user().unwrap().regs.rbx
+        };
+        let mut gpa = None;
+        for cycle in 0..10u64 {
+            let owner = allocate();
+            assert_eq!(*gpa.get_or_insert(owner.gpa), owner.gpa);
+            for machine in &mut machines {
+                machine.map(DATA, Some((owner.gpa, false, false))).unwrap();
+                assert_eq!(
+                    execute(machine, 0),
+                    0,
+                    "fresh recommit on every cached vCPU"
+                );
+            }
+            // Every vCPU is stopped; no byte reference or active guest actor.
+            unsafe {
+                owner.pointer().cast::<u64>().write(713 + cycle);
+            }
+            for machine in &mut machines {
+                assert_eq!(execute(machine, 0), 713 + cycle);
+            }
+            for machine in &mut machines {
+                machine.map(DATA, None).unwrap();
+                execute(machine, 32);
+                machine.after_flush(); // real monitor ACK before releasing owner
+            }
+            let pointer = owner.pointer;
+            let unmaps = test_calls("unmap");
+            let maps = test_calls("map");
+            drop(owner);
+            assert_eq!(test_calls("unmap"), unmaps);
+            assert_eq!(test_calls("map"), maps);
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            assert_ne!(
+                unsafe { VirtualQuery(pointer as _, &mut info, std::mem::size_of_val(&info)) },
+                0
+            );
+            assert_eq!(
+                info.State, MEM_RESERVE,
+                "zero-cache pressure releases real host commit"
+            );
+        }
+        drop(anchor);
+        drop(allocator);
+        eprintln!("WHPX_LAZY_RECOMMIT vcpus=20 cycles=10 all_zero_and_updated_reads=passed");
     }
 }

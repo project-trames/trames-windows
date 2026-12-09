@@ -65,6 +65,8 @@ const OPERATIONS: &[&str] = &[
     "warm_page_reuse",
     "warm_page_release",
     "cold_page_release",
+    "lazy_trim",
+    "lazy_decommit",
     "other",
 ];
 #[cfg(test)]
