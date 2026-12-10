@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! One hardware owner per Runtime mm. Stage 1 keeps joined mapping custody.
-use super::{Page, Partition, deadline::Interrupt, writes::Writes};
+//! One hardware owner and architectural TLB acknowledgement domain per mm.
+use super::{deadline::Interrupt, writes::Writes, Page, Partition};
 use crate::{Error, Result};
 use parking_lot::{Condvar, Mutex, RwLock};
 use std::sync::{
-    Arc, Weak,
     atomic::{
         AtomicBool, AtomicU64,
         Ordering::{Acquire, Relaxed, Release},
     },
+    Arc, Weak,
 };
 use trames_execution::GuestAbi;
 use trames_memory::{
-    HardwareWriteFrame, Memory, MemoryError,
     parallel::{Registry, View},
+    HardwareWriteFrame, Memory, MemoryError,
 };
 use trames_x86_64::shared_paging::SharedTables;
 
@@ -28,6 +28,7 @@ pub(super) struct SharedSpace {
     pub(super) writes: RwLock<Writes>,
     has_writes: AtomicBool,
     ranges_enabled: AtomicBool,
+    poisoned: AtomicBool,
     // Leases are registered on mm switches only, not per fault or instruction.
     // Existing Requests' single-byte RUNNING/TLB handshake orders cancellation
     // against native entry; stopped leases keep their pending TLB bit latched.
@@ -39,8 +40,80 @@ pub(super) struct SharedSpace {
 impl trames_memory::ExecutionState for SharedSpace {
     fn invalidate_instructions(&self) { /* amd64 coherent instruction fetch */
     }
+    fn concurrent_mappings(&self) -> bool {
+        true
+    }
+    fn invalidate_mappings(
+        &self,
+        range: std::ops::Range<u64>,
+    ) -> std::result::Result<u64, MemoryError> {
+        let _measurement = super::profile::enter("mapping_withdraw");
+        let removed = self
+            .tables
+            .invalidate_range(range.clone(), || self.partition.control_page());
+        match removed {
+            Ok(0) => {
+                super::profile::count("mapping_no_present", 1);
+                Ok(0)
+            }
+            Ok(count) => {
+                super::profile::count("mapping_present_removed", count);
+                if self.has_writes.load(Relaxed) {
+                    let mut writes = self.writes.write();
+                    let addresses: Vec<_> = writes
+                        .bindings
+                        .keys()
+                        .copied()
+                        .filter(|address| range.contains(address))
+                        .collect();
+                    for address in addresses {
+                        writes.replace(address, None);
+                    }
+                    self.has_writes.store(!writes.bindings.is_empty(), Relaxed);
+                }
+                Ok(self.tables.tlb_generation())
+            }
+            Err(_) => {
+                self.poison();
+                Err(MemoryError::BackingIo(5))
+            }
+        }
+    }
+    fn complete_mapping_edit(&self, generation: u64) -> std::result::Result<(), MemoryError> {
+        if generation == 0 {
+            return Ok(());
+        }
+        let _measurement = super::profile::enter("tlb_shootdown");
+        let result = (|| -> Result<()> {
+            let peers = self.request_peers(usize::MAX, generation)?;
+            self.wait_peers(&peers, generation, || Ok(()))?;
+            // Every possible native reader has flushed or is stopped behind a
+            // latched mandatory flush. Software Frame owners retire separately.
+            unsafe {
+                self.tables.reclaim_up_to(generation);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.poison();
+        }
+        result.map_err(|_| MemoryError::BackingIo(5))
+    }
 }
 impl SharedSpace {
+    fn poison(&self) {
+        self.poisoned.store(true, Release);
+        // Latch reentry barriers even if a host cancellation failed. Existing
+        // timers still stop admitted runs; no quarantined table owner is freed.
+        let _ = self.request_peers(usize::MAX, u64::MAX);
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.poisoned.load(Acquire) {
+            Err(Error("failed concurrent WHPX mapping edit".into()))
+        } else {
+            Ok(())
+        }
+    }
     pub fn prepare(
         memory: &mut Memory,
         registry: &mut Registry,
@@ -61,6 +134,7 @@ impl SharedSpace {
                 writes: RwLock::new(Writes::default()),
                 has_writes: AtomicBool::new(false),
                 ranges_enabled: AtomicBool::new(false),
+                poisoned: AtomicBool::new(false),
                 cpus: RwLock::new(std::array::from_fn(|_| Weak::new())),
                 acknowledgements: std::array::from_fn(|_| AtomicU64::new(0)),
                 wait: Mutex::new(()),
@@ -87,6 +161,7 @@ impl SharedSpace {
             && self.publication[1].load(Relaxed) == publication.1
     }
     pub fn ensure_prepared(&self, memory: &View) -> Result<()> {
+        self.check()?;
         if self.current(memory) {
             return Ok(());
         }
@@ -104,7 +179,8 @@ impl SharedSpace {
             })
             .flatten();
         if self.ranges_enabled.load(Relaxed) != memory.hardware_ranges_enabled() {
-            changes = Some(std::iter::once(0..trames_execution::X86_64Abi::ADDRESS_LIMIT).collect());
+            changes =
+                Some(std::iter::once(0..trames_execution::X86_64Abi::ADDRESS_LIMIT).collect());
         }
         let stats = self
             .tables
@@ -217,9 +293,17 @@ impl SharedSpace {
             wait = self.wait.lock();
             // A stopped peer's pending TLB bit prevents native reentry until it
             // flushes. Thus mutually faulting writers cannot deadlock here.
-            if peers.iter().all(|(i, cpu)| {
-                self.acknowledgements[*i].load(Acquire) >= generation || !cpu.running()
-            }) {
+            let registered = self.cpus.read();
+            let complete = peers.iter().all(|(i, cpu)| {
+                self.acknowledgements[*i].load(Acquire) >= generation
+                    || !cpu.running()
+                    || registered[*i].upgrade().is_none_or(|current| !Arc::ptr_eq(&current, cpu))
+            });
+            drop(registered);
+            // A CPU may already be running a different mm by the time its old
+            // writer wakes. Leaving this registry also proves root detachment;
+            // waiting on that CPU's unrelated RUNNING state could never finish.
+            if complete {
                 return Ok(());
             }
             self.changed.wait(&mut wait);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use trames_execution::ExecutionInterrupt as _;
-use trames_memory::{Memory, Permissions, parallel::Registry};
+use trames_memory::{parallel::Registry, Memory, Permissions};
 trait PreparedView {
     fn hardware_view(&mut self, registry: &mut Registry) -> Option<View>;
 }
@@ -504,7 +504,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
 
 #[test]
 fn retained_driver_pointer_imports_share_canonical_storage_and_revoke_aliases() {
-    use std::alloc::{Layout, alloc_zeroed, dealloc};
+    use std::alloc::{alloc_zeroed, dealloc, Layout};
     struct Owner(usize);
     impl Drop for Owner {
         fn drop(&mut self) {
@@ -946,7 +946,7 @@ fn mapping_journal_visits_only_intersecting_bulk_ranges() {
     view.enable_hardware();
     e.synchronize(&view).unwrap();
     for i in 0..COUNT {
-        e.map_page(&view, DATA + i * RANGE, Access::Write, CODE)
+        e.map_page(&mut view, DATA + i * RANGE, Access::Write, CODE)
             .unwrap();
     }
     drop(view);
@@ -1386,7 +1386,7 @@ fn batched_register_transfers_preserve_x87_sse_and_mxcsr_across_syscalls_and_pre
 
 #[test]
 fn closed_out_reestablishes_event_proof_but_event_writers_withdraw_it() {
-    use super::super::{WHV_REGISTER_VALUE, WHvRegisterPendingInterruption};
+    use super::super::{WHvRegisterPendingInterruption, WHV_REGISTER_VALUE};
     let mut e = Executor::new().unwrap();
     let mut memory = memory(&[0x0f, 0x05]);
     let mut registry = Registry::default();
@@ -1812,7 +1812,7 @@ fn legacy_monitor_protocol_keeps_unconditional_cr3_invalidation() {
 #[test]
 fn stopped_context_cache_tracks_task_changes_and_explicit_register_writes() {
     use super::super::{
-        WHV_REGISTER_VALUE, WHV_X64_SEGMENT_REGISTER, WHV_X64_SEGMENT_REGISTER_0, WHvX64RegisterFs,
+        WHvX64RegisterFs, WHV_REGISTER_VALUE, WHV_X64_SEGMENT_REGISTER, WHV_X64_SEGMENT_REGISTER_0,
     };
     let mut machine = Machine::new().unwrap();
     // mov rbx,fs:[0]; getpid
@@ -1884,7 +1884,7 @@ fn stopped_context_cache_tracks_task_changes_and_explicit_register_writes() {
 
 #[test]
 fn closed_event_proof_rejects_unknown_exit_bits_and_explicit_nmi_state() {
-    use super::super::{WHV_REGISTER_VALUE, WHvRegisterInterruptState, closed_out_event_state};
+    use super::super::{closed_out_event_state, WHvRegisterInterruptState, WHV_REGISTER_VALUE};
     assert!(closed_out_event_state(0x14, 2));
     assert!(closed_out_event_state(0x1c, 2));
     for bit in [0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
@@ -3020,11 +3020,9 @@ fn additive_protection_exports_live_reservation_as_two_mib_and_reclaims_after_un
         view.read_array::<1>(DATA),
         Err(trames_memory::MemoryError::Permission { .. })
     ));
-    assert!(
-        memory
-            .protect_additive(DATA, RANGE, Permissions::RW)
-            .unwrap()
-    );
+    assert!(memory
+        .protect_additive(DATA, RANGE, Permissions::RW)
+        .unwrap());
     let mut executor = Executor::new().unwrap();
     let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
     state.regs.rdi = DATA;
@@ -3224,5 +3222,207 @@ fn twenty_native_cpus_share_one_mm_and_deduplicate_atomic_counter_faults() {
         2,
         "code and data each have exactly one shared mapping"
     );
+    assert_eq!(space.tables.retired_count(), 0);
+}
+
+#[test]
+fn live_anonymous_edits_without_present_ptes_do_not_cancel_native_cpus() {
+    use trames_memory::parallel::AnonymousEdit;
+    const LIVE: u64 = 0x2_0000_0000;
+    let mut memory = memory(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    memory.map(LIVE, RANGE, Permissions::RW).unwrap();
+    let mut registry = Registry::default();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let space = view.execution_state::<SharedSpace>().unwrap();
+    view.write_array(LIVE, 17u64.to_le_bytes()).unwrap();
+    let generation = space.tables.tlb_generation();
+    let cancels = super::super::profile::test_calls("cancel");
+    memory
+        .edit_anonymous_live(LIVE, PAGE as u64, AnonymousEdit::Discard)
+        .unwrap()
+        .unwrap();
+    view.refresh_mappings();
+    assert_eq!(view.read_array::<8>(LIVE).unwrap(), [0; 8]);
+    memory
+        .edit_anonymous_live(LIVE, PAGE as u64, AnonymousEdit::Unmap)
+        .unwrap()
+        .unwrap();
+    view.refresh_mappings();
+    assert_eq!(view.read_array::<8>(LIVE), Err(MemoryError::Unmapped(LIVE)));
+    assert_eq!(space.tables.tlb_generation(), generation);
+    assert_eq!(super::super::profile::test_calls("cancel"), cancels);
+    assert_eq!(registry.metrics.full_rebuilds, 1);
+}
+
+#[test]
+fn live_discard_splits_large_ptes_and_inactive_cpus_flush_before_reentry() {
+    use trames_memory::parallel::AnonymousEdit;
+    const LIVE: u64 = 0x2_0000_0000;
+    // Load into RBX and return the original getpid syscall.
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, PAGE as u64, Permissions::RW).unwrap();
+    memory
+        .write(CODE, &[0x48, 0x8b, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05])
+        .unwrap();
+    memory.protect(CODE, PAGE as u64, Permissions::RX).unwrap();
+    memory.map(LIVE, RANGE, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut executor = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = LIVE;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert!(executor.is_user_2m(LIVE));
+    let cancels = super::super::profile::test_calls("cancel");
+    for round in 1..=32u64 {
+        view.write_array(LIVE, round.to_le_bytes()).unwrap();
+        state.regs.rip = CODE;
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, round);
+        // Alternate the Firefox 4 KiB and 64 KiB anonymous discard sizes.
+        let len = if round & 1 == 0 {
+            64 * 1024
+        } else {
+            PAGE as u64
+        };
+        memory
+            .edit_anonymous_live(LIVE, len, AnonymousEdit::Discard)
+            .unwrap()
+            .unwrap();
+        state.regs.rip = CODE;
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 0);
+    }
+    assert_eq!(
+        super::super::profile::test_calls("cancel"),
+        cancels,
+        "inactive VP only latches a reentry flush"
+    );
+    assert_eq!(registry.metrics.full_rebuilds, 1);
+    assert_eq!(executor.space().tables.retired_count(), 0);
+}
+
+#[test]
+fn twenty_native_readers_fault_after_completed_unmap_and_atomic_notification() {
+    use trames_memory::{parallel::AnonymousEdit, AtomicOp};
+    const LIVE: u64 = 0x2_0000_0000;
+    // Cache the old translation, publish readiness, wait for the host's atomic
+    // flag, then load the revoked VA. The final load must never reach getpid.
+    let mut memory = memory(&[
+        0x48, 0x8b, 0x1f, 0xf0, 0xff, 0x46, 8, 0x83, 0x3e, 0, 0x74, 0xfb, 0x48, 0x8b, 0x1f, 0xb8,
+        39, 0, 0, 0, 0x0f, 0x05,
+    ]);
+    memory.map(LIVE, RANGE, Permissions::RW).unwrap();
+    let mut registry = Registry::default();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let space = view.execution_state::<SharedSpace>().unwrap();
+    // Allocate the controller's private monitor before freeing the old data
+    // slot, so subsequent pressure exercises data reuse while all readers live.
+    let mut controller = Executor::new().unwrap();
+    controller.synchronize(&view).unwrap();
+    std::thread::scope(|scope| {
+        let mut readers = Vec::new();
+        for _ in 0..20 {
+            let mut view = view.clone();
+            readers.push(scope.spawn(move || {
+                let mut executor = Executor::new().unwrap();
+                let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+                state.regs.rdi = LIVE;
+                state.regs.rsi = DATA;
+                let deadline = Instant::now() + Duration::from_secs(15);
+                loop {
+                    assert!(Instant::now() < deadline, "native reader did not finish");
+                    match executor.run(&mut state, &mut view, Duration::from_secs(1)) {
+                        Outcome::Yield { .. } => {}
+                        outcome => {
+                            assert!(
+                                matches!(
+                                    outcome,
+                                    Outcome::Fault(Fault::Memory {
+                                        error: MemoryError::Unmapped(LIVE),
+                                        ..
+                                    })
+                                ),
+                                "{outcome:?}"
+                            );
+                            assert_eq!(state.regs.rip, CODE + 12);
+                            break;
+                        }
+                    }
+                }
+            }));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while view.atomic_op(DATA + 8, 4, AtomicOp::Add(0)).unwrap() != 20 {
+            assert!(
+                Instant::now() < deadline,
+                "twenty readers did not cache the old mapping"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        controller.synchronize(&view).unwrap();
+        let (old_gpa, old_owner) = {
+            let binding = space.tables.binding(LIVE).unwrap();
+            (
+                binding.owner.physical_address(),
+                Arc::downgrade(&binding.owner),
+            )
+        };
+        memory
+            .edit_anonymous_live(LIVE, RANGE, AnonymousEdit::Unmap)
+            .unwrap()
+            .unwrap();
+        // Program order after successful munmap is the tested Linux guarantee.
+        view.refresh_mappings();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while old_owner.upgrade().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "old software scopes did not release the withdrawn page"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Keep all twenty guest readers spinning while the freed GPA becomes
+        // a different VA containing the opposite magic. Warm arenas may have
+        // earlier unused slots, so bounded pressure searches at most two arenas.
+        const OTHER: u64 = LIVE + RANGE;
+        const MAGIC: u64 = 0xa5a5_a5a5_5a5a_5a5a;
+        memory
+            .map_anonymous_live(OTHER, 1024 * PAGE as u64)
+            .unwrap();
+        let mut reused = None;
+        for i in 0..1024u64 {
+            let at = OTHER + i * PAGE as u64;
+            view.write_array(at, MAGIC.to_le_bytes()).unwrap();
+            controller
+                .map_page(&mut view, at, Access::Write, CODE)
+                .unwrap();
+            if space.tables.binding(at).unwrap().owner.physical_address() == old_gpa {
+                reused = Some(at);
+                break;
+            }
+        }
+        let reused = reused.expect("warm data pool did not reuse the old GPA within two arenas");
+        assert_eq!(view.read_array::<8>(reused).unwrap(), MAGIC.to_le_bytes());
+        view.atomic_op(DATA, 4, AtomicOp::Swap(1)).unwrap();
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        assert_eq!(view.read_array::<8>(reused).unwrap(), MAGIC.to_le_bytes());
+    });
+    assert!(space.tables.binding(LIVE).is_none());
     assert_eq!(space.tables.retired_count(), 0);
 }

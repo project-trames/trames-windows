@@ -12,12 +12,12 @@ use std::{
 };
 use trames_engine::{CpuFault, SliceOutcome};
 use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
-use trames_kernel::signal::x86_64::{Exception, classify_exception};
+use trames_kernel::signal::x86_64::{classify_exception, Exception};
 #[cfg(test)]
 use trames_memory::HardwareRange;
 use trames_memory::{
-    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, HardwareWriteFrame,
-    MemoryError, Permissions, parallel::View,
+    parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait,
+    HardwareWriteFrame, MemoryError, Permissions,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -211,6 +211,7 @@ impl Executor {
         let Some(space) = self.current_space.as_ref() else {
             return Ok(());
         };
+        space.check()?;
         let generation = space.tables.tlb_generation();
         if requested || generation != self.acked_tlb_gen {
             self.machine.invalidate_shared()?;
@@ -242,6 +243,23 @@ impl Executor {
     }
     fn map_page(
         &mut self,
+        memory: &mut View,
+        address: u64,
+        access: Access,
+        pc: u64,
+    ) -> std::result::Result<(), Fault> {
+        let space = self.space().clone();
+        let mut before = 0;
+        memory.with_mapping_read(|memory| {
+            before = space.tables.tlb_generation();
+            self.install_page(memory, address, access, pc)
+        })?;
+        // Never hold the metadata reader while waiting for peers: a concurrent
+        // metadata writer and a peer's fault must both be able to finish.
+        self.finish_mapping(before)
+    }
+    fn install_page(
+        &mut self,
         memory: &View,
         address: u64,
         access: Access,
@@ -261,12 +279,11 @@ impl Executor {
         {
             return Ok(());
         }
-        let before = space.tables.tlb_generation();
         let mut chunk = space.tables.lock(va);
         if chunk.satisfies(va, access) {
             super::profile::count("pf_race_hit", 1);
             drop(chunk);
-            return self.finish_mapping(before);
+            return Ok(());
         }
         let _kind = super::profile::enter(if chunk.satisfies(va, Access::Read) {
             "pf_upgrade"
@@ -288,7 +305,7 @@ impl Executor {
                 chunk.set_version(memory.hardware_mapping_chunk_version(va));
                 memory.mark_hardware_private_writes();
                 drop(chunk);
-                return self.finish_mapping(before);
+                return Ok(());
             }
         }
         memory
@@ -378,7 +395,7 @@ impl Executor {
             self.prefill(memory, info, va + PAGE as u64, start + window, false)?;
             self.prefill(memory, info, start, va, true)?;
         }
-        self.finish_mapping(before)
+        Ok(())
     }
     /// Some(true) skips an existing binding; Some(false) ends this direction.
     fn prefilled(&self, address: u64, permissions: Permissions) -> Option<bool> {
@@ -634,11 +651,16 @@ impl Executor {
         );
         let mut unpublished = false;
         let result = (|| -> std::result::Result<Outcome, Fault> {
+            memory.refresh_mappings();
+            let requested = self.interrupt.take_requests();
+            if requested & Interrupt::TLB != 0 {
+                self.service_shared().map_err(Self::host)?;
+            }
             let mut retained = self.budget.take();
             let now = Instant::now();
             if quantum.is_zero()
                 || self.deadline.is_some_and(|end| now >= end)
-                || self.interrupt.take_requests() != 0
+                || requested & !Interrupt::TLB != 0
             {
                 return Ok(Outcome::Yield { instructions: 0 });
             }
@@ -739,6 +761,9 @@ impl Executor {
                     );
                 }
                 let requested_on_entry = self.interrupt.take_requests();
+                // A pure TLB kick changes no host borrow scope. Refresh the
+                // software cache only at the next host entry or failed PTE
+                // export, rather than scanning every peer's cache on this path.
                 if requested_on_entry & Interrupt::TLB != 0 {
                     self.service_shared().map_err(Self::host)?;
                 }

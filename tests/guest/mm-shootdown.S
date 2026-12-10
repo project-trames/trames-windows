@@ -15,7 +15,7 @@ _start:
     jne fail
     movl $9, %eax
     xorl %edi, %edi
-    movl $8192, %esi
+    movl $2097152, %esi
     movl $3, %edx
     movl $0x22, %r10d
     movq $-1, %r8
@@ -76,16 +76,35 @@ wait_fault_reset:
     pause
     cmpl $0, ack(%rip)
     jne wait_fault_reset
+    testl $1, %r13d
+    jnz restore_protection
     movl $9, %eax
     movq target(%rip), %rdi
     movl $4096, %esi
     movl $3, %edx
-    movl $0x32, %r10d
+    /* The unmapped hint is free. Avoid MAP_FIXED's deliberately joined path. */
+    movl $0x22, %r10d
     movq $-1, %r8
     xorl %r9d, %r9d
     syscall
     cmpq target(%rip), %rax
     jne fail
+    jmp check_zero
+restore_protection:
+    movl $10, %eax
+    movq target(%rip), %rdi
+    movl $4096, %esi
+    movl $3, %edx
+    syscall
+    testq %rax, %rax
+    jne fail
+    movl $28, %eax
+    movl $4, %edx
+    syscall
+    testq %rax, %rax
+    jne fail
+    movq target(%rip), %rax
+check_zero:
     cmpq $0, (%rax)
     jne fail
     movq $1, (%rax)

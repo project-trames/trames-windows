@@ -5,8 +5,8 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        OnceLock,
     },
     time::Instant,
 };
@@ -111,6 +111,10 @@ const OPERATIONS: &[&str] = &[
     "lazy_trim",
     "lazy_decommit",
     "shared_prepare",
+    "mapping_withdraw",
+    "mapping_no_present",
+    "mapping_present_removed",
+    "tlb_shootdown",
     "shared_pages_examined",
     "shared_pages_changed",
     "shared_tlb_flush",

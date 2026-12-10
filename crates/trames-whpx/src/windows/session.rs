@@ -194,20 +194,29 @@ fn twenty_core_mapping_shootdown_preserves_registers_and_synchronous_faults() {
     .unwrap();
     runtime.cpu_count = 20;
     let resumed = profile::test_calls("mm_resume");
+    let withdrawn = profile::test_calls("mapping_withdraw");
+    let shootdowns = profile::test_calls("tlb_shootdown");
     let mut output = trames_linux::CapturedOutput::default();
     let exit = runtime.run(&mut output, u64::MAX).unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout.read(65536)).into_owned();
     let resumed = profile::test_calls("mm_resume") - resumed;
+    let withdrawn = profile::test_calls("mapping_withdraw") - withdrawn;
+    let shootdowns = profile::test_calls("tlb_shootdown") - shootdowns;
     eprintln!(
-        "{stdout}WHPX_MM_STRESS resumes={resumed} assignments={} syscalls={}",
+        "{stdout}WHPX_MM_STRESS resumes={resumed} withdrawals={withdrawn} shootdowns={shootdowns} assignments={} syscalls={}",
         runtime.metrics.worker_slices, runtime.metrics.worker_syscalls
     );
     assert_eq!(exit.code, 0, "{stdout}");
     assert!(stdout.contains("MM_STRESS threads=20 faults=4000 canaries=17 gpr=16 ymm=16 PASS"));
     assert!(
-        resumed >= 10_000,
-        "not enough successful in-place interruptions: {resumed}"
+        withdrawn >= 12_000,
+        "anonymous operations fell back to full checkpoints: {withdrawn}"
     );
+    assert!(
+        shootdowns > 0,
+        "test never withdrew a present native translation"
+    );
+    assert!(runtime.metrics.vm_local_syscalls >= 12_000);
 }
 
 #[test]
