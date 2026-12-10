@@ -2680,3 +2680,416 @@ fn avx_vnni_prerequisite_probe_records_default_cpuid_and_executes_dot_product() 
     assert_eq!(view.read_array::<32>(DATA).unwrap().as_slice(), expected);
     eprintln!("VNNI numeric PASS: eight lanes = 8; signal/migration acceptance and CPUID exposure still pending");
 }
+
+// The loop and warmup stub share code, but DATA is a distant mapping so code
+// prefill cannot hide the repaired data fault in the deadline regression.
+const RENEW_CODE: &[u8] = &[
+    0x48, 0x8b, 0x1f, 0x48, 0xff, 0xc0, 0xeb, 0xfb, 0x48, 0x8b, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05,
+];
+struct SliceContinuation(bool);
+impl trames_engine::MemoryPause for SliceContinuation {
+    fn pause(&mut self, _: &mut Option<Box<View>>) -> bool {
+        false
+    }
+    fn can_extend_slice(&self) -> bool {
+        self.0
+    }
+}
+#[test]
+#[ignore = "native repaired-fault 2ms/16ms deadline acceptance; run on an idle host"]
+fn repaired_fault_renews_expired_quantum_before_any_cold_capture() {
+    let mut memory = memory(RENEW_CODE);
+    memory.write_array(DATA, 17u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE + 11, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    let mut e = Executor::new().unwrap();
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert!(!e.pages.contains_key(&DATA));
+    state.regs.rip = CODE;
+    state.regs.rax = 0;
+    e.repair_delay = Some(Duration::from_millis(3));
+    let mut view = Some(Box::new(view));
+    let xsave = super::super::profile::test_calls("get_xsave");
+    let renew = super::super::profile::test_calls("slice_renew");
+    let result = e.run_with_memory_pause(
+        &mut state,
+        &mut view,
+        Duration::from_millis(2),
+        Default::default(),
+        &mut SliceContinuation(true),
+    );
+    assert!(matches!(result, Outcome::Yield { .. }), "{result:?}");
+    assert!(
+        state.regs.rax > 0,
+        "the repaired fault must resume guest instructions"
+    );
+    assert_eq!(state.regs.rbx, 17);
+    assert!(e.repair_delay.is_none());
+    assert!(super::super::profile::test_calls("slice_renew") > renew);
+    assert_eq!(
+        super::super::profile::test_calls("get_xsave") - xsave,
+        1,
+        "only the final bounded-residency handoff captures FP"
+    );
+}
+#[test]
+#[ignore = "native mapping-pause 2ms expiry, contention and repeated request acceptance"]
+fn expired_mapping_pause_renews_without_capture_and_preserves_pending_requests() {
+    struct Pause<'a> {
+        memory: &'a mut Memory,
+        registry: &'a mut Registry,
+        interrupt: Arc<Interrupt>,
+        extend: bool,
+        repeat: bool,
+        calls: usize,
+    }
+    impl trames_engine::MemoryPause for Pause<'_> {
+        fn pause(&mut self, view: &mut Option<Box<View>>) -> bool {
+            self.calls += 1;
+            drop(view.take());
+            self.memory.unmap(DATA, 4096).unwrap();
+            self.memory.map(DATA, 4096, Permissions::RW).unwrap();
+            self.memory.write_array(DATA, 99u64.to_le_bytes()).unwrap();
+            self.memory.commit_parallel().unwrap();
+            std::thread::sleep(Duration::from_millis(3));
+            let mut next = self.memory.parallel_view(self.registry).unwrap();
+            next.enable_hardware();
+            *view = Some(Box::new(next));
+            if self.repeat && self.calls == 1 {
+                self.interrupt.request_memory_exit();
+            }
+            true
+        }
+        fn can_extend_slice(&self) -> bool {
+            self.extend
+        }
+    }
+    for (extend, repeat) in [(true, false), (true, true), (false, false)] {
+        let mut memory = memory(RENEW_CODE);
+        memory.write_array(DATA, 17u64.to_le_bytes()).unwrap();
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE + 8, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA;
+        let mut e = Executor::new().unwrap();
+        assert!(matches!(
+            e.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        let _old = e.pages[&DATA].owner.upgrade().unwrap();
+        state.regs.rip = CODE;
+        state.regs.rax = 0;
+        state.regs.rcx = 0x303;
+        state.regs.rdx = 0x404;
+        state.regs.rsi = 0x505;
+        state.regs.rbp = 0x606;
+        state.regs.r8 = 0x808;
+        state.regs.r9 = 0x909;
+        state.regs.r10 = 0xa0a;
+        state.regs.r11 = 0xb0b;
+        state.regs.r12 = 0xc0c;
+        state.regs.r13 = 0xd0d;
+        state.regs.r14 = 0xe0e;
+        state.regs.r15 = 0xf0f;
+        state.fs_base = DATA + 0x100;
+        state.gs_base = DATA + 0x200;
+        for reg in 0..16 {
+            state.fp.0[160 + reg * 16..176 + reg * 16].fill(reg as u8 + 1);
+        }
+        state.avx = Some(trames_execution::X86_64AvxState::default());
+        for reg in 0..16 {
+            state.avx.as_mut().unwrap().0[reg * 16..reg * 16 + 16].fill(reg as u8 + 17);
+        }
+        let mut expected = state.clone();
+        let mut view = Some(Box::new(view));
+        let mut pause = Pause {
+            memory: &mut memory,
+            registry: &mut registry,
+            interrupt: e.interrupt.clone(),
+            extend,
+            repeat,
+            calls: 0,
+        };
+        e.memory_interrupt_on_entry = true;
+        let before = super::super::profile::test_calls("get_xsave");
+        let deadline_fallback = super::super::profile::test_calls("mm_fallback_deadline");
+        let renew = super::super::profile::test_calls("slice_renew");
+        let result = e.run_with_memory_pause(
+            &mut state,
+            &mut view,
+            Duration::from_millis(2),
+            Default::default(),
+            &mut pause,
+        );
+        assert!(matches!(result, Outcome::Yield { .. }), "{result:?}");
+        assert_eq!(pause.calls, if repeat { 2 } else { 1 });
+        assert_eq!(
+            super::super::profile::test_calls("mm_fallback_deadline"),
+            deadline_fallback
+        );
+        if extend {
+            assert!(state.regs.rax > 0);
+            assert_eq!(state.regs.rbx, 99);
+            assert!(super::super::profile::test_calls("slice_renew") > renew);
+            assert_eq!(super::super::profile::test_calls("get_xsave") - before, 1);
+            expected.regs.rax = state.regs.rax;
+            expected.regs.rbx = 99;
+            expected.regs.rip = state.regs.rip;
+            expected.regs.rflags = state.regs.rflags;
+        } else {
+            assert_eq!(super::super::profile::test_calls("slice_renew"), renew);
+            assert!(super::super::profile::test_calls("get_xsave") - before <= 1);
+        }
+        assert_eq!(state.regs, expected.regs);
+        assert_eq!(state.fp, expected.fp);
+        assert_eq!(state.avx, expected.avx);
+        assert_eq!(state.fs_base, expected.fs_base);
+        assert_eq!(state.gs_base, expected.gs_base);
+    }
+}
+#[test]
+#[ignore = "native retained syscall 2ms renewal and original residency/absolute deadline acceptance"]
+fn short_syscall_reentry_renews_only_inside_original_assignment_limits() {
+    for absolute in [false, true] {
+        let mut memory = memory(&[0x0f, 0x05, 0xeb, 0xfc]);
+        let mut registry = Registry::default();
+        registry.use_hardware();
+        let mut view = memory.parallel_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut view = Some(Box::new(view));
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        let mut e = Executor::new().unwrap();
+        e.begin_assignment().unwrap();
+        let limit = absolute.then(|| Instant::now() + Duration::from_millis(10));
+        e.set_deadline(limit);
+        let mut calls = 0;
+        let mut residency = None;
+        let before = super::super::profile::test_calls("slice_renew");
+        loop {
+            let result = e.run_with_memory_pause(
+                &mut state,
+                &mut view,
+                Duration::from_millis(2),
+                Default::default(),
+                &mut SliceContinuation(true),
+            );
+            match result {
+                Outcome::Syscall { .. } => {
+                    calls += 1;
+                    assert!(calls < 16);
+                    let current = e.residency_end.unwrap();
+                    assert_eq!(*residency.get_or_insert(current), current);
+                    if let Some(limit) = limit {
+                        assert!(e.budget.as_ref().unwrap().0 <= limit);
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+                Outcome::Yield { .. } => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(
+            calls >= 2,
+            "a short syscall cannot end the assignment at its old2ms boundary"
+        );
+        assert!(super::super::profile::test_calls("slice_renew") > before);
+        assert_eq!(e.residency_end, residency);
+        assert!(e.budget.is_none());
+        assert!(Instant::now() >= limit.unwrap_or(residency.unwrap()));
+        e.finish_assignment();
+    }
+}
+
+#[test]
+fn additive_protection_exports_live_reservation_as_two_mib_and_reclaims_after_unmap() {
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, LOAD).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.reserve(DATA, RANGE, false).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    assert!(matches!(
+        view.read_array::<1>(DATA),
+        Err(trames_memory::MemoryError::Permission { .. })
+    ));
+    assert!(memory
+        .protect_additive(DATA, RANGE, Permissions::RW)
+        .unwrap());
+    let mut executor = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 0);
+    assert!(executor.machine.tables.is_user_2m(DATA));
+    assert!(executor.ranges.contains_key(&DATA));
+    let owner = executor.ranges[&DATA].owner.clone();
+    drop(view);
+    memory.commit_parallel().unwrap();
+    memory.unmap(DATA, RANGE).unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    state.regs.rip = CODE;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Fault(_)
+    ));
+    assert!(!executor.machine.tables.is_user_2m(DATA));
+    assert!(!executor.ranges.contains_key(&DATA));
+    assert!(
+        owner.upgrade().is_none(),
+        "unmap releases the original extent"
+    );
+    assert_eq!(memory.virtual_bytes(), 4096);
+}
+
+#[test]
+fn expired_journal_batches_partial_chunk_holes_without_leaf_queries() {
+    const COLD: u64 = DATA + 3 * RANGE;
+    let mut memory = memory(LOAD);
+    memory
+        .map(DATA + PAGE as u64, RANGE - PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory.map(COLD, PAGE as u64, Permissions::RW).unwrap();
+    for index in 0..512u64 {
+        memory
+            .write_array(DATA + index * PAGE as u64, 713u64.to_le_bytes())
+            .unwrap();
+    }
+    // Readonly frames use the sparse leaves, never the uniform RW block path.
+    memory.protect(DATA, RANGE, Permissions::R).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut executor = Executor::new().unwrap();
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    for index in 0..512u64 {
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA + index * PAGE as u64;
+        assert!(matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Syscall { .. }
+        ));
+        assert_eq!(state.regs.rbx, 713);
+    }
+    assert_eq!(executor.pages.range(DATA..DATA + RANGE).count(), 512);
+    drop(view);
+    memory.commit_parallel().unwrap();
+    memory
+        .unmap(DATA + 16 * PAGE as u64, 480 * PAGE as u64)
+        .unwrap();
+    for index in 0..2056 {
+        memory
+            .protect(
+                COLD,
+                PAGE as u64,
+                if index % 2 == 0 {
+                    Permissions::R
+                } else {
+                    Permissions::RW
+                },
+            )
+            .unwrap();
+        drop(memory.parallel_view(&mut registry).unwrap());
+        memory.commit_parallel().unwrap();
+    }
+    let before = executor.mapping_inspections;
+    load(&mut executor, &mut memory, &mut registry, 713);
+    assert_eq!(
+        executor.mapping_inspections - before,
+        32,
+        "the 480-page hole needs no per-page Runtime query"
+    );
+    assert_eq!(executor.pages.range(DATA..DATA + RANGE).count(), 32);
+    assert!(!executor.pages.contains_key(&(DATA + 16 * PAGE as u64)));
+    assert_eq!(executor.chunks[&(DATA / RANGE)].pages, 32);
+    let mut view = memory.parallel_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA + 16 * PAGE as u64;
+    assert!(
+        matches!(
+            executor.run(&mut state, &mut view, Duration::from_secs(1)),
+            Outcome::Fault(_)
+        ),
+        "hole access must still fault"
+    );
+}
+
+#[test]
+fn fallback_hole_batches_stop_at_the_amd64_abi_address_limit() {
+    const TOP: u64 = <X86_64Abi as GuestAbi>::ADDRESS_LIMIT;
+    const COLD: u64 = DATA + 3 * RANGE;
+    fn expire(memory: &mut Memory, registry: &mut Registry) {
+        for index in 0..2056 {
+            memory
+                .protect(
+                    COLD,
+                    PAGE as u64,
+                    if index % 2 == 0 {
+                        Permissions::R
+                    } else {
+                        Permissions::RW
+                    },
+                )
+                .unwrap();
+            drop(memory.parallel_view(registry).unwrap());
+            memory.commit_parallel().unwrap();
+        }
+    }
+    fn access(executor: &mut Executor, memory: &mut Memory, registry: &mut Registry) -> Outcome {
+        let mut view = memory.parallel_view(registry).unwrap();
+        view.enable_hardware();
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = TOP - 2 * PAGE as u64;
+        let outcome = executor.run(&mut state, &mut view, Duration::from_secs(1));
+        drop(view);
+        memory.commit_parallel().unwrap();
+        outcome
+    }
+    let mut memory = memory(LOAD);
+    memory
+        .map(TOP - 2 * PAGE as u64, 2 * PAGE as u64, Permissions::RW)
+        .unwrap();
+    memory.map(COLD, PAGE as u64, Permissions::RW).unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut executor = Executor::new().unwrap();
+    assert!(matches!(
+        access(&mut executor, &mut memory, &mut registry),
+        Outcome::Syscall { .. }
+    ));
+    memory.unmap(TOP - PAGE as u64, PAGE as u64).unwrap();
+    expire(&mut memory, &mut registry);
+    assert!(
+        matches!(
+            access(&mut executor, &mut memory, &mut registry),
+            Outcome::Syscall { .. }
+        ),
+        "partial top chunk preserves its valid last user page"
+    );
+    memory.unmap(TOP - 2 * PAGE as u64, PAGE as u64).unwrap();
+    expire(&mut memory, &mut registry);
+    assert!(
+        matches!(
+            access(&mut executor, &mut memory, &mut registry),
+            Outcome::Fault(_)
+        ),
+        "fully absent top chunk is reclaimed within the same ABI boundary"
+    );
+}

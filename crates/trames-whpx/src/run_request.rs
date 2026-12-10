@@ -16,6 +16,9 @@ impl Requests {
     pub(crate) fn take(&self) -> u8 {
         self.0.fetch_and(RUNNING, Relaxed) & !RUNNING
     }
+    pub(crate) fn peek(&self) -> u8 {
+        self.0.load(Relaxed) & !RUNNING
+    }
     pub(crate) fn ordinary(&self) -> bool {
         self.0.load(Relaxed) & ORDINARY != 0
     }
@@ -39,8 +42,10 @@ mod tests {
     fn stopped_memory_request_blocks_entry_without_a_native_kick() {
         let r = Requests::default();
         assert!(!r.request(MEMORY));
+        assert_eq!(r.peek(), MEMORY);
         assert!(r.enter().is_none());
         assert_eq!(r.take(), MEMORY);
+        assert_eq!(r.peek(), 0);
         assert!(r.enter().is_some());
     }
     #[test]

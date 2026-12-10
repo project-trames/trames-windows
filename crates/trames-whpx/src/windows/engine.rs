@@ -16,7 +16,7 @@ use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
 use trames_kernel::signal::x86_64::{classify_exception, Exception};
 use trames_memory::{
     parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareRange, HardwareStorage,
-    HardwareWait, HardwareWriteFrame, MemoryError,
+    HardwareWait, HardwareWriteFrame, MemoryError, Permissions,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -156,6 +156,8 @@ pub(crate) struct Executor {
     #[cfg(test)]
     shadow_faults: usize,
     #[cfg(test)]
+    repair_delay: Option<Duration>,
+    #[cfg(test)]
     write_frame_queries: usize,
     #[cfg(test)]
     mapping_inspections: usize,
@@ -201,6 +203,8 @@ impl Executor {
             memory_resume_traffic: None,
             #[cfg(test)]
             shadow_faults: 0,
+            #[cfg(test)]
+            repair_delay: None,
             #[cfg(test)]
             write_frame_queries: 0,
             #[cfg(test)]
@@ -481,20 +485,58 @@ impl Executor {
                 }));
                 for &key in &chunks {
                     let base = key * RANGE;
+                    // The last user chunk ends before the ABI's excluded page.
+                    let end = (base + RANGE).min(X86_64Abi::ADDRESS_LIMIT);
                     if memory.hardware_mapping_chunk_version(base).is_none() {
                         // Runtime proves the entire chunk absent. Detach its
                         // stopped PT once; no leaf permission/storage query can
                         // preserve a mapping in this interval.
                         self.machine
-                            .map_range(base, None, RANGE)
+                            .map_range(base, None, end - base)
                             .map_err(Self::host)?;
-                        for (va, _) in self.pages.extract_if(base..base + RANGE, |_, _| true) {
+                        for (va, _) in self.pages.extract_if(base..end, |_, _| true) {
                             self.writes.replace(va, None);
                         }
                         self.chunks.remove(&key);
                         super::profile::count("sync_chunks_retired", 1);
                     } else {
-                        addresses.extend(self.pages.range(base..base + RANGE).map(|(&va, _)| va));
+                        // Only cached sparse leaves can require withdrawal.
+                        // Do not walk canonical pages outside this worker's span.
+                        let mut cached = self.pages.range(base..end);
+                        let first = *cached.next().expect("cached chunk owns pages").0;
+                        let last = cached.next_back().map_or(first, |(&va, _)| va);
+                        if first == last {
+                            addresses.push(first); // no internal hole to batch
+                            continue;
+                        }
+                        let end = last + PAGE as u64;
+                        let mut cursor = first;
+                        while cursor < end {
+                            let mapped = memory.next_mapped_range(cursor, end);
+                            let hole_end = mapped.as_ref().map_or(end, |range| range.start);
+                            if cursor < hole_end {
+                                self.machine
+                                    .map_range(cursor, None, hole_end - cursor)
+                                    .map_err(Self::host)?;
+                                let before = self.pages.len();
+                                for (va, _) in self.pages.extract_if(cursor..hole_end, |_, _| true)
+                                {
+                                    self.writes.replace(va, None);
+                                }
+                                let removed = before - self.pages.len();
+                                if let Some(chunk) = self.chunks.get_mut(&key) {
+                                    chunk.pages -= removed;
+                                    if chunk.pages == 0 {
+                                        self.chunks.remove(&key);
+                                    }
+                                }
+                            }
+                            let Some(mapped) = mapped else {
+                                break;
+                            };
+                            addresses.extend(self.pages.range(mapped.clone()).map(|(&va, _)| va));
+                            cursor = mapped.end;
+                        }
                     }
                 }
             }
@@ -746,75 +788,109 @@ impl Executor {
             // Extend from the fault, stopping at the first missing/changed
             // neighbor in each direction. A wider window must not install
             // scattered distant bindings that will never be used this epoch.
-            self.prefill(
-                memory,
-                info,
-                (va + PAGE as u64..start + window).step_by(PAGE),
-            )?;
-            let before = ((va - start) / PAGE as u64) as usize;
-            self.prefill(
-                memory,
-                info,
-                (0..before).map(|index| va - (index as u64 + 1) * PAGE as u64),
-            )?;
+            self.prefill(memory, info, va + PAGE as u64, start + window, false)?;
+            self.prefill(memory, info, start, va, true)?;
         }
         Ok(())
+    }
+    /// Some(true) skips an existing binding; Some(false) ends this direction.
+    fn prefilled(&self, address: u64, permissions: Permissions) -> Option<bool> {
+        if self
+            .ranges
+            .range(..=address)
+            .next_back()
+            .is_some_and(|(&base, range)| address - base < RANGE && range.contains(address))
+        {
+            return Some(permissions.write);
+        }
+        self.pages
+            .get(&address)
+            .map(|page| page.info.permissions == permissions)
     }
     fn prefill(
         &mut self,
         memory: &View,
         info: HardwarePageInfo,
-        addresses: impl Iterator<Item = u64>,
+        start: u64,
+        end: u64,
+        back: bool,
     ) -> std::result::Result<(), Fault> {
         let readonly = !info.permissions.write;
-        for address in addresses {
-            if self
-                .ranges
-                .range(..=address)
-                .next_back()
-                .is_some_and(|(&base, range)| address - base < RANGE && range.contains(address))
-            {
-                if readonly {
+        let mut cursor = if back { end } else { start };
+        while if back { cursor > start } else { cursor < end } {
+            let address = if back { cursor - PAGE as u64 } else { cursor };
+            if let Some(keep) = self.prefilled(address, info.permissions) {
+                if !keep {
                     break;
                 }
+                cursor = if back { address } else { address + PAGE as u64 };
                 continue;
             }
-            if let Some(page) = self.pages.get(&address) {
-                if page.info.permissions != info.permissions {
-                    break;
-                }
-                continue;
+            let previous = cursor;
+            let (lo, hi) = if back { (start, cursor) } else { (cursor, end) };
+            let mut stopped = false;
+            let mut failure = None;
+            memory.retained_hardware_neighbors(
+                lo,
+                hi,
+                back,
+                info.permissions,
+                |address, owner, neighbor| {
+                    let keep = match self.prefilled(address, info.permissions) {
+                        Some(keep) => keep,
+                        None => {
+                            if !owner.is_live() {
+                                stopped = true;
+                                return false;
+                            }
+                            let write = if readonly {
+                                None
+                            } else {
+                                if !neighbor.writable || neighbor.permissions.execute {
+                                    stopped = true;
+                                    return false;
+                                }
+                                #[cfg(test)]
+                                {
+                                    self.write_frame_queries += 1;
+                                }
+                                let Ok(token) = memory.hardware_write_frame(address) else {
+                                    stopped = true;
+                                    return false;
+                                };
+                                if token.needs_publication() {
+                                    stopped = true;
+                                    return false;
+                                }
+                                Some(token)
+                            };
+                            if let Err(error) =
+                                self.bind_page(memory, address, owner, neighbor, write)
+                            {
+                                failure = Some(error);
+                                return false;
+                            }
+                            let _measurement = super::profile::enter("neighbor");
+                            true
+                        }
+                    };
+                    if !keep {
+                        stopped = true;
+                        return false;
+                    }
+                    cursor = if back { address } else { address + PAGE as u64 };
+                    true
+                },
+            );
+            if let Some(error) = failure {
+                return Err(error);
             }
-            // No IO, byte borrow, resident charge or speculative COW.
-            let Some((owner, neighbor)) = memory.retained_hardware_page(address) else {
-                break;
-            };
-            if !neighbor.permissions.read
-                || neighbor.permissions != info.permissions
-                || !owner.is_live()
-            {
+            if stopped || cursor == previous {
                 break;
             }
-            let write = if readonly {
-                None
-            } else {
-                if !neighbor.writable || neighbor.permissions.execute {
-                    break;
-                }
-                #[cfg(test)]
-                {
-                    self.write_frame_queries += 1;
-                }
-                let Ok(token) = memory.hardware_write_frame(address) else {
-                    break;
-                };
-                if token.needs_publication() {
-                    break;
-                }
-                Some(token)
-            };
-            self.bind_page(memory, address, &owner, neighbor, write)?;
-            let _measurement = super::profile::enter("neighbor");
+            // A retained miss can be an already-bound bulk/sparse page. The
+            // next outer iteration applies the original cache-skip rule there;
+            // a real gap then makes no progress and ends this direction.
         }
         Ok(())
     }
@@ -982,6 +1058,37 @@ impl Executor {
             media,
         )
     }
+    fn try_renew_slice(
+        &self,
+        memory: &ExecutionMemory<'_>,
+        quantum: Duration,
+        residency_end: Instant,
+        end: &mut Instant,
+        guard: &mut Option<Deadline>,
+    ) -> std::result::Result<bool, Fault> {
+        if self.interrupt.peek_requests() != 0 || !memory.can_extend_slice() {
+            return Ok(false);
+        }
+        // Rundown the former callback before calculating/rearming the next
+        // segment. Host preparation never restarts the assignment's residency.
+        drop(guard.take());
+        let Some(next) =
+            crate::slice::next_deadline(Instant::now(), quantum, residency_end, self.deadline)
+        else {
+            return Ok(false);
+        };
+        *end = next;
+        *guard = Some(
+            self.timer
+                .arm(
+                    next.saturating_duration_since(Instant::now())
+                        .max(Duration::from_nanos(1)),
+                )
+                .map_err(Self::host)?,
+        );
+        super::profile::count("slice_renew", 1);
+        Ok(true)
+    }
     fn run_memory(
         &mut self,
         state: &mut X86_64UserState,
@@ -998,14 +1105,24 @@ impl Executor {
         );
         let mut unpublished = false;
         let result = (|| -> std::result::Result<Outcome, Fault> {
-            let retained = self.budget.take();
+            let mut retained = self.budget.take();
             let now = Instant::now();
             if quantum.is_zero()
-                || retained.as_ref().is_some_and(|(end, _)| now >= *end)
                 || self.deadline.is_some_and(|end| now >= end)
                 || self.interrupt.take_requests() != 0
             {
                 return Ok(Outcome::Yield { instructions: 0 });
+            }
+            if retained.as_ref().is_some_and(|(end, _)| now >= *end) {
+                let Some(residency_end) = self.residency_end.filter(|_| self.assignment) else {
+                    return Ok(Outcome::Yield { instructions: 0 });
+                };
+                let (mut end, guard) = retained.take().unwrap();
+                let mut guard = Some(guard);
+                if !self.try_renew_slice(memory, quantum, residency_end, &mut end, &mut guard)? {
+                    return Ok(Outcome::Yield { instructions: 0 });
+                }
+                retained = guard.map(|guard| (end, guard));
             }
             // A guest may install a noncanonical RIP/RSP through ptrace or
             // signal delivery. Model the user return exception before entering
@@ -1062,7 +1179,16 @@ impl Executor {
                 }
                 None => (requested_end, None),
             };
-            if begin >= end {
+            if begin >= end
+                && (!self.assignment
+                    || !self.try_renew_slice(
+                        memory,
+                        quantum,
+                        residency_end,
+                        &mut end,
+                        &mut guard,
+                    )?)
+            {
                 return Ok(Outcome::Yield { instructions: 0 });
             }
             if guard.is_none() {
@@ -1114,7 +1240,19 @@ impl Executor {
                             if self.version != Some(memory.hardware_view_version()) {
                                 self.synchronize(memory)?;
                             }
-                            if Instant::now() >= end {
+                            #[cfg(test)]
+                            if let Some(delay) = self.repair_delay.take() {
+                                std::thread::sleep(delay);
+                            }
+                            if (self.timer.expired() || Instant::now() >= end)
+                                && !self.try_renew_slice(
+                                    memory,
+                                    quantum,
+                                    residency_end,
+                                    &mut end,
+                                    &mut guard,
+                                )?
+                            {
                                 return Ok(false);
                             }
                             self.machine
@@ -1161,34 +1299,30 @@ impl Executor {
                     Event::Exception { .. } => unreachable!("normalized exception"),
                     Event::Interrupted | Event::Lease(_) => {
                         let requests = requested_on_entry | self.interrupt.take_requests();
-                        // Renew only an uncontended verified continuation. Timer rundown
-                        // finishes the old callback before rearming; admission
-                        // rechecks latched signals/mm/stop requests before running.
+                        // A former arm may leave a retained native cancel hint.
+                        // Consume it in this verified stopped context, before any
+                        // full register capture; admission rechecks real requests.
+                        if event == Event::Interrupted
+                            && requests == 0
+                            && !self.timer.expired()
+                            && Instant::now() < end
+                            && self.machine.clean_mapping_stop()
+                        {
+                            continue;
+                        }
                         if event == Event::Interrupted
                             && requests == 0
                             && self.timer.expired()
                             && self.machine.clean_mapping_stop()
-                            && memory.can_extend_slice()
-                        {
-                            drop(guard.take());
-                            if let Some(next) = crate::slice::next_deadline(
-                                Instant::now(),
+                            && self.try_renew_slice(
+                                memory,
                                 quantum,
                                 residency_end,
-                                self.deadline,
-                            ) {
-                                end = next;
-                                guard = Some(
-                                    self.timer
-                                        .arm(
-                                            end.saturating_duration_since(Instant::now())
-                                                .max(Duration::from_nanos(1)),
-                                        )
-                                        .map_err(Self::host)?,
-                                );
-                                super::profile::count("slice_renew", 1);
-                                continue;
-                            }
+                                &mut end,
+                                &mut guard,
+                            )?
+                        {
+                            continue;
                         }
                         if event == Event::Interrupted
                             && requests == Interrupt::MEMORY
@@ -1196,8 +1330,6 @@ impl Executor {
                         {
                             if !self.machine.clean_mapping_stop() {
                                 super::profile::count("mm_fallback_context", 1);
-                            } else if self.timer.expired() || Instant::now() >= end {
-                                super::profile::count("mm_fallback_deadline", 1);
                             } else {
                                 let mailbox_pause = self.machine.mailbox_stop();
                                 let paused = {
@@ -1231,8 +1363,15 @@ impl Executor {
                                         super::profile::count("mm_resume_monitor", 1);
                                     }
                                     if !self.interrupt.ordinary_requested()
-                                        && !self.timer.expired()
-                                        && Instant::now() < end
+                                        && (self.interrupt.peek_requests() == Interrupt::MEMORY
+                                            || !self.timer.expired() && Instant::now() < end
+                                            || self.try_renew_slice(
+                                                memory,
+                                                quantum,
+                                                residency_end,
+                                                &mut end,
+                                                &mut guard,
+                                            )?)
                                     {
                                         continue;
                                     }

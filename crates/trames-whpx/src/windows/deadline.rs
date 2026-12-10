@@ -103,6 +103,9 @@ impl Interrupt {
     pub fn take_requests(&self) -> u8 {
         self.requested.take()
     }
+    pub fn peek_requests(&self) -> u8 {
+        self.requested.peek()
+    }
     pub fn ordinary_requested(&self) -> bool {
         self.requested.ordinary()
     }
