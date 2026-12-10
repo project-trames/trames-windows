@@ -1500,6 +1500,42 @@ fn vdso_getcpu_descriptor_follows_the_runtime_slot_without_register_calls() {
 }
 
 #[test]
+fn native_out_rip_probe_bypasses_deferred_completion() {
+    use super::super::{WHV_RUN_VP_EXIT_CONTEXT, WHvRunVpExitReasonX64IoPortAccess, WHvX64RegisterRip};
+    let mut machine = Machine::new().unwrap();
+    let code = [0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x49, 0x89, 0xc4, 0xb8, 110, 0, 0, 0, 0x0f, 0x05];
+    machine.map_page(CODE, &code, super::super::Permissions::RX).unwrap();
+    machine.restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000)).unwrap();
+    machine.register_traffic.clear();
+    assert!(matches!(machine.run().unwrap(), super::super::Exit::Syscall));
+    assert_eq!(machine.register_traffic.sets.get(), 0);
+    let doorbell = super::super::monitor::VIRTUAL_BASE + 0x200;
+    let native_rip = machine.get64(WHvX64RegisterRip).unwrap();
+    assert!(native_rip == doorbell || native_rip == doorbell + 2, "unexpected native RIP {native_rip:#x}");
+    let advanced = native_rip == doorbell + 2;
+    if !advanced {
+        let mut exit = WHV_RUN_VP_EXIT_CONTEXT::default();
+        // SAFETY: sole creator-thread CPU, stopped at an authenticated monitor
+        // OUT; no guest RAM borrow or scheduler token. Deliberately bypass the
+        // Machine wrapper's pending_io RIP completion for this one native run.
+        let status = unsafe { machine.partition.api.run(machine.partition.handle, machine.cpu.id,
+            (&raw mut exit).cast(), std::mem::size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32) };
+        super::super::check(status, "independent OUT continuation probe").unwrap();
+        assert_eq!(exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+        assert_eq!(exit.VpContext.Rip, doorbell);
+        let io = unsafe { exit.Anonymous.IoPortAccess };
+        assert_eq!((io.PortNumber, io.Rax as u8), (0xf4, 1));
+        assert_eq!(machine.register_traffic.sets.get(), 0);
+        machine.syscall_return(77).unwrap();
+        assert!(matches!(machine.run().unwrap(), super::super::Exit::Syscall));
+        let state = machine.checkpoint_user().unwrap();
+        assert_eq!((state.orig_rax, state.regs.r12), (110, 77));
+        assert_eq!(machine.register_traffic.sets.get(), 1);
+    }
+    eprintln!("WHPX_OUT_RIP_PROBE native_rip={native_rip:#x} doorbell={doorbell:#x} automatically_advanced={advanced} direct_reentry_repeats_out={} explicit_completion_sets={}", !advanced, machine.register_traffic.sets.get());
+}
+
+#[test]
 fn accepted_out_continuation_is_lazy_and_direct_run_still_completes_it() {
     let mut machine = Machine::new().unwrap();
     let code = [
