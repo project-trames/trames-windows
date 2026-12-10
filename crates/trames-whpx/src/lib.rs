@@ -3,7 +3,7 @@
 //! context belong to Runtime; this crate owns Windows handles and stopped RAM.
 #![recursion_limit = "512"]
 use std::fmt;
-#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod run_request;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod slice;
