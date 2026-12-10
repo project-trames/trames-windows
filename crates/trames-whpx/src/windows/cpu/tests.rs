@@ -284,7 +284,7 @@ fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
     let mut registry = Registry::default();
     registry.use_hardware();
-    memory.prepare_hardware().unwrap();
+    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
@@ -319,7 +319,7 @@ fn ordinary_public_entry_preserves_complete_worker_state() {
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
     let mut registry = Registry::default();
     registry.use_hardware();
-    memory.prepare_hardware().unwrap();
+    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
     let mut view = memory.parallel_view(&mut registry).unwrap();
     view.enable_hardware();
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);

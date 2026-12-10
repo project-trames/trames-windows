@@ -1150,6 +1150,7 @@ dependencies = [
 name = "trames-whpx"
 version = "0.1.0"
 dependencies = [
+ "parking_lot",
  "trames-engine",
  "trames-execution",
  "trames-kernel",
@@ -1198,7 +1199,9 @@ dependencies = [
 name = "trames-x86_64"
 version = "1.3.0"
 dependencies = [
+ "parking_lot",
  "trames-execution",
+ "trames-memory",
 ]
 
 [[package]]

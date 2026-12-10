@@ -5,8 +5,8 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::Instant,
 };
@@ -110,6 +110,11 @@ const OPERATIONS: &[&str] = &[
     "cold_page_release",
     "lazy_trim",
     "lazy_decommit",
+    "shared_prepare",
+    "shared_pages_examined",
+    "shared_pages_changed",
+    "shared_tlb_flush",
+    "pf_race_hit",
     "other",
 ];
 #[cfg(test)]
@@ -139,19 +144,9 @@ static PROFILE: OnceLock<Option<Profile>> = OnceLock::new();
 pub(super) struct Measurement {
     profile: &'static Profile,
     operation: usize,
-    secondary: Option<usize>,
     start: Instant,
 }
 impl Measurement {
-    /// Split an existing measured interval without another clock sample.
-    pub(super) fn also(&mut self, operation: &'static str) {
-        self.secondary = Some(
-            OPERATIONS
-                .iter()
-                .position(|name| *name == operation)
-                .expect("known profile category"),
-        );
-    }
     pub(super) fn classify(&mut self, operation: &'static str) {
         self.operation = OPERATIONS
             .iter()
@@ -165,11 +160,6 @@ impl Drop for Measurement {
         counter.calls.fetch_add(1, Relaxed);
         let ns = self.start.elapsed().as_nanos() as u64;
         counter.ns.fetch_add(ns, Relaxed);
-        if let Some(index) = self.secondary {
-            let detail = &self.profile.counters[index];
-            detail.calls.fetch_add(1, Relaxed);
-            detail.ns.fetch_add(ns, Relaxed);
-        }
         self.profile.report(false);
     }
 }
@@ -200,7 +190,6 @@ pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
     Some(Measurement {
         profile,
         operation,
-        secondary: None,
         start: Instant::now(),
     })
 }

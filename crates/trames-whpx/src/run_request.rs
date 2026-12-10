@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 pub(crate) const ORDINARY: u8 = 1;
 pub(crate) const MEMORY: u8 = 2;
 const RUNNING: u8 = 128;
+pub(crate) const TLB: u8 = 4;
 #[derive(Default)]
 pub(crate) struct Requests(AtomicU8);
 impl Requests {
@@ -14,7 +15,19 @@ impl Requests {
         self.0.fetch_or(reason, Relaxed) & RUNNING != 0
     }
     pub(crate) fn take(&self) -> u8 {
-        self.0.fetch_and(RUNNING, Relaxed) & !RUNNING
+        self.0
+            .fetch_and(RUNNING, std::sync::atomic::Ordering::Acquire)
+            & !RUNNING
+    }
+    // Unlike scheduler hints this bit publishes preceding PTE/generation writes.
+    pub(crate) fn request_tlb(&self) -> bool {
+        self.0.fetch_or(TLB, std::sync::atomic::Ordering::Release) & RUNNING != 0
+    }
+    pub(crate) fn take_tlb(&self) -> bool {
+        self.0.fetch_and(!TLB, std::sync::atomic::Ordering::Acquire) & TLB != 0
+    }
+    pub(crate) fn running(&self) -> bool {
+        self.0.load(Relaxed) & RUNNING != 0
     }
     pub(crate) fn peek(&self) -> u8 {
         self.0.load(Relaxed) & !RUNNING
@@ -32,7 +45,7 @@ impl Requests {
 pub(crate) struct Running<'a>(&'a Requests);
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.0 .0.fetch_and(!RUNNING, Relaxed);
+        self.0.0.fetch_and(!RUNNING, Relaxed);
     }
 }
 #[cfg(test)]

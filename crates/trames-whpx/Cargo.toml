@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+parking_lot = "=0.12.5"
 trames-engine = { path = "../../runtime/crates/trames-engine" }
 trames-kernel = { path = "../../runtime/crates/trames-kernel", features = ["guest-amd64"] }
 trames-memory = { path = "../../runtime/crates/trames-memory" }

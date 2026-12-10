@@ -5,8 +5,8 @@ use trames_execution::{
     X86_64Abi, X86_64Features, X86_64RegisterFile, X86_64Registers, X86_64UserState,
 };
 use trames_memory::{
-    parallel::{Registry, View},
     Memory, MemoryError,
+    parallel::{Registry, View},
 };
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
@@ -273,8 +273,7 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
         memory: &mut Memory,
         registry: &mut Registry,
     ) -> Result<(), MemoryError> {
-        registry.use_hardware();
-        memory.prepare_hardware()
+        super::space::SharedSpace::prepare(memory, registry)
     }
     fn prepare_hardware_view(view: &mut View) {
         view.enable_hardware();

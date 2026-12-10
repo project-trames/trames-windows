@@ -15,12 +15,13 @@ mod power;
 mod profile;
 #[cfg(test)]
 mod session;
+mod space;
 mod storage;
-use self::api::{check, Api, RegisterValue as WHV_REGISTER_VALUE};
+use self::api::{Api, RegisterValue as WHV_REGISTER_VALUE, check};
 use crate::{Error, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    mem::{size_of, ManuallyDrop},
+    mem::{ManuallyDrop, size_of},
     ptr::NonNull,
     rc::Rc,
     sync::{Arc, Mutex, OnceLock},
@@ -97,6 +98,7 @@ struct Partition {
     free: Mutex<BTreeSet<u32>>,
     storage: storage::Pool,
     clock: OnceLock<clock::Domain>,
+    control_free: parking_lot::Mutex<Vec<Arc<dyn trames_memory::HardwareStorage>>>,
 }
 // SAFETY: the native API supports independent vCPUs and cross-thread cancel.
 // Mutable user/control bytes stay with each !Send Machine's original thread.
@@ -127,6 +129,7 @@ impl Partition {
             free: Mutex::new((0..PROCESSORS).collect()),
             storage: storage::Pool::default(),
             clock: OnceLock::new(),
+            control_free: Default::default(),
         });
         let set_property = |code, data: *const std::ffi::c_void, bytes| {
             // SAFETY: live partition before setup, exact property buffer.
@@ -199,7 +202,6 @@ struct Processor {
     ram: ManuallyDrop<Ram>,
     mapped: bool,
     created: bool,
-    control_free: Mutex<ManuallyDrop<Vec<Arc<dyn trames_memory::HardwareStorage>>>>,
 }
 // SAFETY: only cancellation crosses threads. The complete processor lease,
 // including its original control RAM and ID, survives every cancellation clone.
@@ -221,7 +223,6 @@ impl Processor {
             ram: ManuallyDrop::new(ram),
             mapped: false,
             created: false,
-            control_free: Mutex::new(ManuallyDrop::new(Vec::new())),
         };
         check(
             unsafe {
@@ -267,7 +268,6 @@ impl Drop for Processor {
             return;
         }
         unsafe {
-            ManuallyDrop::drop(self.control_free.get_mut().unwrap());
             ManuallyDrop::drop(&mut self.ram);
         }
         self.partition.free.lock().unwrap().insert(self.id);
@@ -290,21 +290,21 @@ impl Cancellation {
     }
 }
 struct Page {
-    cpu: Arc<Processor>,
+    partition: Arc<Partition>,
     storage: Arc<dyn trames_memory::HardwareStorage>,
 }
 impl Drop for Page {
     fn drop(&mut self) {
-        // Tables only release retired pages after a proven flush. At Machine
-        // close, this pool retains physical controls until native CPU teardown.
-        self.cpu
+        // Shared page-table retirement proves all walkers/TLBs stopped or
+        // invalidated before returning control pages to this partition pool.
+        self.partition
             .control_free
             .lock()
-            .unwrap()
             .push(self.storage.clone());
     }
 }
-// SAFETY: private retained native pages; only this stopped worker edits them.
+// SAFETY: retained initialized control storage, independent of a Processor.
+// SharedTables uses aligned atomic descriptors; private Tables are stopped.
 unsafe impl TablePage for Page {
     fn physical_address(&self) -> u64 {
         self.storage.physical_address()
@@ -374,6 +374,7 @@ impl TlbFlush {
 
 /// Thread-affine native CPU and private monitor roots. Linux user bytes are
 /// admitted and owned by Runtime HardwareStorage; fixture mappings stay private.
+#[cfg(test)]
 pub(super) struct AddressSpace(Tables<Page>);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
@@ -432,6 +433,7 @@ pub struct Machine {
     // intervened. Partition has no LAPIC/SynIC/device/NMI injector; Api exposes
     // no RequestInterrupt. Any future injection path must withdraw this fact.
     closed_event_sources: std::cell::Cell<bool>,
+    #[cfg(test)]
     retired_spaces: Vec<AddressSpace>,
     tlb_pending: TlbFlush,
     tlb_inflight: TlbFlush,
@@ -443,23 +445,25 @@ pub struct Machine {
     #[cfg(test)]
     memory_interrupt_after_native_return: bool,
 }
-fn page(cpu: &Arc<Processor>) -> Result<Page> {
-    let reused = cpu.control_free.lock().unwrap().pop();
-    let storage = match reused {
-        Some(storage) => storage,
-        None => cpu
-            .partition
-            .page(None)
-            .map_err(|error| Error(error.to_string()))?,
-    };
-    // A new control/root page is unpublished, or retired after invalidation.
-    unsafe {
-        std::ptr::write_bytes(storage.pointer(), 0, 4096);
+impl Partition {
+    fn control_page(self: &Arc<Self>) -> Result<Page> {
+        let reused = self.control_free.lock().pop();
+        let storage = match reused {
+            Some(storage) => storage,
+            None => self.page(None).map_err(|error| Error(error.to_string()))?,
+        };
+        // Unpublished or fully retired control page, with no hardware user.
+        unsafe {
+            std::ptr::write_bytes(storage.pointer(), 0, 4096);
+        }
+        Ok(Page {
+            partition: self.clone(),
+            storage,
+        })
     }
-    Ok(Page {
-        cpu: cpu.clone(),
-        storage,
-    })
+}
+fn page(cpu: &Arc<Processor>) -> Result<Page> {
+    cpu.partition.control_page()
 }
 impl Machine {
     pub fn new() -> Result<Self> {
@@ -482,6 +486,7 @@ impl Machine {
             kernel_ready: std::cell::Cell::new(false),
             settled_event_proof: std::cell::Cell::new(false),
             closed_event_sources: std::cell::Cell::new(false),
+            #[cfg(test)]
             retired_spaces: Vec::new(),
             tlb_pending: TlbFlush::Full,
             tlb_inflight: TlbFlush::None,
@@ -527,9 +532,50 @@ impl Machine {
         }
         Ok(tables)
     }
+    fn sync_shared_root(
+        &mut self,
+        tables: &trames_x86_64::shared_paging::SharedTables<Page>,
+        version: &mut u64,
+    ) -> Result<bool> {
+        self.mapping_checkpoint()?;
+        // This original CPU is stopped. Shared user descendants are retained
+        // by Executor.current_space; high-half monitor entries never change.
+        let changed = unsafe { tables.sync_root(self.tables.root_page(), version) };
+        Ok(changed)
+    }
+    fn invalidate_shared(&mut self) -> Result<()> {
+        // WHvRun has returned to this original owner. A same-value CR3 flush
+        // is safe even inside a partially saved monitor; it alters no GPR/FP
+        // state and the private supervisor mappings remain present.
+        let _measurement = profile::enter("shared_tlb_flush");
+        self.set64(WHvX64RegisterCr3, self.tables.root_address())?;
+        self.tlb_pending = TlbFlush::None;
+        self.tlb_inflight = TlbFlush::Full;
+        self.cpu.ram.put(
+            MAILBOX + monitor::TLB_MODE_OFFSET as usize,
+            &0u64.to_le_bytes(),
+        );
+        self.after_flush();
+        Ok(())
+    }
+    fn detach_shared(&mut self) -> Result<()> {
+        self.mapping_checkpoint()?;
+        let root = self.tables.root_page().pointer();
+        // SAFETY: stopped private root; clear only the shared user half. Flush
+        // the original CPU before its final shared-mm lease can be dropped.
+        for i in 0..256 {
+            unsafe {
+                (&*root.as_ptr().add(i).cast::<std::sync::atomic::AtomicU64>())
+                    .store(0, std::sync::atomic::Ordering::Release);
+            }
+        }
+        self.invalidate_shared()
+    }
+    #[cfg(test)]
     pub(super) fn new_address_space(&self) -> Result<AddressSpace> {
         Self::new_tables(&self.cpu).map(AddressSpace)
     }
+    #[cfg(test)]
     pub(super) fn switch_address_space(&mut self, space: AddressSpace) -> Result<AddressSpace> {
         self.mutable_checkpoint()?;
         self.after_flush();
@@ -537,10 +583,21 @@ impl Machine {
         self.tlb_pending = TlbFlush::Full;
         Ok(AddressSpace(std::mem::replace(&mut self.tables, space.0)))
     }
+    #[cfg(test)]
     pub(super) fn retire_address_space(&mut self, space: AddressSpace) {
         self.after_flush();
         self.retired_spaces.push(space);
         self.tlb_pending = TlbFlush::Full;
+    }
+    fn retired_spaces_pending(&self) -> bool {
+        #[cfg(test)]
+        {
+            !self.retired_spaces.is_empty()
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
     }
     fn after_flush(&mut self) {
         // Only the trusted monitor clears this word, after executing the flush.
@@ -559,6 +616,7 @@ impl Machine {
                 unsafe {
                     self.tables.after_flush();
                 }
+                #[cfg(test)]
                 self.retired_spaces.clear();
             }
         }
@@ -566,7 +624,7 @@ impl Machine {
     fn prepare_tlb_entry(&mut self) {
         self.after_flush();
         let mut request = self.tlb_pending.merge(self.tlb_inflight);
-        if self.tables.retired_pages() != 0 || !self.retired_spaces.is_empty() {
+        if self.tables.retired_pages() != 0 || self.retired_spaces_pending() {
             request = TlbFlush::Full;
         }
         let (mode, address, category) = match request {
@@ -644,12 +702,12 @@ impl Machine {
         self.stop == Stop::Mailbox
     }
     pub(super) fn flush_user_tables(&mut self) -> Result<()> {
-        assert!(matches!(self.stop, Stop::User | Stop::Monitor));
+        self.mapping_checkpoint()?;
         self.after_flush();
         if self.tlb_pending != TlbFlush::None
             || self.tlb_inflight != TlbFlush::None
             || self.tables.retired_pages() != 0
-            || !self.retired_spaces.is_empty()
+            || self.retired_spaces_pending()
         {
             // Native probe proves same-value CR3 writes invalidate hot removed
             // and downgraded PTEs. This also covers a monitor interrupted after
@@ -693,12 +751,14 @@ impl Machine {
     }
     /// Bind an admitted canonical Runtime page. The caller retains its storage
     /// while any execution can use this stopped root, matching TablePage's lease.
+    #[cfg(test)]
     pub(super) fn map(&mut self, address: u64, physical: Option<(u64, bool, bool)>) -> Result<()> {
         self.mapping_checkpoint()?;
         self.after_flush();
         self.edit_mapping(address, physical)
     }
     /// Batch independent leaves under Runtime's uniform private RW proof.
+    #[cfg(test)]
     pub(super) fn map_range(
         &mut self,
         address: u64,
@@ -1073,10 +1133,6 @@ impl Machine {
     #[cfg(test)]
     fn root_address(&self) -> u64 {
         self.tables.root_address()
-    }
-    #[cfg(test)]
-    fn retired_space_count(&self) -> usize {
-        self.retired_spaces.len()
     }
     pub(super) fn debug_status(&self) -> u64 {
         self.cpu.ram.word(MAILBOX + 0xc0)

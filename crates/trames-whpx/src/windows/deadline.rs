@@ -100,6 +100,21 @@ impl Interrupt {
         })
     }
     pub const MEMORY: u8 = crate::run_request::MEMORY;
+    pub const TLB: u8 = crate::run_request::TLB;
+    pub fn request_tlb(&self) -> Result<bool> {
+        let running = self.requested.request_tlb();
+        if running {
+            self.cancellation.cancel()?;
+        }
+        Ok(running)
+    }
+    pub fn take_tlb(&self) -> bool {
+        self.requested.take_tlb()
+    }
+    pub fn running(&self) -> bool {
+        self.requested.running()
+    }
+
     pub fn take_requests(&self) -> u8 {
         self.requested.take()
     }
