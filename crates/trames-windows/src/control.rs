@@ -156,6 +156,9 @@ pub(super) struct Server {
 }
 impl Server {
     pub fn bind(path: &Path, wayland: Option<Wayland>) -> io::Result<Self> {
+        if let Some(server) = &wayland {
+            server.server_side_decorations(true)?;
+        }
         if fs::symlink_metadata(path).is_ok() {
             trames_platform::local_record::socket_key(path)?;
             fs::remove_file(path)?;
