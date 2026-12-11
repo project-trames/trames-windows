@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One hardware owner and architectural TLB acknowledgement domain per mm.
-use super::{deadline::Interrupt, writes::Writes, Page, Partition};
+use super::{Page, Partition, deadline::Interrupt, writes::Writes};
 use crate::{Error, Result};
-use parking_lot::{Condvar, Mutex, RwLock};
+use parking_lot::{Mutex, RwLock};
 use std::sync::{
+    Arc,
     atomic::{
         AtomicBool, AtomicU64,
         Ordering::{Acquire, Relaxed, Release},
     },
-    Arc, Weak,
 };
 use trames_execution::GuestAbi;
 use trames_memory::{
-    parallel::{Registry, View},
     HardwareWriteFrame, Memory, MemoryError,
+    parallel::{Registry, View},
 };
 use trames_x86_64::shared_paging::SharedTables;
 
@@ -32,10 +32,7 @@ pub(super) struct SharedSpace {
     // Leases are registered on mm switches only, not per fault or instruction.
     // Existing Requests' single-byte RUNNING/TLB handshake orders cancellation
     // against native entry; stopped leases keep their pending TLB bit latched.
-    cpus: RwLock<[Weak<Interrupt>; 64]>,
-    acknowledgements: [AtomicU64; 64],
-    wait: Mutex<()>,
-    changed: Condvar,
+    tlb: trames_memory::TlbDomain<Interrupt>,
 }
 impl trames_memory::ExecutionState for SharedSpace {
     fn invalidate_instructions(&self) { /* amd64 coherent instruction fetch */
@@ -61,15 +58,13 @@ impl trames_memory::ExecutionState for SharedSpace {
                 if self.has_writes.load(Relaxed) {
                     let mut writes = self.writes.write();
                     let addresses: Vec<_> = writes
-                        .bindings
-                        .keys()
-                        .copied()
+                        .addresses()
                         .filter(|address| range.contains(address))
                         .collect();
                     for address in addresses {
                         writes.replace(address, None);
                     }
-                    self.has_writes.store(!writes.bindings.is_empty(), Relaxed);
+                    self.has_writes.store(!writes.is_empty(), Relaxed);
                 }
                 Ok(self.tables.tlb_generation())
             }
@@ -135,10 +130,7 @@ impl SharedSpace {
                 has_writes: AtomicBool::new(false),
                 ranges_enabled: AtomicBool::new(false),
                 poisoned: AtomicBool::new(false),
-                cpus: RwLock::new(std::array::from_fn(|_| Weak::new())),
-                acknowledgements: std::array::from_fn(|_| AtomicU64::new(0)),
-                wait: Mutex::new(()),
-                changed: Condvar::new(),
+                tlb: Default::default(),
             }))
         })?;
         // Freeze/reconcile once under the original joined Memory custody. A
@@ -194,7 +186,7 @@ impl SharedSpace {
         super::profile::count("shared_pages_examined", stats.examined);
         super::profile::count("shared_pages_changed", stats.changed);
         super::profile::count("sync_chunks_retired", stats.retired);
-        let addresses: Vec<_> = self.writes.read().bindings.keys().copied().collect();
+        let addresses: Vec<_> = self.writes.read().addresses().collect();
         for address in addresses {
             let token = if self
                 .tables
@@ -232,81 +224,44 @@ impl SharedSpace {
         }
         let mut writes = self.writes.write();
         writes.replace(address, token);
-        self.has_writes.store(!writes.bindings.is_empty(), Relaxed);
+        self.has_writes.store(!writes.is_empty(), Relaxed);
     }
     pub fn publish(&self, memory: &View) -> Result<()> {
         if !self.has_writes.load(Relaxed) {
             memory.mark_hardware_private_writes();
             return Ok(());
         }
+        let _measurement = super::profile::enter("publish");
         self.writes
             .read()
             .publish(memory)
             .map_err(|e| Error(e.to_string()))
     }
     pub fn register(&self, slot: usize, interrupt: &Arc<Interrupt>) {
-        self.cpus.write()[slot] = Arc::downgrade(interrupt);
+        self.tlb.register(slot, interrupt);
     }
     pub fn unregister(&self, slot: usize) {
-        self.cpus.write()[slot] = Weak::new();
-        self.notify();
+        self.tlb.unregister(slot);
     }
     pub fn acknowledge(&self, slot: usize, generation: u64) {
-        self.acknowledgements[slot].store(generation, Release);
-        self.notify();
+        self.tlb.acknowledge(slot, generation);
     }
     pub fn notify(&self) {
-        let _wait = self.wait.lock();
-        self.changed.notify_all();
+        self.tlb.notify();
     }
     pub fn request_peers(
         &self,
         slot: usize,
         generation: u64,
     ) -> Result<Vec<(usize, Arc<Interrupt>)>> {
-        let peers: Vec<_> = self
-            .cpus
-            .read()
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != slot)
-            .filter_map(|(i, weak)| weak.upgrade().map(|cpu| (i, cpu)))
-            .collect();
-        let mut running = Vec::new();
-        for (i, cpu) in peers {
-            if self.acknowledgements[i].load(Acquire) < generation && cpu.request_tlb()? {
-                running.push((i, cpu));
-            }
-        }
-        Ok(running)
+        self.tlb.request_peers(slot, generation)
     }
     pub fn wait_peers(
         &self,
         peers: &[(usize, Arc<Interrupt>)],
         generation: u64,
-        mut service: impl FnMut() -> Result<()>,
+        service: impl FnMut() -> Result<()>,
     ) -> Result<()> {
-        let mut wait = self.wait.lock();
-        loop {
-            drop(wait);
-            service()?;
-            wait = self.wait.lock();
-            // A stopped peer's pending TLB bit prevents native reentry until it
-            // flushes. Thus mutually faulting writers cannot deadlock here.
-            let registered = self.cpus.read();
-            let complete = peers.iter().all(|(i, cpu)| {
-                self.acknowledgements[*i].load(Acquire) >= generation
-                    || !cpu.running()
-                    || registered[*i].upgrade().is_none_or(|current| !Arc::ptr_eq(&current, cpu))
-            });
-            drop(registered);
-            // A CPU may already be running a different mm by the time its old
-            // writer wakes. Leaving this registry also proves root detachment;
-            // waiting on that CPU's unrelated RUNNING state could never finish.
-            if complete {
-                return Ok(());
-            }
-            self.changed.wait(&mut wait);
-        }
+        self.tlb.wait_peers(peers, generation, service)
     }
 }

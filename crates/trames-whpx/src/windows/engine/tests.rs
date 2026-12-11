@@ -432,7 +432,7 @@ fn private_heap_growth_does_not_regather_every_unchanged_write_token() {
     }
     assert_eq!(executor.pages().len(), 129);
     assert!(
-        executor.space().writes.read().bindings.is_empty(),
+        executor.space().writes.read().is_empty(),
         "canonical private heap needs no per-page publication"
     );
     assert!(
@@ -469,7 +469,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
         assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
         assert!(revision.load(Relaxed) > before);
         assert_eq!(file.read_at(0, 8).unwrap(), 73u64.to_le_bytes());
-        assert_eq!(executor.space().writes.read().bindings.len(), 1);
+        assert_eq!(executor.space().writes.read().addresses().count(), 1);
     }
     // Finish the final structural join before measuring data-only joins.
     let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE + 16);
@@ -488,7 +488,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
     memory.protect(DATA, PAGE as u64, Permissions::R).unwrap();
     let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE);
     assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
-    assert!(executor.space().writes.read().bindings.is_empty());
+    assert!(executor.space().writes.read().is_empty());
     let before = revision.load(Relaxed);
     memory
         .map(DATA + 0x40000, PAGE as u64, Permissions::RW)
@@ -1231,7 +1231,7 @@ fn migrated_worker_reuses_shared_ram_and_its_mm_publication_membership() {
     assert_eq!(second.pages().len(), 10);
     assert!(second.pages().contains_key(&external));
     assert!(!second.pages().contains_key(&(external + PAGE as u64)));
-    assert_eq!(second.space().writes.read().bindings.len(), 1);
+    assert_eq!(second.space().writes.read().addresses().count(), 1);
     assert!(
         revision.load(Relaxed) > before,
         "shared writable providers publish for the complete mm"

@@ -143,3 +143,13 @@ impl trames_execution::ExecutionInterrupt for Interrupt {
         }
     }
 }
+
+impl trames_memory::TlbInterrupt for Interrupt {
+    type Error = Error;
+    fn request_tlb(&self) -> Result<bool> {
+        Interrupt::request_tlb(self)
+    }
+    fn running(&self) -> bool {
+        Interrupt::running(self)
+    }
+}
