@@ -181,5 +181,12 @@ was introduced. [Evidence](whpx-v6-stage4b-20261211/evidence.zip) and its
 correctness logs, all formal/diagnostic results and selected ETW data. Original
 full configs, claim keys, raw ETL and raw frame buffers are excluded.
 
-HVF private TTBR1 isolation was independently validated and pushed as Mac
-`b20e0d7`; shared TTBR0, ARM BBM/shootdown and full Stage 4A acceptance remain.
+Subsequent Stage 4A completes shared HVF TTBR0 and ARM BBM/shootdown with
+74 native tests passing. Its matched 12-core Mac Release reaches 4386/18209
+versus current native 4577/20616 (88.32% multi), with +18.84% multi over the
+matched private-table control. See the
+[Mac Stage 4A report](https://github.com/project-trames/trames-mac/blob/main/docs/validation/hvf-v6-shared-ttbr0-20261211.md).
+These results do not close the Windows failures above. Later common protocol
+and metadata integration rebuilds are recorded separately in
+[installed Dev validation](runtime-pin-metadata-v6-20261211.md); the historic
+Stage 4B score remains tied to its original executable.
