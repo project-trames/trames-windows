@@ -58,7 +58,7 @@ the available content width. Maximum dialog/content widths remain bounded.
   Both the network-save and wizard workflows were rerun after this final fix.
 
 Original TOML bytes restored; task networks removed; all Dev guests stopped.
-Stable **configuration** bytes also match the initial snapshot. Stable program
+Stable **configuration text** also matches the initial snapshot. Stable program
 hashes differ because a separate installation from `trames-win-stable-stage`
 occurred at 2026-12-11 15:29:12 UTC, retaining Runtime `aa993e62`. The seven changed
 file hashes and observed installation metadata are explicitly archived; whole-run
@@ -95,3 +95,13 @@ WAN facilities were followed by all-target strict Clippy and network unit tests
 on all three targets (Apple 228 / Linux 229 / Windows 232 passed; the WAN benchmark
 is explicitly invoked and otherwise ignored). No Phase 2 engine/repository was
 started. Four product main lines now pin the validated network implementation.
+
+
+Final installed receipt: clean Dev product `e1890e0a3e430af94969d548ba485b90223afe29`,
+Runtime `d67ea63780486100fc5216b5b211f9071ac5ecaf`, `dirty=false`. Core executable/
+GUI/GPU hashes and the exact dialog source SHA are in `final-install-evidence.zip`.
+Installed doctor/offline help pass; every original Dev TOML byte is restored, all
+Dev guests are stopped and task network profiles are absent. Stable program hashes
+match the separately observed installation, and its configuration text matches the
+initial snapshot. The receipt commit is documentation-only; installed source
+identity remains the tested code commit above, without another rebuild.
