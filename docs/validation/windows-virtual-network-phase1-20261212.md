@@ -1,7 +1,8 @@
 # Windows virtual network Phase 1 / creation wizard (2026-12-12)
 
-Runtime production `5b9b199d`; paired pin `30725227` only adds the already
-executed guest fixture and its validation record. Existing installed Dev and its
+Final paired Runtime `d67ea637`. Initial guest acceptance used production
+`5b9b199d`; later pins add the executed fixtures, golden baselines, and test-only
+WAN controls. Default production network behavior is unchanged by those controls. Existing installed Dev and its
 Alpine/CTS images were used; no extra deployment or registry.
 
 ## Product behavior
@@ -46,11 +47,15 @@ the available content width. Maximum dialog/content widths remain bounded.
   after verifying executable + creation time. Genuine NTFS `p2` AF_UNIX reparse
   remains; restart cleans it and full TCP/UDP to its still-running peer recovers.
 - Host direct DNS/HTTPS and none-mode denial pass.
-- Actual WinUI opens/closes; network/interop pages inspected. Accessible controls
-  navigate source -> configuration -> review and cancel without creating an
-  environment. Wide/narrow-window screenshots show all card borders, selection
-  glyphs and text; no horizontal clipping. Manager preview/save uses the actual
-  backend protocol; network form pointer interaction is not claimed.
+- Actual WinUI accessible controls create an internal network, select bridge,
+  edit a port rule, preview TOML, validate/save, and delete the network. The saved
+  manifest is independently checked through the installed CLI. Original bytes
+  are restored after UI acceptance. No new environment is created.
+- Creation wizard source/configuration/review navigation, wide/narrow windows,
+  and long rootfs-path review all pass. Screenshots show complete card borders,
+  selection glyphs and wrapped text. Long save-confirmation values now occupy a
+  wrapping row beneath the field name, avoiding squeezed/invisible field labels.
+  Both the network-save and wizard workflows were rerun after this final fix.
 
 Original TOML bytes restored; task networks removed; all Dev guests stopped.
 Stable **configuration** bytes also match the initial snapshot. Stable program
@@ -65,7 +70,28 @@ screenshots; it excludes original TOML backups, registry/private state and brows
 content. `evidence.sha256` authenticates it. Shared fixture:
 `runtime/tests/fixtures/network-phase1.rs`.
 
-Three-platform golden performance baselines remain outstanding; Phase 2 has not
-started. Existing Apple/Linux app build checks are reused for the paired pin:
-production API unchanged; shared DNS regression and strict Clippy passed on all
-three native hosts.
+Three-platform golden baselines are complete in the shared report
+`runtime/docs/validation/virtual-network-phase1-20261211.md` (Runtime main also
+contains a later documentation-only clarification of UDP saturation loss).
+405 records complete, all TCP bytes match. The real 50 ms IP delay comparison
+shows median 256 KiB / 64 KiB ratios of Mac 3.08x, Linux 1.79x, Windows 2.32x.
+Saturation UDP loss remains explicitly measured; completed rows do not imply
+zero UDP loss. Real guest paced UDP round trips deliver every record.
+
+Additional isolation acceptance uses actual listening host TCP **and UDP**
+oracles: both succeed from NAT, then receive zero traffic from internal. These
+positive controls distinguish denied egress from an ordinary closed host port.
+
+The completion archive contains final UI screenshots, source SHA, zero-warning
+WinUI build log, oracle logs and restoration assertions; original TOML/private
+backups and TOML-preview screenshots are excluded. Its SHA-256 is recorded in
+`completion-evidence.sha256`. The existing Dev was rebuilt from the committed
+main source, with no Stable promotion. Reusable cold/live guest acceptance is in
+`scripts/validation/network_phase1/`; formatting is checked for exact AST equality
+with the programs executed on the physical Windows host.
+
+Apple/Linux app checks and unchanged integration suites are reused. The test-only
+WAN facilities were followed by all-target strict Clippy and network unit tests
+on all three targets (Apple 228 / Linux 229 / Windows 232 passed; the WAN benchmark
+is explicitly invoked and otherwise ignored). No Phase 2 engine/repository was
+started. Four product main lines now pin the validated network implementation.

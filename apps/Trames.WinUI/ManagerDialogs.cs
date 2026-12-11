@@ -151,7 +151,8 @@ internal static class ManagerDialogs
         IReadOnlyList<FieldChange> changes)
     {
         var dialog = MakeDialog(owner, S.T("Save configuration?"));
-        var body = new StackPanel { Spacing = 12, MinWidth = 500 };
+        dialog.Resources["ContentDialogMaxWidth"] = 720.0;
+        var body = new StackPanel { Spacing = 12, MaxWidth = 640 };
         body.Children.Add(Ui.Label($"{envName} — {S.T("The running environment continues unchanged. Saved settings apply on the next start.")}", 13, secondary: true, scope: owner));
 
         if (changes.Count == 0)
@@ -168,9 +169,13 @@ internal static class ManagerDialogs
                     FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
                     FontSize = 12.5,
                     Foreground = Ui.ThemeBrush("TextPrimary", owner),
-                    VerticalAlignment = VerticalAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
                 };
-                return Ui.SettingRow(change.Path, null, diffText, owner);
+                var row = new StackPanel { Spacing = 6, Margin = new Thickness(16, 12, 16, 12) };
+                row.Children.Add(Ui.Label(change.Path, 12.5, semiBold: true, scope: owner));
+                row.Children.Add(diffText);
+                return row;
             }).ToArray();
 
             body.Children.Add(new ScrollViewer
@@ -505,9 +510,11 @@ internal static class ManagerDialogs
                     "debian" => "Debian Linux (amd64)",
                     _ => rootfsPath,
                 };
+                var sourceValue = Ui.Label(sourceLabel, 13, secondary: true, scope: owner);
+                sourceValue.MaxWidth = 300;
                 container.Children.Add(Ui.CardGroup([
                     Ui.SettingRow(S.T("Environment name"), null, Ui.Label(envName.Trim(), 13.5, semiBold: true, scope: owner), owner),
-                    Ui.SettingRow(S.T("Source"), null, Ui.Label(sourceLabel, 13, secondary: true, scope: owner), owner),
+                    Ui.SettingRow(S.T("Source"), null, sourceValue, owner),
                     Ui.SettingRow(S.T("CPU cores"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.cpus", selectedCpus), 13, scope: owner), owner),
                     Ui.SettingRow(S.T("Memory"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.memory", selectedMemory), 13, scope: owner), owner),
                 ], owner));
