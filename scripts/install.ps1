@@ -34,6 +34,8 @@ if (Test-Path $cli) {
 New-Item -ItemType Directory -Force $destination | Out-Null
 & robocopy $source $destination /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "Application copy failed: $LASTEXITCODE" }
+# Robocopy success codes 1..7 must not escape as PowerShell script failures.
+$global:LASTEXITCODE = 0
 [IO.File]::WriteAllText((Join-Path $destination 'trames-channel'), $Channel.ToLowerInvariant() + "`n", [Text.UTF8Encoding]::new($false))
 $metadata = $null
 if (Test-Path (Join-Path $source 'trames-build.json')) { $metadata = Get-Content (Join-Path $source 'trames-build.json') -Raw | ConvertFrom-Json }
