@@ -328,6 +328,36 @@ enum Packet {
     Resize(Option<(u16, u16)>),
     Written(usize),
 }
+impl State {
+    fn reserve(&mut self, index: usize, console: bool) -> Option<Vec<u8>> {
+        self.refill();
+        if self.running || self.closed || self.eof || self.error.is_some() {
+            return None;
+        }
+        let chunk = if index == 0 {
+            if self.repeat.is_some() || self.bytes.len() > CAPACITY - CHUNK {
+                return None;
+            }
+            Vec::new()
+        } else {
+            if self.bytes.is_empty() {
+                return None;
+            }
+            let mut chunk: Vec<u8> = self.bytes.iter().take(CHUNK).copied().collect();
+            if console && !self.finishing {
+                chunk.truncate(complete_utf8_prefix(&chunk));
+                if chunk.is_empty() {
+                    return None;
+                }
+            }
+            chunk
+        };
+        // The byte decision and operation reservation are one original
+        // resource mutation, before another writer can publish a job.
+        self.running = true;
+        Some(chunk)
+    }
+}
 impl Stream {
     fn kick(self: &Arc<Self>) {
         let Some(executor) = self.executor.get() else {
@@ -340,35 +370,12 @@ impl Stream {
             },
             Executor::Native => None,
         };
-        let chunk = {
-            let mut state = self.state.lock().unwrap();
-            state.refill();
-            if state.running || state.closed || state.eof || state.error.is_some() {
-                return;
-            }
-            let chunk = if self.index == 0 {
-                if state.repeat.is_some() || state.bytes.len() > CAPACITY - CHUNK {
-                    return;
-                }
-                Vec::new()
-            } else {
-                if state.bytes.is_empty() {
-                    return;
-                }
-                let mut chunk: Vec<u8> = state.bytes.iter().take(CHUNK).copied().collect();
-                if self.console && !state.finishing {
-                    chunk.truncate(complete_utf8_prefix(&chunk));
-                    if chunk.is_empty() {
-                        return;
-                    }
-                }
-                chunk
-            };
-            // The byte decision and operation reservation are one original
-            // resource mutation, before another writer can publish a job.
-            state.running = true;
-            chunk
-        };
+        let chunk = self.state.lock().unwrap().reserve(self.index, self.console);
+        if let Some(chunk) = chunk {
+            self.submit(chunk, runtime);
+        }
+    }
+    fn submit(self: &Arc<Self>, chunk: Vec<u8>, runtime: Option<Arc<dyn FileExecutor>>) {
         let job = Box::new(Job {
             stream: self.clone(),
             chunk,
@@ -510,7 +517,7 @@ impl Stream {
         }
     }
     fn complete(self: &Arc<Self>, result: Result<Packet, Errno>) {
-        let output = {
+        let next = {
             let mut state = self.state.lock().unwrap();
             state.running = false;
             state.epoch = state.epoch.wrapping_add(1);
@@ -555,12 +562,26 @@ impl Stream {
                     Err(error) => state.error = Some(error),
                 }
             }
-            self.index != 0 && !state.closed && !state.bytes.is_empty() && state.error.is_none()
+            // Reserve the next output under the same lock that retires this
+            // completion. Readiness must never observe an idle gap between
+            // two chunks of one queued native output stream.
+            if self.index != 0 {
+                state.reserve(self.index, self.console)
+            } else {
+                None
+            }
         };
-        self.readiness.notify_atomic();
-        if output {
-            self.kick();
+        if let Some(chunk) = next {
+            match self.executor.get() {
+                Some(Executor::Native) => self.submit(chunk, None),
+                Some(Executor::Runtime(source)) => match source.upgrade() {
+                    Some(source) => self.submit(chunk, Some(source)),
+                    None => self.complete(Err(Errno(5))),
+                },
+                None => unreachable!("completed console job owns its executor"),
+            }
         }
+        self.readiness.notify_atomic();
     }
 }
 // Standalone exec has no guest executor: use the Windows native I/O workers,
