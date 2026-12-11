@@ -40,7 +40,25 @@ Trames Windows runs unmodified Linux `amd64` environments on Windows hosts throu
 * **WinUI 3 Launcher & Native Desktop Windows**: Native WinUI 3 environment manager (list, create, start/stop, settings, terminal, app launcher) with per-environment presentation processes, Wayland window titles, direct SHM icon to `HICON` conversion, and HiDPI/scaling support.
 * **Native Vulkan Compute & GPU Compositing**: Hardware Vulkan compute and Wayland GPU surface compositing inside WinUI windows (validated on NVIDIA RTX 4070 SUPER and Intel UHD 770), mixing GPU and SHM planes with discrete-GPU preference and cross-process device-identity matching.
 * **Distros & Systemd**: Hardware-validated Alpine `amd64` and Debian `amd64` (including unmodified Debian `systemd` PID 1 boot, D-Bus, services, and graceful shutdown), persistent state, package management, and desktop apps (`foot`, GTK 3 Demo, Firefox).
+* **Private Networks**: Named bridge networks with NAT or internal isolation, scoped DNS names, and TCP/UDP host publication gated by the environment request and independent host grant. The CLI and WinUI edit the same atomic configuration.
 * **Unified CLI & Native Console**: Foreground ELF execution, distro creation, background sessions, interactive PTY shells in Windows Terminal / system console, binary-safe redirected pipes, and atomic TOML configuration (`env config get`/`set --preview`).
+
+### Private networks
+
+```powershell
+trames-dev network create work
+trames-dev env config set alpine-native network.mode bridge network.bridge work
+trames-dev env grant alpine-native ports on
+trames-dev env config set alpine-native interop.ports.enabled true
+trames-dev env publish alpine-native 127.0.0.1:8080 80 tcp
+trames-dev env start alpine-native
+```
+
+Use `network create work --internal` for bridge-local traffic and DNS without
+outbound NAT or external DNS forwarding. Members resolve by name and `.trames`
+aliases. `network ls --json`, `inspect`, and `remove` use the shared registry.
+Port rules and grants apply on the next start; stopping releases their host
+listeners. WinUI exposes the same network selection, rules and authorization.
 
 ### Current Scope & Parity Notes
 

@@ -133,6 +133,8 @@ internal sealed class BackendClient
                 if (net.TryGetProperty("members", out var m) && m.ValueKind == JsonValueKind.Array)
                     foreach (var item in m.EnumerateArray())
                         if (item.GetString() is { } s) members.Add(s);
+                if (net.TryGetProperty("members", out var memberMap) && memberMap.ValueKind == JsonValueKind.Object)
+                    foreach (var item in memberMap.EnumerateObject()) members.Add(item.Name);
                 networks.Add(new NetworkDescriptor(name, nat, members));
             }
         }

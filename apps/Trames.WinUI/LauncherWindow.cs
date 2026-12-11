@@ -1245,6 +1245,7 @@ internal sealed class LauncherWindow : Window
         var sections = new List<(string Section, List<FieldDescriptor> Fields)>();
         foreach (var field in snapshot.Fields)
         {
+            if (field.Path == "network.publish") continue;
             if (row.Type == "android" && field.Path.StartsWith("session.", StringComparison.Ordinal))
                 continue;
             var group = sections.FirstOrDefault(s => s.Section == field.Section);
@@ -1271,6 +1272,51 @@ internal sealed class LauncherWindow : Window
             }
             contentCanvas.Children.Add(Ui.Section(S.T(sectionKey), Ui.CardGroup(settingRows, windowRoot), windowRoot));
         }
+        RenderPublications(row);
+    }
+
+    private JsonArray PublicationRules(EnvironmentRow row)
+    {
+        var raw = EffectiveValue(row, "network.publish");
+        if (raw is JsonArray array) return (JsonArray)array.DeepClone();
+        return JsonNode.Parse(ManagerModelHelpers.FormatValue(raw) is { Length: > 0 } text ? text : "[]") as JsonArray ?? new JsonArray();
+    }
+
+    private void RenderPublications(EnvironmentRow row)
+    {
+        if (ManagerModelHelpers.FormatValue(EffectiveValue(row, "network.mode")) != "bridge") return;
+        var rules = PublicationRules(row);
+        var controls = new List<UIElement>();
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var index = i;
+            var rule = rules[i];
+            var remove = Ui.IconTextButton("\uE74D", S.T("Remove"));
+            AutomationProperties.SetAutomationId(remove, $"network.publish.remove.{index}");
+            remove.Click += (_, _) =>
+            {
+                var current = PublicationRules(row);
+                current.RemoveAt(index);
+                RecordChange(row, "network.publish", current);
+                Render();
+            };
+            var title = $"{rule?["protocol"]?.ToString().ToUpperInvariant()}  {rule?["host"]} → {rule?["guest"]}";
+            controls.Add(Ui.SettingRow(title, null, remove, windowRoot, "\uE968"));
+        }
+        var add = Ui.IconTextButton("\uE710", S.T("Publish port"));
+        AutomationProperties.SetAutomationId(add, "network.publish.add");
+        add.Click += async (_, _) =>
+        {
+            var request = await ManagerDialogs.PromptPublicationAsync(windowRoot);
+            if (request is null) return;
+            var current = PublicationRules(row);
+            current.Add(new JsonObject { ["host"] = request.Host, ["guest"] = request.GuestPort, ["protocol"] = request.Protocol });
+            RecordChange(row, "network.publish", current);
+            Render();
+        };
+        controls.Add(Ui.SettingRow(S.T("Port publication"), S.T("Rules and grants apply when the environment next starts."), add, windowRoot, "\uE968"));
+        contentCanvas.Children.Add(Ui.Section(S.T("Port publication"), Ui.CardGroup(controls, windowRoot), windowRoot,
+            S.T("Host listening requires the port request in Configuration and the independent ports grant in Host Interop.")));
     }
 
     private FrameworkElement BuildFieldControl(EnvironmentRow row, FieldDescriptor field)
@@ -1335,7 +1381,17 @@ internal sealed class LauncherWindow : Window
                     ? (object)(picked == "true")
                     : (field.Path == "network.bridge" && string.IsNullOrEmpty(picked) ? null : picked);
                 RecordChange(row, field.Path, typed);
-                if (field.Path == "network.mode") Render();
+                if (field.Path == "network.mode")
+                {
+                    if (picked != "bridge")
+                    {
+                        RecordChange(row, "network.bridge", null);
+                        RecordChange(row, "network.publish", new JsonArray());
+                    }
+                    else if (string.IsNullOrEmpty(ManagerModelHelpers.FormatValue(EffectiveValue(row, "network.bridge"))) && snapshot.Networks.Count > 0)
+                        RecordChange(row, "network.bridge", snapshot.Networks[0].Name);
+                    Render();
+                }
             };
             return combo;
         }
@@ -1435,11 +1491,10 @@ internal sealed class LauncherWindow : Window
             if (hasLiveCaps)
             {
                 var granted = ManagerModelHelpers.UnwrapNode(ManagerModelHelpers.GetConfigNode(row.Grants, cap.Key)) is true;
-                var allowed = requested && granted;
                 var combo = new ComboBox { Width = 156 };
                 combo.Items.Add(S.T("Not allowed"));
                 combo.Items.Add(S.T("Allowed"));
-                combo.SelectedIndex = allowed ? 1 : 0;
+                combo.SelectedIndex = granted ? 1 : 0;
                 combo.IsEnabled = string.IsNullOrEmpty(row.GrantsError) && !HasActiveWork(row.Key);
                 var capturedCap = cap.Key;
                 combo.SelectionChanged += async (_, _) =>
@@ -1450,7 +1505,7 @@ internal sealed class LauncherWindow : Window
                         ["_manager", "permission", row.RawPath, capturedCap, allow ? "on" : "off", row.Revision],
                         switchToActivity: false);
                 };
-                capRows.Add(Ui.SettingRow(S.T(cap.Title), S.T(cap.Help), combo, windowRoot, "\uE72E"));
+                capRows.Add(Ui.SettingRow(S.T(cap.Title), S.T(cap.Help) + (requested ? "" : " · " + S.T("Enable this capability in Configuration before use.")), combo, windowRoot, "\uE72E"));
             }
             else
             {
@@ -1554,13 +1609,29 @@ internal sealed class LauncherWindow : Window
     // Global Pages: Networks & Trames Settings
     // -------------------------------------------------------------------------
 
+    private Button CreateNetworkButton()
+    {
+        var create = Ui.IconTextButton("\uE710", S.T("Create network"));
+        create.IsEnabled = !HasActiveWork("networks");
+        AutomationProperties.SetAutomationId(create, "network.create");
+        create.Click += async (_, _) =>
+        {
+            var request = await ManagerDialogs.PromptNetworkAsync(windowRoot);
+            if (request is null) return;
+            var args = new List<string> { "network", "create", request.Name };
+            if (request.Internal) args.Add("--internal");
+            await RunJobAsync("networks", request.Name, S.T("Creating network…"), args, switchToActivity: false);
+        };
+        return create;
+    }
+
     private void RenderNetworksPage()
     {
         RenderHeader(
             S.T("Networks"),
             S.T("Trames-owned private networks; no Windows Hyper-V bridge is created."),
             null,
-            []);
+            [CreateNetworkButton()]);
 
         if (!string.IsNullOrEmpty(snapshot.NetworksError))
         {
@@ -1573,14 +1644,25 @@ internal sealed class LauncherWindow : Window
         foreach (var net in snapshot.Networks)
         {
             var help = $"{(net.Nat ? S.T("External access through NAT") : S.T("Internal network only"))} · {net.Members.Count}";
-            netRows.Add(Ui.SettingRow(net.Name, help, Ui.Badge(net.Nat ? "NAT" : "Internal", false, windowRoot), windowRoot, "\uE839"));
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            controls.Children.Add(Ui.Badge(net.Nat ? "NAT" : S.T("Internal"), false, windowRoot));
+            var remove = Ui.IconTextButton("\uE74D", S.T("Remove"));
+            remove.IsEnabled = !HasActiveWork("networks");
+            AutomationProperties.SetAutomationId(remove, $"network.remove.{net.Name}");
+            remove.Click += async (_, _) =>
+            {
+                if (await ManagerDialogs.ConfirmAsync(windowRoot, S.T("Remove network"), $"{net.Name} · {S.T("Stop attached environments before removing a network.")}", S.T("Remove")))
+                    await RunJobAsync("networks", net.Name, S.T("Removing network…"), ["network", "remove", net.Name], switchToActivity: false);
+            };
+            controls.Children.Add(remove);
+            netRows.Add(Ui.SettingRow(net.Name, help, controls, windowRoot, "\uE839"));
         }
         if (netRows.Count == 0)
         {
             netRows.Add(Ui.SettingRow(
                 S.T("No private networks"),
-                S.T("Windows private bridge network management is not yet connected. Environments use Direct Windows networking (host) or isolated (none)."),
-                Ui.Badge("host / none", false, windowRoot),
+                S.T("Create a network, then select bridge mode in an environment's configuration."),
+                Ui.Badge("host / bridge / none", false, windowRoot),
                 windowRoot,
                 "\uE839"));
         }

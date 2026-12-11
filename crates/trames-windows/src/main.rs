@@ -26,18 +26,23 @@ fn main() -> std::process::ExitCode {
             print!("{HELP}");
             Ok(0)
         }
-        [arg] if arg == "--version" || arg == "-V" => {
-            channel::Channel::installed().map(|channel| {
-                println!("trames-windows {} ({})", env!("CARGO_PKG_VERSION"), channel.name());
+        [arg] if arg == "--version" || arg == "-V" => channel::Channel::installed()
+            .map(|channel| {
+                println!(
+                    "trames-windows {} ({})",
+                    env!("CARGO_PKG_VERSION"),
+                    channel.name()
+                );
                 0
-            }).map_err(|error| trames_whpx::Error(error.to_string()))
-        }
+            })
+            .map_err(|error| trames_whpx::Error(error.to_string())),
         [arg] if arg == "doctor" => trames_whpx::probe().map(|report| {
             println!("{report}");
             0
         }),
         [arg] if arg == "smoke" => smoke().map(|_| 0),
         [command, args @ ..] if command == "run" => run(args),
+        [command, args @ ..] if command == "network" => network(args),
         [command, args @ ..] if command == "env" || command == "_manager" => {
             product(args, command == "_manager")
         }
@@ -103,3 +108,14 @@ mod manager;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod exec;
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod networks;
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn network(args: &[std::ffi::OsString]) -> trames_whpx::Result<u8> {
+    product::network(args).map_err(|e| trames_whpx::Error(e.to_string()))
+}
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn network(_: &[std::ffi::OsString]) -> trames_whpx::Result<u8> {
+    trames_whpx::probe().map(|_| 0)
+}

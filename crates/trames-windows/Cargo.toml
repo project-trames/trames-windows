@@ -23,6 +23,7 @@ trames-vfs = { path = "../../runtime/crates/trames-vfs", features = ["guest-amd6
 trames-shared = { path = "../../runtime/crates/trames-shared" }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_Networking_WinSock"] }
 
+trames-net = { path = "../../runtime/crates/trames-net" }
 trames-distro = { path = "../../runtime/crates/trames-distro", features = ["guest-amd64"] }
 trames-platform = { path = "../../runtime/crates/trames-platform" }
 trames-host = { path = "../../runtime/crates/trames-host", features = ["guest-amd64"] }

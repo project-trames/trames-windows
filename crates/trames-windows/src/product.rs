@@ -33,12 +33,22 @@ fn snapshot(r: &Registry) -> Result<serde_json::Value> {
     let mut rows = Vec::new();
     for (path, identity) in r.instances()? {
         match registry::load(&path) {
-            Ok(config) => rows.push(serde_json::json!({"path":path,"config":config,"running":r.running(&identity.uuid)?,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"error":null})),
+            Ok(config) => {
+                let (grants, grants_error) = match super::networks::grants(&path, &config) {
+                    Ok(g) => (Some(g), None), Err(e) => (None, Some(e.to_string())),
+                };
+                rows.push(serde_json::json!({"path":path,"config":config,"running":r.running(&identity.uuid)?,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"grants":grants,"grants_error":grants_error,"error":null}));
+            },
             Err(error) => rows.push(serde_json::json!({"path":path,"config":{"environment":{"name":identity.name,"uuid":identity.uuid},"image":{"distribution":identity.distribution}},"running":false,"error":error.to_string()})),
         }
     }
+    let (networks, networks_error) = match trames_distro::networks::Networks::at(&r.root).listing()
+    {
+        Ok(n) => (n, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
     Ok(
-        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","capabilities":[],"fields":super::manager::fields()}),
+        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","networks":networks,"networks_error":networks_error,"capabilities":[{"key":"ports","title":"Port management","help":"Authorize host port publication; changes apply on restart","device":"port-forward"}],"fields":super::manager::fields()}),
     )
 }
 fn catalog(distribution: &str) -> Result<(&'static str, &'static str)> {
@@ -189,6 +199,17 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
 }
 pub(super) fn validate(config: &Manifest) -> Result<()> {
     config.validate()?;
+    let mut published = std::collections::BTreeSet::new();
+    for p in &config.network.publish {
+        if p.host.port() == 0 || !published.insert((&p.protocol, p.host)) {
+            return Err(
+                "published host endpoints must use nonzero, unique protocol/address ports".into(),
+            );
+        }
+    }
+    if let Some(name) = &config.network.bridge {
+        registry::name(name)?;
+    }
     if config.environment.kind != trames_distro::boot::Target::Linux
         || config.boot.mode == model::Init::Android
     {
@@ -199,11 +220,6 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
     config.components.thunking.resolve(false)?;
     if config.components.audio || config.components.audio_input || !config.mounts.is_empty() {
         return Err("requested native audio or host mount is not yet available on Windows".into());
-    }
-    if config.network.mode == model::NetworkMode::Bridge {
-        return Err(
-            "use host or none while the Windows product network manager is being connected".into(),
-        );
     }
     Ok(())
 }
@@ -216,6 +232,7 @@ struct Prepared {
     environment: Vec<String>,
     config: Manifest,
     init: Option<trames_distro::systemd::Monitor>,
+    _network: Option<trames_net::Fabric>,
 }
 fn prepare(
     r: &Registry,
@@ -278,10 +295,7 @@ fn prepare(
         vfs.enable_dxg(backend)?;
     }
     config.kernel.apply(&vfs)?;
-    vfs.configure_network(match config.network.mode {
-        model::NetworkMode::None => trames_vfs::NetworkMode::Off,
-        _ => trames_vfs::NetworkMode::Full,
-    })?;
+    let network = super::networks::assemble(r, directory, &config, &mut vfs)?;
     let systemd = config.boot.mode == model::Init::Systemd;
     trames_distro::systemd::ensure_machine_identity(&mut vfs)?;
     let init = if systemd {
@@ -432,6 +446,7 @@ fn prepare(
         environment,
         config,
         init,
+        _network: network,
     })
 }
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -700,6 +715,17 @@ fn put(r: &Registry, name: &str, host: &str, guest: &str, executable: bool) -> R
     println!("Imported {guest}");
     Ok(())
 }
+pub(super) fn network(args: &[OsString]) -> Result<u8> {
+    let args = args
+        .iter()
+        .map(|s| {
+            s.to_str()
+                .map(str::to_owned)
+                .ok_or("arguments must be Unicode")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    super::networks::dispatch(&root()?, &args)
+}
 pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
     let args = args
         .iter()
@@ -711,6 +737,50 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let r = root()?;
     match args.as_slice() {
+        [command, name, capability, value, revision] if manager && command == "permission" => {
+            println!(
+                "{}",
+                super::networks::permission(&r, name, capability, value, Some(revision))?
+            );
+        }
+        [command, name, capability, value] if !manager && command == "grant" => {
+            println!(
+                "{}",
+                super::networks::permission(&r, name, capability, value, None)?
+            );
+        }
+        [command, name] if !manager && command == "grant" => {
+            let directory = selected(&r, name)?;
+            println!(
+                "{}",
+                model::encode(&super::networks::grants(
+                    &directory,
+                    &registry::load(&directory)?
+                )?)?
+            );
+        }
+        [command, name, host, guest, rest @ ..]
+            if !manager && command == "publish" && rest.len() <= 1 =>
+        {
+            super::networks::publication(
+                &r,
+                name,
+                host,
+                Some(guest),
+                rest.first().map_or("tcp", String::as_str),
+            )?;
+        }
+        [command, name, host, rest @ ..]
+            if !manager && command == "unpublish" && rest.len() <= 1 =>
+        {
+            super::networks::publication(
+                &r,
+                name,
+                host,
+                None,
+                rest.first().map_or("tcp", String::as_str),
+            )?;
+        }
         [command, rest @ ..] if !manager && command == "config" => {
             println!("{}", super::manager::cli(&r, rest)?);
         }

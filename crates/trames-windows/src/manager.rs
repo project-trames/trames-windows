@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Cold configuration editing using the original manifest codec and validator.
-use super::product::{Result, validate};
-use serde_json::{Value, json};
+use super::product::{validate, Result};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -22,13 +22,16 @@ pub(super) fn fields() -> Value {
         {"path":"session.cwd","title":"工作目录","kind":"text"},
         {"path":"components.vulkan","title":"Vulkan GPU","kind":"switch"},
         {"path":"display.windows","title":"应用窗口","kind":"bool"},
-        {"path":"network.mode","title":"网络（host / none）","kind":"text"},
+        {"path":"network.mode","title":"网络（host / bridge / none）","kind":"text"},
+        {"path":"network.bridge","title":"Trames 网络","kind":"optional"},
+        {"path":"network.publish","title":"端口发布","kind":"publish"},
+        {"path":"interop.ports.enabled","title":"请求端口发布","kind":"bool"},
         {"path":"boot.mode","title":"启动模式（shell / systemd）","kind":"text"}
     ])
 }
 pub(super) fn revision(directory: &Path) -> Result<String> {
     let mut hash = Sha256::new();
-    for file in ["instance.toml", "env.toml", "effective.toml"] {
+    for file in ["instance.toml", "env.toml", "effective.toml", "grants.toml"] {
         hash.update(file.as_bytes());
         match fs::read(directory.join(file)) {
             Ok(bytes) => {
@@ -60,11 +63,12 @@ fn prepare(directory: &Path, patch: Patch) -> Result<(Manifest, Value)> {
     let mut changes = Vec::new();
     let descriptors = fields();
     for (path, value) in patch.changes {
-        if !descriptors
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|field| field["path"] == path)
+        if path != "network"
+            && !descriptors
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field["path"] == path)
         {
             return Err(format!("unsupported manager field: {path}").into());
         }
@@ -122,29 +126,23 @@ pub(super) fn cli(r: &Registry, args: &[String]) -> Result<Value> {
                 Ok(json!({"revision":revision(&directory)?,"config":config}))
             }
         }
-        [command, name, key, value, rest @ ..] if command == "set" => {
+        [command, name, rest @ ..] if command == "set" => {
             let directory = super::product::selected(r, name)?;
             let _metadata = r.metadata_lock()?;
-            let mut expected = revision(&directory)?;
-            let mut preview = false;
-            let mut at = 0;
-            while at < rest.len() {
-                match rest[at].as_str() {
-                    "--preview" => preview = true,
-                    "--revision" if at + 1 < rest.len() => {
-                        at += 1;
-                        expected = rest[at].clone();
-                    }
-                    _ => return Err("invalid config options; use trames env config --help".into()),
-                }
-                at += 1;
-            }
-            let value =
-                serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.clone()));
+            let edit = super::args::ConfigEdit::parse(rest)?;
+            let expected = edit.revision.unwrap_or(revision(&directory)?);
+            let preview = edit.preview;
             let patch = Patch {
                 version: 1,
                 revision: expected,
-                changes: BTreeMap::from([(key.clone(), value)]),
+                changes: edit
+                    .fields
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let value = serde_json::from_str(&value).unwrap_or(Value::String(value));
+                        (key, value)
+                    })
+                    .collect(),
             };
             let mut reply = apply(r, &directory, patch, !preview)?;
             reply["saved"] = (!preview).into();

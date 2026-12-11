@@ -18,10 +18,65 @@ internal sealed record CreateRequest(
     object? Cpus,
     object? Memory);
 
+internal sealed record NetworkCreateRequest(string Name, bool Internal);
+internal sealed record PortPublishRequest(string Host, int GuestPort, string Protocol);
+
 internal sealed record ImportFileRequest(string HostPath, string GuestPath, bool Executable);
 
 internal static class ManagerDialogs
 {
+    public static async Task<NetworkCreateRequest?> PromptNetworkAsync(FrameworkElement owner)
+    {
+        var dialog = MakeDialog(owner, S.T("Create network"));
+        var body = new StackPanel { Spacing = 12, MinWidth = 400 };
+        var name = new TextBox { Header = S.T("Network name"), PlaceholderText = "work" };
+        var internalOnly = new CheckBox { Content = S.T("Internal network only"), IsChecked = false };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(name, "network.create.name");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(internalOnly, "network.create.internal");
+        body.Children.Add(name);
+        body.Children.Add(internalOnly);
+        body.Children.Add(Ui.Label(S.T("NAT enables external access. Internal networks keep local traffic and DNS only."), 12.5, secondary: true, scope: owner));
+        dialog.Content = body;
+        dialog.PrimaryButtonText = S.T("Create");
+        dialog.CloseButtonText = S.T("Cancel");
+        dialog.IsPrimaryButtonEnabled = false;
+        name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(name.Text);
+        return await dialog.ShowAsync() == ContentDialogResult.Primary
+            ? new NetworkCreateRequest(name.Text.Trim(), internalOnly.IsChecked == true) : null;
+    }
+
+    public static async Task<PortPublishRequest?> PromptPublicationAsync(FrameworkElement owner)
+    {
+        var dialog = MakeDialog(owner, S.T("Publish port"));
+        var body = new StackPanel { Spacing = 12, MinWidth = 400 };
+        var host = new TextBox { Header = S.T("Host address and port"), Text = "127.0.0.1:8080" };
+        var guest = new NumberBox { Header = S.T("Guest port"), Minimum = 1, Maximum = 65535, Value = 80, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var protocol = new ComboBox { Header = S.T("Protocol"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        protocol.Items.Add("TCP"); protocol.Items.Add("UDP"); protocol.SelectedIndex = 0;
+        var error = Ui.Label("", 12.5, scope: owner);
+        error.Foreground = new SolidColorBrush(Ui.ErrorRed);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, "network.publish.host");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(guest, "network.publish.guest");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(protocol, "network.publish.protocol");
+        body.Children.Add(host); body.Children.Add(guest); body.Children.Add(protocol); body.Children.Add(error);
+        dialog.Content = body;
+        dialog.PrimaryButtonText = S.T("Add");
+        dialog.CloseButtonText = S.T("Cancel");
+        PortPublishRequest? request = null;
+        dialog.PrimaryButtonClick += (_, e) =>
+        {
+            if (!System.Net.IPEndPoint.TryParse(host.Text.Trim(), out var endpoint) || endpoint.Port == 0 ||
+                double.IsNaN(guest.Value) || guest.Value < 1 || guest.Value > 65535 || guest.Value != Math.Truncate(guest.Value))
+            {
+                e.Cancel = true;
+                error.Text = S.T("Use a numeric IP address and ports from 1 to 65535.");
+                return;
+            }
+            request = new PortPublishRequest(endpoint.ToString(), (int)guest.Value, protocol.SelectedIndex == 0 ? "tcp" : "udp");
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary ? request : null;
+    }
+
     public static void CopyToClipboard(string text)
     {
         var package = new DataPackage();
@@ -283,7 +338,10 @@ internal static class ManagerDialogs
         var validationError = "";
 
         var dialog = MakeDialog(owner, S.T("New Environment"));
-        var container = new StackPanel { Spacing = 14, MinWidth = 520 };
+        dialog.Resources["ContentDialogMaxWidth"] = 720.0;
+        // The dialog's content presenter subtracts its own padding. A content
+        // MinWidth can exceed that constraint and clip the cards' right edge.
+        var container = new StackPanel { Spacing = 14, MaxWidth = 640 };
         dialog.Content = container;
         dialog.CloseButtonText = S.T("Cancel");
         dialog.DefaultButton = ContentDialogButton.Primary;
@@ -367,6 +425,7 @@ internal static class ManagerDialogs
                             : Ui.ThemeBrush("CardBorder", owner),
                         BorderThickness = new Thickness(selected ? 1.5 : 1),
                     };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "environment.create.source." + choice.Id);
                     var captured = choice.Id;
                     btn.Click += (_, _) =>
                     {
@@ -386,6 +445,7 @@ internal static class ManagerDialogs
                     PlaceholderText = kind == "debian" ? "debian-dev" : kind == "alpine" ? "alpine-dev" : "custom-linux",
                     Text = envName,
                 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(nameBox, "environment.create.name");
                 nameBox.TextChanged += (_, _) => envName = nameBox.Text;
                 container.Children.Add(nameBox);
                 container.Children.Add(Ui.Label(S.T("Use letters, numbers, '-' or '_' (max 40 characters)."), 11.5, secondary: true, scope: owner));
