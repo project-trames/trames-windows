@@ -365,6 +365,7 @@ fn prepare(
             "GDK_BACKEND=wayland".into(),
             "QT_QPA_PLATFORM=wayland".into(),
             "MOZ_ENABLE_WAYLAND=1".into(),
+            trames_wayland::NATIVE_DECORATION_ENV.into(),
         ]);
     }
     if zink {
@@ -384,7 +385,7 @@ fn prepare(
         if wayland.is_some() {
             trames_distro::systemd::file(&mut vfs,
                 b"/run/systemd/system/console-getty.service.d/60-wayland.conf",
-                b"[Service]\nEnvironment=XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland MOZ_ENABLE_WAYLAND=1\n")?;
+                format!("[Service]\nEnvironment=XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland MOZ_ENABLE_WAYLAND=1 {}\n", trames_wayland::NATIVE_DECORATION_ENV).as_bytes())?;
         }
     }
     let mut options = trames_session::RuntimeOptions {
