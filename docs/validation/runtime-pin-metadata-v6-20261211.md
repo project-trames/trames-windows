@@ -3,9 +3,10 @@
 2026-12-11. The Git submodule pin had advanced through the validated v6 work,
 but `runtime-version.json` still declared the early `af703e1d` revision. The
 version metadata now matches the actual submodule at
-`97bd2ff0653225d32485569349a6b2b9a34ad18f`.
+`a9f6bafb830c6fdb23fd2f76cb6df30324213d5c`.
 
-The paired Runtime commit updates execution-boundary checks and their evidence.
+The paired Runtime commits update execution-boundary checks and the complete
+locked dependency notices.
 Its complete `crates` tree is identical to validated `72a1a46d`
 (`31a3b688a88128facb158496431bca2c8bdc2ef9`). The accepted WHPX native tests,
 profiling ON/OFF, and 20-core register/TLB stress are reused; there is no new
