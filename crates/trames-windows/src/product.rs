@@ -383,6 +383,10 @@ fn prepare(
         ]);
     }
     if zink {
+        let vendor = trames_distro::ZINK_VENDOR_MANIFEST;
+        if libc == Some("glibc") && exists(&mut vfs, vendor.as_bytes())? {
+            environment.push(format!("__EGL_VENDOR_LIBRARY_FILENAMES={vendor}"));
+        }
         environment.extend([
             format!("LD_LIBRARY_PATH={}", trames_distro::ZINK_LIBRARY_PATH),
             "GALLIUM_DRIVER=zink".into(),
