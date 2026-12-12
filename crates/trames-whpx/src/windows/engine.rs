@@ -284,6 +284,7 @@ impl Executor {
         }
         let mut chunk = space.tables.lock(va);
         if chunk.satisfies(va, access) {
+            chunk.activate_staged(va);
             super::profile::count("pf_race_hit", 1);
             drop(chunk);
             return Ok(());
@@ -338,6 +339,23 @@ impl Executor {
                         {
                             if let Some(path) = &mut path {
                                 path.classify("pf_extent_64k");
+                            }
+                            // A forward stream may consume one more pre-authorized
+                            // private extent in this same PT without host exits.
+                            // Keep speculative allocation bounded and optional.
+                            if forward && !end.is_multiple_of(RANGE) {
+                                // SAFETY: identical Runtime RW/NX, quota and
+                                // COW admission, under the same mapping guard.
+                                if let Ok(Some(grant)) = unsafe {
+                                    memory.export_hardware_extent(end, EXTENT, || vm.extent())
+                                } {
+                                    if let Some(pt) = chunk
+                                        .stage_extent(end, grant, || vm.control_page())
+                                        .map_err(Self::host)?
+                                    {
+                                        self.machine.grant_window(end, pt).map_err(Self::host)?;
+                                    }
+                                }
                             }
                             chunk.set_version(memory.hardware_mapping_chunk_version(va));
                             memory.mark_hardware_private_writes();
@@ -554,17 +572,27 @@ impl Executor {
         chunk.set_version(_memory.hardware_mapping_chunk_version(va));
         Ok(())
     }
-    fn finish_save(&mut self) -> Result<u8> {
+    fn finish_save(&mut self) -> Result<Option<u8>> {
         // A visible pending hard exception enters the monitor before resuming
         // the current user instruction. A partial save is trusted straight-line
         // code. Retain the original View/bindings until this boundary completes.
         let begin = Instant::now();
-        let _guard = self.timer.arm(Duration::from_millis(50))?;
         for _ in 0..64 {
+            // A staged #PF can IRET without an OUT. Bound reentry and
+            // capture the live user bank if the handler completed locally.
+            let _guard = self.timer.arm(Duration::from_millis(1))?;
             match self.machine.event()? {
-                Event::Doorbell(value) => return Ok(value),
-                Event::Exception { .. } => return Ok(2),
-                Event::Interrupted if begin.elapsed() < Duration::from_millis(50) => {}
+                Event::Doorbell(value) => return Ok(Some(value)),
+                Event::Exception { .. } => return Ok(Some(2)),
+                Event::Interrupted if begin.elapsed() < Duration::from_millis(50) => {
+                    let events = self.machine.events()?;
+                    if !events.pending
+                        && !events.unsupported
+                        && self.machine.location()? == Some(Location::User)
+                    {
+                        return Ok(None);
+                    }
+                }
                 _ => break,
             }
         }
@@ -590,12 +618,12 @@ impl Executor {
             .ok_or_else(|| Error("interrupted outside user/monitor profile".into()))?;
         let event = if pending || location == Location::Saving {
             let event = self.finish_save()?;
-            location = if event == 1 {
-                Location::Restoring
-            } else {
-                Location::Exception
+            location = match event {
+                Some(1) => Location::Restoring,
+                Some(_) => Location::Exception,
+                None => Location::User,
             };
-            Some(event)
+            event
         } else if location == Location::Exception {
             Some(2)
         } else {

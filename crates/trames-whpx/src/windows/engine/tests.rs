@@ -635,6 +635,116 @@ fn short_extent_shares_one_fault_and_keeps_page_borrows_and_cow() {
     native_extent_execution(DATA + EXTENT, EXTENT);
 }
 #[test]
+fn guest_dirty_tracking_skips_clean_joins_and_rearms_on_migration() {
+    let mut vfs = trames_vfs::Vfs::default();
+    let fd = vfs.memfd_create(b"tracked", 0).unwrap();
+    vfs.truncate_fd(fd, PAGE as u64).unwrap();
+    let pages = vfs.mapping_pages(fd, 0, PAGE as u64, true, true).unwrap();
+    let source = pages[0].clone();
+    let mut code = LOAD.to_vec();
+    let store = CODE + code.len() as u64;
+    code.extend_from_slice(&[0x48, 0x83, 0x07, 0x01, 0x0f, 0x05]); // add qword [rdi],1 / syscall
+    let mut memory = memory(&code);
+    memory.unmap(DATA, PAGE as u64).unwrap();
+    memory
+        .map_backed(DATA, pages, true, Permissions::RW, false)
+        .unwrap();
+    memory.write_array(DATA, 0u64.to_le_bytes()).unwrap();
+    let mut registry = Registry::default();
+    let mut workers = [Executor::new().unwrap(), Executor::new().unwrap()];
+    for (index, write) in [true, false, false, true, false, true, true, false]
+        .into_iter()
+        .enumerate()
+    {
+        let mut view = memory.hardware_view(&mut registry).unwrap();
+        view.enable_hardware();
+        let mut state =
+            X86_64UserState::for_exec(if write { store } else { CODE }, 0x7fff_ffff_e000);
+        state.regs.rdi = DATA;
+        let mut before = [0; 8];
+        source.read(0, &mut before).unwrap();
+        let result = workers[index % 2].run(&mut state, &mut view, Duration::from_secs(1));
+        assert!(matches!(result, Outcome::Syscall { .. }), "{result:?}");
+        assert_eq!(
+            workers[index % 2]
+                .space()
+                .writes
+                .read()
+                .tracked_chunks()
+                .count(),
+            1
+        );
+        drop(view);
+        let prev = source.parallel_change_domain().unwrap();
+        memory.commit_parallel().unwrap();
+        let now = source.parallel_change_domain().unwrap();
+        assert_eq!(now != prev, write, "join {index}");
+        let mut after = [0; 8];
+        source.read(0, &mut after).unwrap();
+        assert_eq!(
+            u64::from_le_bytes(after),
+            u64::from_le_bytes(before) + u64::from(write)
+        );
+    }
+}
+
+#[test]
+fn guest_activates_staged_extent_without_a_host_fault_and_revokes_it() {
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, LOAD).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    memory.map(DATA, 3 * EXTENT, Permissions::RW).unwrap();
+    memory.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    let mut executor = Executor::new().unwrap();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let run = |e: &mut Executor, view: &mut View, address| {
+        let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        state.regs.rdi = address;
+        let result = e.run(&mut state, view, Duration::from_secs(1));
+        assert!(matches!(result, Outcome::Syscall { .. }), "{result:?}");
+        assert_eq!(state.regs.rbx, 0);
+    };
+    assert!(view.hardware_ranges_enabled());
+    executor.synchronize(&view).unwrap();
+    executor
+        .map_page(&mut view, DATA + EXTENT - PAGE as u64, Access::Write, CODE)
+        .unwrap();
+    run(&mut executor, &mut view, DATA + EXTENT);
+    assert!(executor.machine.fault_window.is_some());
+    let before = executor.shadow_faults;
+    let hits = |e: &Executor| {
+        e.machine
+            .cpu
+            .ram
+            .word(super::super::MAILBOX + trames_x86_64::monitor::WINDOW_HITS as usize)
+    };
+    let start = hits(&executor);
+    for i in 0..16 {
+        run(
+            &mut executor,
+            &mut view,
+            DATA + 2 * EXTENT + i * PAGE as u64,
+        );
+    }
+    assert_eq!(executor.shadow_faults, before);
+    assert_eq!(hits(&executor), start + 16);
+    drop(view);
+    memory.commit_parallel().unwrap();
+    memory.unmap(DATA + 2 * EXTENT, EXTENT).unwrap();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA + 2 * EXTENT;
+    assert!(matches!(
+        executor.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Fault(Fault::Memory { .. })
+    ));
+}
+
+#[test]
 fn isolated_faults_stay_small_and_descending_runs_can_extend() {
     let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
     memory.map(DATA, 4 * EXTENT, Permissions::RW).unwrap();

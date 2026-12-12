@@ -420,6 +420,9 @@ pub struct Machine {
     partition: Arc<Partition>,
     cpu: Arc<Processor>,
     tables: Tables<Page>,
+    // Supervisor-only alias. Keep the PT itself alive independently of
+    // retired user mappings until the stopped CPU invalidates the alias.
+    fault_window: Option<Arc<Page>>,
     users: BTreeMap<u64, (Page, Permissions)>,
     stop: Stop,
     pending_io: Option<u64>,
@@ -476,6 +479,7 @@ impl Machine {
             partition,
             cpu,
             tables,
+            fault_window: None,
             users: BTreeMap::new(),
             stop: Stop::Initial,
             pending_io: None,
@@ -558,7 +562,39 @@ impl Machine {
         self.after_flush();
         Ok(())
     }
+    fn grant_window(&mut self, va: u64, pt: Arc<Page>) -> Result<()> {
+        self.mapping_checkpoint()?;
+        if !self
+            .fault_window
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, &pt))
+        {
+            // SAFETY: stopped original CPU, fixed supervisor RW/NX leaf in
+            // the monitor subtree. Revoke the previous translation before
+            // releasing its lease. The monitor only changes marked PTEs.
+            unsafe {
+                self.tables.map_supervisor(
+                    monitor::VIRTUAL_BASE + monitor::WINDOW_PT,
+                    pt.physical_address(),
+                    true,
+                    false,
+                    || page(&self.cpu),
+                )
+            }
+            .map_err(|e| Error(e.to_string()))?;
+            self.invalidate_shared()?;
+            self.fault_window = Some(pt);
+        }
+        self.cpu.ram.put(
+            MAILBOX + monitor::WINDOW_SLOT as usize,
+            &((va >> 21) + 1).to_le_bytes(),
+        );
+        Ok(())
+    }
     fn detach_shared(&mut self) -> Result<()> {
+        self.cpu
+            .ram
+            .put(MAILBOX + monitor::WINDOW_SLOT as usize, &0u64.to_le_bytes());
         self.mapping_checkpoint()?;
         let root = self.tables.root_page().pointer();
         // SAFETY: stopped private root; clear only the shared user half. Flush

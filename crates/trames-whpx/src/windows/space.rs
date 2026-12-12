@@ -38,6 +38,15 @@ pub(super) struct SharedSpace {
 impl trames_memory::ExecutionState for SharedSpace {
     fn invalidate_instructions(&self) { /* amd64 coherent instruction fetch */
     }
+    fn harvest_hardware_writes(&self, mark: &mut dyn FnMut(u64)) {
+        if self.has_writes.load(Relaxed) {
+            // Only joined file mappings can own a writer token. Concurrent
+            // anonymous edits cannot cover them. No CPU can install leaves
+            // while the original mm is committing.
+            self.tables
+                .harvest_dirty(self.writes.read().tracked_chunks(), mark);
+        }
+    }
     fn concurrent_mappings(&self) -> bool {
         true
     }
@@ -122,7 +131,7 @@ impl SharedSpace {
                 prepared: Mutex::new(()),
                 version: AtomicU64::new(u64::MAX),
                 publication: std::array::from_fn(|_| AtomicU64::new(u64::MAX)),
-                writes: RwLock::new(Writes::default()),
+                writes: RwLock::new(Writes::with_dirty_tracking()),
                 has_writes: AtomicBool::new(false),
                 ranges_enabled: AtomicBool::new(false),
                 poisoned: AtomicBool::new(false),
