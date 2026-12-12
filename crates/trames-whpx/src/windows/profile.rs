@@ -72,6 +72,10 @@ const OPERATIONS: &[&str] = &[
     "pf_cached",
     "pf_upgrade",
     "pf_range_2m",
+    "pf_extent_64k",
+    "pf_same_va",
+    "pf_history_overflow",
+    "tlb_peer_requests",
     "pf_fast",
     "pf_slow",
     "sync_noop",
@@ -133,6 +137,30 @@ pub(super) fn test_calls(operation: &str) -> u64 {
         .position(|name| *name == operation)
         .unwrap()]
     .load(Relaxed)
+}
+// Opt-in only. One bit per faulted virtual page in this mm, including
+// remaps of a former VA. No guest addresses leave the process. Bound sparse
+// histories and explicitly report missed observations instead of evicting.
+type SeenChunks = parking_lot::Mutex<std::collections::BTreeMap<u64, [u64; 8]>>;
+#[derive(Default)]
+pub(super) struct FaultHistory(OnceLock<Box<[SeenChunks; 16]>>);
+impl FaultHistory {
+    pub(super) fn observe(&self, va: u64) {
+        let chunk = va >> 21;
+        let page = ((va >> 12) & 511) as usize;
+        let shards = self.0.get_or_init(Default::default);
+        let mut seen = shards[chunk as usize % shards.len()].lock();
+        if seen.len() >= 512 && !seen.contains_key(&chunk) {
+            count("pf_history_overflow", 1);
+            return;
+        }
+        let word = &mut seen.entry(chunk).or_default()[page / 64];
+        let bit = 1 << (page % 64);
+        if *word & bit != 0 {
+            count("pf_same_va", 1);
+        }
+        *word |= bit;
+    }
 }
 #[derive(Default)]
 struct Counter {

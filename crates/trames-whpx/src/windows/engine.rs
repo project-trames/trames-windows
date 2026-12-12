@@ -5,6 +5,9 @@ use super::space::SharedSpace;
 use super::{Event, Machine, Partition as Vm};
 use crate::{Error, Result};
 const PAGE: usize = 4096;
+// Windows allocation granularity. A short uniform run uses ordinary
+// 4 KiB leaves so permission changes and holes remain page precise.
+const EXTENT: u64 = super::storage::EXTENT as u64;
 const RANGE: u64 = trames_memory::HARDWARE_MAPPING_CHUNK_SIZE;
 use std::{
     sync::Arc,
@@ -291,6 +294,9 @@ impl Executor {
             "pf_absent"
         });
         let mut path = super::profile::enter("pf_slow");
+        if path.is_some() {
+            space.fault_history.observe(va);
+        }
         let vm = &self.vm;
         if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
             if let Some(range) = unsafe { memory.export_hardware_range(va, || vm.range()) }
@@ -306,6 +312,41 @@ impl Executor {
                 memory.mark_hardware_private_writes();
                 drop(chunk);
                 return Ok(());
+            }
+            // Extend an observed sequential run in either direction. A lone
+            // fault should not commit 16 pages, and the first ordinary leaf
+            // already rules out re-admitting its own extent. Inspect only
+            // the current locked chunk. Runtime still validates the full run.
+            let base = va & !(EXTENT - 1);
+            let end = base + EXTENT;
+            let forward = va == base
+                && !base.is_multiple_of(RANGE)
+                && chunk.satisfies(base - PAGE as u64, Access::Write);
+            let backward = va + PAGE as u64 == end
+                && !end.is_multiple_of(RANGE)
+                && chunk.satisfies(end, Access::Write);
+            if forward || backward {
+                // SAFETY: same hardware View and private demand-zero admission
+                // as the full block. On resource pressure retry just the faulting
+                // page through the ordinary allocator.
+                let extent = unsafe { memory.export_hardware_extent(va, EXTENT, || vm.extent()) };
+                match extent {
+                    Ok(Some(owner)) => {
+                        if chunk
+                            .map_4k_extent(base, owner, || vm.control_page())
+                            .map_err(Self::host)?
+                        {
+                            if let Some(path) = &mut path {
+                                path.classify("pf_extent_64k");
+                            }
+                            chunk.set_version(memory.hardware_mapping_chunk_version(va));
+                            memory.mark_hardware_private_writes();
+                            return Ok(());
+                        }
+                    }
+                    Ok(None) | Err(MemoryError::BackingIo(12)) => {}
+                    Err(error) => return Err(Self::memory(pc, error)),
+                }
             }
         }
         memory

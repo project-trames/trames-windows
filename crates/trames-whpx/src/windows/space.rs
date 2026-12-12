@@ -19,6 +19,7 @@ use trames_x86_64::shared_paging::SharedTables;
 
 pub(super) struct SharedSpace {
     pub tables: SharedTables<Page>,
+    pub(super) fault_history: super::profile::FaultHistory,
     partition: Arc<Partition>,
     #[cfg(test)]
     pub inspections: [std::sync::atomic::AtomicUsize; 2],
@@ -114,6 +115,7 @@ impl SharedSpace {
             let tables = SharedTables::new(36).map_err(|_| MemoryError::InvalidRange)?;
             Ok::<_, MemoryError>(Arc::new(Self {
                 tables,
+                fault_history: Default::default(),
                 partition,
                 #[cfg(test)]
                 inspections: Default::default(),
@@ -250,7 +252,9 @@ impl SharedSpace {
         slot: usize,
         generation: u64,
     ) -> Result<Vec<(usize, Arc<Interrupt>)>> {
-        self.tlb.request_peers(slot, generation)
+        let peers = self.tlb.request_peers(slot, generation)?;
+        super::profile::count("tlb_peer_requests", peers.len());
+        Ok(peers)
     }
     pub fn wait_peers(
         &self,

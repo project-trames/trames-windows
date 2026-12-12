@@ -15,7 +15,7 @@ struct Gates {
     pages: BTreeMap<usize, Leases>,
 }
 pub(super) struct Range {
-    partition: Arc<Partition>,
+    pub(super) partition: Arc<Partition>,
     pointer: usize,
     gpa: u64,
     gates: Mutex<Gates>,

@@ -56,7 +56,7 @@ impl Executor {
         for (va, binding) in self.space().tables.bindings() {
             if let Some(owner) = binding.range {
                 let range = ranges
-                    .entry(va & !(RANGE - 1))
+                    .entry(va & !(owner.len() as u64 - 1))
                     .or_insert_with(|| TestRange {
                         owner: Arc::downgrade(&owner),
                         mapped: [0; 8],
@@ -630,6 +630,37 @@ fn native_registered_private_page_retires_old_gpa_before_hardware_reentry() {
 fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     native_extent_execution(DATA, RANGE);
 }
+#[test]
+fn short_extent_shares_one_fault_and_keeps_page_borrows_and_cow() {
+    native_extent_execution(DATA + EXTENT, EXTENT);
+}
+#[test]
+fn isolated_faults_stay_small_and_descending_runs_can_extend() {
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(DATA, 4 * EXTENT, Permissions::RW).unwrap();
+    let mut registry = Registry::default();
+    let mut view = memory.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    e.synchronize(&view).unwrap();
+    for i in [0, 1, 3] {
+        e.map_page(&mut view, DATA + i * EXTENT, Access::Write, CODE)
+            .unwrap();
+    }
+    assert_eq!(e.space().tables.mapped_pages(), 3);
+    e.map_page(
+        &mut view,
+        DATA + 3 * EXTENT - PAGE as u64,
+        Access::Write,
+        CODE,
+    )
+    .unwrap();
+    assert_eq!(
+        e.ranges()[&(DATA + 2 * EXTENT)].pages(),
+        EXTENT as usize / PAGE
+    );
+    assert_eq!(e.space().tables.mapped_pages(), 3 + EXTENT as usize / PAGE);
+}
 fn native_extent_execution(base: u64, length: u64) {
     let load = |e: &mut Executor, memory: &mut Memory, registry: &mut Registry, expected: u64| {
         let mut view = memory.hardware_view(registry).unwrap();
@@ -646,15 +677,28 @@ fn native_extent_execution(base: u64, length: u64) {
     memory.map(CODE, 4096, Permissions::RW).unwrap();
     memory.write(CODE, LOAD).unwrap();
     memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    let prefix = if length == EXTENT { PAGE as u64 } else { 0 };
     memory
-        .map(base, length.max(0x20000), Permissions::RW)
+        .map(base - prefix, length + prefix, Permissions::RW)
         .unwrap();
     memory.prepare_hardware().unwrap();
     let mut registry = Registry::default();
     registry.use_hardware();
     let mut e = Executor::new().unwrap();
+    if prefix != 0 {
+        let mut view = memory.hardware_view(&mut registry).unwrap();
+        view.enable_hardware();
+        e.synchronize(&view).unwrap();
+        e.map_page(&mut view, base - prefix, Access::Write, CODE)
+            .unwrap();
+        drop(view);
+        memory.commit_parallel().unwrap();
+    }
     load(&mut e, &mut memory, &mut registry, 0);
     let owner = e.ranges()[&base].owner.upgrade().unwrap();
+    assert_eq!(owner.len() as u64, length);
+    assert_eq!(e.is_user_2m(base), length == RANGE);
+    assert_eq!(e.ranges()[&base].pages(), length as usize / PAGE);
     let faults = e.shadow_faults;
     let mut bulk_view = memory.hardware_view(&mut registry).unwrap();
     bulk_view.enable_hardware();

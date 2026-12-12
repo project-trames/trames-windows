@@ -6,6 +6,7 @@ use std::sync::Weak;
 use trames_memory::{HardwareStorage, HardwareWait, MemoryError, SharedMapping};
 use trames_platform::fd::{AsRawFd, RawFd};
 const PAGE: usize = 4096;
+pub(super) const EXTENT: usize = 64 * 1024;
 const FIRST_GPA: u64 = 0x4000_0000;
 mod dense;
 mod private;
@@ -35,6 +36,7 @@ pub(super) struct Pool {
     imports: Mutex<BTreeMap<(u64, u64, u64), Weak<Storage>>>,
     private: private::Allocator,
     dense: dense::Allocator,
+    extents: dense::SlotAllocator<EXTENT>,
 }
 enum Backing {
     Private(private::Page),
