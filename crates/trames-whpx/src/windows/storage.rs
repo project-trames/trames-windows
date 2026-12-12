@@ -30,13 +30,27 @@ struct Leases {
     generation: u64,
     waiters: Vec<Arc<HardwareWait>>,
 }
+type ImportKey = (u64, u64, u64);
+type Imports = Mutex<BTreeMap<ImportKey, Weak<Storage>>>;
+const IMPORT_SHARDS: usize = 32;
+
 #[derive(Default)]
 pub(super) struct Pool {
     addresses: Mutex<Addresses>,
-    imports: Mutex<BTreeMap<(u64, u64, u64), Weak<Storage>>>,
+    imports: [Imports; IMPORT_SHARDS],
     private: private::Allocator,
     dense: dense::Allocator,
     extents: dense::SlotAllocator<EXTENT>,
+}
+impl Pool {
+    // A file page (or canonical driver pointer) has one GPA and one borrow
+    // gate, even across address spaces. Only collide on the lock, never on
+    // the lookup: all three original key fields still participate in equality.
+    fn imports_for(&self, (volume, file, offset): ImportKey) -> &Imports {
+        let page = offset / PAGE as u64;
+        let hash = (file ^ volume.rotate_left(17)).wrapping_mul(0x9e3779b97f4a7c15);
+        &self.imports[((hash >> 32) ^ page ^ (page >> 9)) as usize % IMPORT_SHARDS]
+    }
 }
 enum Backing {
     Private(private::Page),
@@ -53,7 +67,7 @@ struct Storage {
     backing: ManuallyDrop<Backing>,
     mapped: bool,
     retired: std::sync::atomic::AtomicBool,
-    import_key: OnceLock<(u64, u64, u64)>,
+    import_key: OnceLock<ImportKey>,
 }
 // SAFETY: stable retained private RAM/file mapping, shared per-physical-page
 // alias exclusion, and synchronous native GPA map/unmap. Original SharedPage
@@ -185,7 +199,7 @@ impl Drop for Storage {
         // Detach public lookup before retirement. Existing host borrows retain
         // Storage, and Runtime's joined mapping transition retires CPU aliases.
         if let Some(key) = self.import_key.get().copied() {
-            let mut imports = self.partition.storage.imports.lock().unwrap();
+            let mut imports = self.partition.storage.imports_for(key).lock().unwrap();
             if imports
                 .get(&key)
                 .is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self))
@@ -433,10 +447,12 @@ impl Partition {
     fn import_key(
         self: &Arc<Self>,
         mapping: SharedMapping,
-        key: (u64, u64, u64),
+        key: ImportKey,
     ) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
         let storage = {
-            let mut imports = self.storage.imports.lock().unwrap();
+            let wait = super::profile::enter("import_wait");
+            let mut imports = self.storage.imports_for(key).lock().unwrap();
+            drop(wait);
             if let Some(storage) = imports.get(&key).and_then(Weak::upgrade) {
                 storage
             } else {
@@ -558,6 +574,53 @@ mod tests {
         assert!(bw.ready());
     }
     #[test]
+    fn concurrent_imports_share_one_gate_without_serializing_adjacent_pages() {
+        let vm = Partition::shared().unwrap();
+        let file = trames_shared::SharedFile::anonymous().unwrap();
+        file.set_len(65536).unwrap();
+        let page = unsafe { SharedMapping::from_shared_file(file.map(0, 65536).unwrap()) };
+        let barrier = std::sync::Barrier::new(8);
+        let aliases = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        vm.import(page.clone()).unwrap()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let gpa = aliases[0].physical_address();
+        assert!(aliases.iter().all(|alias| alias.physical_address() == gpa));
+        let original = vm.storage.addresses.lock().unwrap().owners[&gpa]
+            .upgrade()
+            .unwrap();
+        let (volume, file, offset) = *original.import_key.get().unwrap();
+        let guard = vm
+            .storage
+            .imports_for((volume, file, offset))
+            .lock()
+            .unwrap();
+        assert!(vm
+            .storage
+            .imports_for((volume, file, offset + PAGE as u64))
+            .try_lock()
+            .is_ok());
+        drop(guard);
+        aliases[0].begin_host_access();
+        let wait = vm
+            .wait_for_lease(aliases[1].physical_address())
+            .unwrap()
+            .0
+            .unwrap();
+        aliases[0].end_host_access();
+        assert!(wait.ready());
+    }
+    #[test]
     fn original_file_aliases_share_a_physical_gate_and_keep_their_own_pointers() {
         let vm = Partition::shared().unwrap();
         let file = trames_shared::SharedFile::anonymous().unwrap();
@@ -580,24 +643,23 @@ mod tests {
         l.end_host_access();
         assert!(vm.wait_for_lease(l.physical_address()).unwrap().0.is_some());
         r.end_host_access();
-        let candidates: Vec<_> = vm
-            .storage
-            .imports
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(key, weak)| (*key, weak.clone()))
-            .collect();
-        let (key, original) = candidates
-            .into_iter()
-            .filter_map(|(key, weak)| weak.upgrade().map(|owner| (key, owner)))
-            .find(|(_, storage)| storage.gpa == l.physical_address())
+        let original = vm.storage.addresses.lock().unwrap().owners[&l.physical_address()]
+            .upgrade()
             .unwrap();
+        let key = *original.import_key.get().unwrap();
+        assert!(
+            vm.storage.imports_for(key).lock().unwrap()[&key].ptr_eq(&Arc::downgrade(&original))
+        );
         assert_eq!(original.hosts.lock().unwrap().count, 0);
         drop(original);
         drop(l);
         drop(r);
-        assert!(!vm.storage.imports.lock().unwrap().contains_key(&key));
+        assert!(!vm
+            .storage
+            .imports_for(key)
+            .lock()
+            .unwrap()
+            .contains_key(&key));
     }
     #[test]
     fn dense_private_slots_share_registration_but_reuse_zeroes_and_page_gates() {

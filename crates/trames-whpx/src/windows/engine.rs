@@ -19,8 +19,9 @@ use trames_kernel::signal::x86_64::{classify_exception, Exception};
 #[cfg(test)]
 use trames_memory::HardwareRange;
 use trames_memory::{
-    parallel::View, Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait,
-    HardwareWriteFrame, MemoryError, Permissions,
+    parallel::{HardwareAdmission, View},
+    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, HardwareWriteFrame,
+    MemoryError, Permissions,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -282,7 +283,9 @@ impl Executor {
         {
             return Ok(());
         }
+        let lock_wait = super::profile::enter("pf_table_wait");
         let mut chunk = space.tables.lock(va);
+        drop(lock_wait);
         if chunk.satisfies(va, access) {
             chunk.activate_staged(va);
             super::profile::count("pf_race_hit", 1);
@@ -367,16 +370,14 @@ impl Executor {
                 }
             }
         }
-        memory
-            .check(address, 1, access)
-            .map_err(|error| Self::memory(pc, error))?;
+        let export = super::profile::enter("pf_export");
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
         let created = std::cell::Cell::new(false);
         let zero = std::cell::Cell::new(false);
-        let (owner, info) = unsafe {
-            memory.export_hardware_page_with_mapping(
-                va,
+        let HardwareAdmission { owner, info, write } = unsafe {
+            memory.admit_hardware_page(
+                address,
                 access,
                 |bytes| {
                     created.set(true);
@@ -394,6 +395,7 @@ impl Executor {
             )
         }
         .map_err(|error| Self::memory(pc, error))?;
+        drop(export);
         super::profile::count(
             if !created.get() {
                 "pf_retained"
@@ -422,11 +424,6 @@ impl Executor {
                 "amd64 cannot map a Runtime page without read permission",
             ));
         }
-        let write = info
-            .writable
-            .then(|| memory.hardware_write_frame(va))
-            .transpose()
-            .map_err(|error| Self::memory(pc, error))?;
         if info.permissions.execute {
             vm.publish_code(owner.physical_address(), owner.pointer())
                 .map_err(Self::host)?;
