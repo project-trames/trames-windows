@@ -143,6 +143,7 @@ internal static class Ui
         };
         if (accent && Application.Current.Resources.TryGetValue("AccentButtonStyle", out var style) && style is Style s)
             button.Style = s;
+        AutomationProperties.SetName(button, text);
         if (!string.IsNullOrEmpty(automationId))
             AutomationProperties.SetAutomationId(button, automationId);
         return button;
