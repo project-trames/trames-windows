@@ -11,6 +11,7 @@ const FIRST_GPA: u64 = 0x4000_0000;
 mod dense;
 mod private;
 mod range;
+mod window;
 #[derive(Default)]
 struct Addresses {
     next: u64,
@@ -20,6 +21,7 @@ struct Addresses {
     retired: BTreeMap<u64, Backing>,
     ranges: BTreeMap<u64, Weak<range::Range>>,
     free_ranges: Vec<u64>,
+    free_windows: Vec<u64>,
 }
 #[derive(Default)]
 struct Leases {
@@ -38,6 +40,7 @@ const IMPORT_SHARDS: usize = 32;
 pub(super) struct Pool {
     addresses: Mutex<Addresses>,
     imports: [Imports; IMPORT_SHARDS],
+    windows: [window::Windows; IMPORT_SHARDS],
     private: private::Allocator,
     dense: dense::Allocator,
     extents: dense::SlotAllocator<EXTENT>,
@@ -56,6 +59,7 @@ enum Backing {
     Private(private::Page),
     Dense(dense::Page),
     Imported(SharedMapping),
+    Window(Arc<window::Window>, usize),
 }
 
 struct Storage {
@@ -80,13 +84,15 @@ impl Storage {
             Backing::Private(page) => page.pointer() as usize,
             Backing::Dense(page) => page.pointer() as usize,
             Backing::Imported(mapping) => mapping.pointer() as usize,
+            Backing::Window(window, offset) => window.pointer(*offset),
         };
-        let dense = match &backing {
+        let slot = match &backing {
+            Backing::Window(window, offset) => Some((window.gpa(*offset), true)),
             Backing::Private(page) | Backing::Dense(page) => Some((page.gpa(), page.premapped)),
             _ => None,
         };
-        let gpa = if let Some((gpa, _)) = dense {
-            if matches!(&backing, Backing::Private(_)) {
+        let gpa = if let Some((gpa, _)) = slot {
+            if !matches!(&backing, Backing::Dense(_)) {
                 partition.storage.addresses.lock().unwrap().live += 1;
             }
             gpa
@@ -115,8 +121,8 @@ impl Storage {
             retired: std::sync::atomic::AtomicBool::new(false),
             import_key: OnceLock::new(),
         };
-        if !dense.is_some_and(|(_, premapped)| premapped) {
-            storage.map(if dense.is_some() {
+        if !slot.is_some_and(|(_, premapped)| premapped) {
+            storage.map(if slot.is_some() {
                 "map_storage_reuse"
             } else {
                 "map_storage_imported"
@@ -139,7 +145,7 @@ impl Storage {
         let _storage_new =
             (reason != "map_borrow_restore").then(|| super::profile::enter("map_storage_new"));
         let writable = match &*self.backing {
-            Backing::Private(_) | Backing::Dense(_) => true,
+            Backing::Private(_) | Backing::Dense(_) | Backing::Window(..) => true,
             Backing::Imported(mapping) => mapping.writable(),
         };
         let flags = WHvMapGpaRangeFlagRead
@@ -217,11 +223,27 @@ impl Drop for Storage {
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .gpa_mapped;
+        if matches!(&backing, Backing::Window(..)) {
+            // A sibling can still own this registration. Retire only the
+            // logical page, and never remove a concurrent re-import's owner.
+            let mut addresses = self.partition.storage.addresses.lock().unwrap();
+            if addresses
+                .owners
+                .get(&self.gpa)
+                .is_some_and(|w| std::ptr::eq(w.as_ptr(), self))
+            {
+                addresses.owners.remove(&self.gpa);
+            }
+            addresses.live -= 1;
+            drop(addresses);
+            drop(backing);
+            return;
+        }
         let recycle = mapped
             && known_mapped
             && match &mut backing {
                 Backing::Private(page) | Backing::Dense(page) => page.try_recycle(),
-                Backing::Imported(_) => false,
+                Backing::Imported(_) | Backing::Window(..) => false,
             };
         if recycle {
             let mut addresses = self.partition.storage.addresses.lock().unwrap();
@@ -456,8 +478,10 @@ impl Partition {
             if let Some(storage) = imports.get(&key).and_then(Weak::upgrade) {
                 storage
             } else {
-                let storage = Storage::new(self, Backing::Imported(mapping.clone()))
-                    .map_err(|_| MemoryError::BackingIo(12))?;
+                let backing = window::Window::backing(self, &mapping, key)
+                    .unwrap_or_else(|| Backing::Imported(mapping.clone()));
+                let storage =
+                    Storage::new(self, backing).map_err(|_| MemoryError::BackingIo(12))?;
                 storage.import_key.set(key).unwrap();
                 imports.insert(key, Arc::downgrade(&storage));
                 storage

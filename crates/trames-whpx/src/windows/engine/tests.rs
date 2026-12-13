@@ -1655,25 +1655,45 @@ fn vdso_getcpu_descriptor_follows_the_runtime_slot_without_register_calls() {
 
 #[test]
 fn native_out_rip_probe_bypasses_deferred_completion() {
-    use super::super::{WHV_RUN_VP_EXIT_CONTEXT, WHvRunVpExitReasonX64IoPortAccess, WHvX64RegisterRip};
+    use super::super::{
+        WHvRunVpExitReasonX64IoPortAccess, WHvX64RegisterRip, WHV_RUN_VP_EXIT_CONTEXT,
+    };
     let mut machine = Machine::new().unwrap();
-    let code = [0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x49, 0x89, 0xc4, 0xb8, 110, 0, 0, 0, 0x0f, 0x05];
-    machine.map_page(CODE, &code, super::super::Permissions::RX).unwrap();
-    machine.restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000)).unwrap();
+    let code = [
+        0xb8, 39, 0, 0, 0, 0x0f, 0x05, 0x49, 0x89, 0xc4, 0xb8, 110, 0, 0, 0, 0x0f, 0x05,
+    ];
+    machine
+        .map_page(CODE, &code, super::super::Permissions::RX)
+        .unwrap();
+    machine
+        .restore_user(&X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000))
+        .unwrap();
     machine.register_traffic.clear();
-    assert!(matches!(machine.run().unwrap(), super::super::Exit::Syscall));
+    assert!(matches!(
+        machine.run().unwrap(),
+        super::super::Exit::Syscall
+    ));
     assert_eq!(machine.register_traffic.sets.get(), 0);
     let doorbell = super::super::monitor::VIRTUAL_BASE + 0x200;
     let native_rip = machine.get64(WHvX64RegisterRip).unwrap();
-    assert!(native_rip == doorbell || native_rip == doorbell + 2, "unexpected native RIP {native_rip:#x}");
+    assert!(
+        native_rip == doorbell || native_rip == doorbell + 2,
+        "unexpected native RIP {native_rip:#x}"
+    );
     let advanced = native_rip == doorbell + 2;
     if !advanced {
         let mut exit = WHV_RUN_VP_EXIT_CONTEXT::default();
         // SAFETY: sole creator-thread CPU, stopped at an authenticated monitor
         // OUT; no guest RAM borrow or scheduler token. Deliberately bypass the
         // Machine wrapper's pending_io RIP completion for this one native run.
-        let status = unsafe { machine.partition.api.run(machine.partition.handle, machine.cpu.id,
-            (&raw mut exit).cast(), std::mem::size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32) };
+        let status = unsafe {
+            machine.partition.api.run(
+                machine.partition.handle,
+                machine.cpu.id,
+                (&raw mut exit).cast(),
+                std::mem::size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
+            )
+        };
         super::super::check(status, "independent OUT continuation probe").unwrap();
         assert_eq!(exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
         assert_eq!(exit.VpContext.Rip, doorbell);
@@ -1681,7 +1701,10 @@ fn native_out_rip_probe_bypasses_deferred_completion() {
         assert_eq!((io.PortNumber, io.Rax as u8), (0xf4, 1));
         assert_eq!(machine.register_traffic.sets.get(), 0);
         machine.syscall_return(77).unwrap();
-        assert!(matches!(machine.run().unwrap(), super::super::Exit::Syscall));
+        assert!(matches!(
+            machine.run().unwrap(),
+            super::super::Exit::Syscall
+        ));
         let state = machine.checkpoint_user().unwrap();
         assert_eq!((state.orig_rax, state.regs.r12), (110, 77));
         assert_eq!(machine.register_traffic.sets.get(), 1);
@@ -3615,4 +3638,54 @@ fn twenty_native_readers_fault_after_completed_unmap_and_atomic_notification() {
     });
     assert!(space.tables.binding(LIVE).is_none());
     assert_eq!(space.tables.retired_count(), 0);
+}
+
+#[test]
+fn shared_window_neighbor_runs_during_a_single_page_host_borrow() {
+    let mut m = memory(&[0x48, 0x8b, 0x1f, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+    let file = trames_shared::SharedFile::anonymous().unwrap();
+    file.set_len(65536).unwrap();
+    let base =
+        unsafe { trames_memory::SharedMapping::from_shared_file(file.map(0, 65536).unwrap()) };
+    unsafe {
+        base.pointer().cast::<u64>().write(7);
+        base.pointer().add(PAGE).cast::<u64>().write(11);
+    }
+    let next = DATA + PAGE as u64;
+    m.map(next, PAGE as u64, Permissions::RW).unwrap();
+    m.import_mapping(DATA, (2 * PAGE) as u64, base).unwrap();
+    m.prepare_hardware().unwrap();
+    let mut registry = Registry::default();
+    registry.use_hardware();
+    let mut view = m.hardware_view(&mut registry).unwrap();
+    view.enable_hardware();
+    let mut e = Executor::new().unwrap();
+    let mut state = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 7);
+    let first = e.pages()[&DATA].owner.upgrade().unwrap();
+    first.begin_host_access();
+    state.regs.rip = CODE;
+    state.regs.rdi = next;
+    let result = e.run(&mut state, &mut view, Duration::from_secs(1));
+    first.end_host_access();
+    assert!(matches!(result, Outcome::Syscall { .. }), "{result:?}");
+    assert_eq!(state.regs.rbx, 11);
+    let second = e.pages()[&next].owner.upgrade().unwrap();
+    assert_eq!(
+        second.physical_address(),
+        first.physical_address() + PAGE as u64
+    );
+    assert!(!e.pages().contains_key(&(next + PAGE as u64)));
+    state.regs.rip = CODE;
+    state.regs.rdi = DATA;
+    assert!(matches!(
+        e.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
+    assert_eq!(state.regs.rbx, 7);
 }

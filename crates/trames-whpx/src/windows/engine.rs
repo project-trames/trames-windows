@@ -370,6 +370,10 @@ impl Executor {
                 }
             }
         }
+        // with_mapping_read still pins this View's VMA, access rights and
+        // backing generation. Runtime serializes physical export on the page,
+        // so unrelated leaves need not wait for source I/O or WHP registration.
+        drop(chunk);
         let export = super::profile::enter("pf_export");
         // SAFETY: caller owns the original hardware View. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
@@ -427,6 +431,20 @@ impl Executor {
         if info.permissions.execute {
             vm.publish_code(owner.physical_address(), owner.pointer())
                 .map_err(Self::host)?;
+        }
+        let wait = super::profile::enter("pf_install_wait");
+        let mut chunk = space.tables.lock(va);
+        drop(wait);
+        // Another fault or prefill can have installed a stronger leaf. Keep
+        // its publication token, and drop our retained alias outside the lock.
+        if chunk.satisfies(va, access) {
+            chunk.activate_staged(va);
+            drop(chunk);
+            super::profile::count("pf_install_race", 1);
+            return Ok(());
+        }
+        if !owner.is_live() {
+            return Err(Self::host("retired storage during WHPX leaf admission"));
         }
         // Publish provider/code dirty membership before a sibling CPU can
         // observe the present leaf and store without taking this shard lock.
@@ -562,6 +580,11 @@ impl Executor {
                 .map_err(Self::host)?;
         }
         let mut chunk = space.tables.lock(va);
+        // The neighbor probe runs outside the lock. Do not replace a leaf
+        // already installed by a demand fault or a competing prefill.
+        if chunk.satisfies(va, Access::Read) {
+            return Ok(());
+        }
         space.record_write(va, write);
         chunk
             .map_4k(va, owner.clone(), info, || self.vm.control_page())
