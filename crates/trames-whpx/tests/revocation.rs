@@ -8,3 +8,10 @@ mod common;
 fn joined_mapping_revocation() {
     common::amd64::<trames_whpx::Cpu>(&mut Default::default());
 }
+
+#[path = "../../../runtime/tests/abi/amd64_dirty.rs"]
+mod dirty;
+#[test]
+fn shared_dirty_rearm() {
+    dirty::run::<trames_whpx::Cpu>();
+}

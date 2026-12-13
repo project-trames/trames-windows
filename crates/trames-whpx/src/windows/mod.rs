@@ -5,7 +5,6 @@ mod context;
 mod cpu;
 mod engine;
 mod features;
-mod writes;
 mod xsave;
 pub use cpu::{Cpu, Engine};
 mod deadline;

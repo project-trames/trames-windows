@@ -432,7 +432,7 @@ fn private_heap_growth_does_not_regather_every_unchanged_write_token() {
     }
     assert_eq!(executor.pages().len(), 129);
     assert!(
-        executor.space().writes.read().is_empty(),
+        executor.space().tables.writer_counts().0 == 0,
         "canonical private heap needs no per-page publication"
     );
     assert!(
@@ -469,7 +469,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
         assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
         assert!(revision.load(Relaxed) > before);
         assert_eq!(file.read_at(0, 8).unwrap(), 73u64.to_le_bytes());
-        assert_eq!(executor.space().writes.read().addresses().count(), 1);
+        assert_eq!(executor.space().tables.writer_counts().0, 1);
     }
     // Finish the final structural join before measuring data-only joins.
     let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE + 16);
@@ -488,7 +488,7 @@ fn retained_publication_membership_tracks_shared_epochs_after_private_growth_and
     memory.protect(DATA, PAGE as u64, Permissions::R).unwrap();
     let (outcome, _) = execute(&mut executor, &mut memory, &mut registry, CODE);
     assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
-    assert!(executor.space().writes.read().is_empty());
+    assert!(executor.space().tables.writer_counts().0 == 0);
     let before = revision.load(Relaxed);
     memory
         .map(DATA + 0x40000, PAGE as u64, Permissions::RW)
@@ -665,15 +665,7 @@ fn guest_dirty_tracking_skips_clean_joins_and_rearms_on_migration() {
         source.read(0, &mut before).unwrap();
         let result = workers[index % 2].run(&mut state, &mut view, Duration::from_secs(1));
         assert!(matches!(result, Outcome::Syscall { .. }), "{result:?}");
-        assert_eq!(
-            workers[index % 2]
-                .space()
-                .writes
-                .read()
-                .tracked_chunks()
-                .count(),
-            1
-        );
+        assert_eq!(workers[index % 2].space().tables.writer_counts().1, 1);
         drop(view);
         let prev = source.parallel_change_domain().unwrap();
         memory.commit_parallel().unwrap();
@@ -1333,7 +1325,10 @@ fn migrated_worker_prefills_only_retained_pages_without_residency_or_permission_
 fn migrated_worker_reuses_shared_ram_and_its_mm_publication_membership() {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let revision = Arc::new(AtomicU64::new(0));
-    let mut memory = memory(LOAD);
+    let mut code = LOAD.to_vec();
+    let store = CODE + code.len() as u64;
+    code.extend_from_slice(&[0x48, 0x89, 0x1f, 0x0f, 0x05]);
+    let mut memory = memory(&code);
     memory
         .map(DATA + PAGE as u64, 15 * PAGE as u64, Permissions::RW)
         .unwrap();
@@ -1366,6 +1361,16 @@ fn migrated_worker_reuses_shared_ram_and_its_mm_publication_membership() {
             Outcome::Syscall { .. }
         ));
     }
+    assert_eq!(first.space().tables.writer_counts().0, 0);
+    // Reading an RW import does not grant write access. Establish a real
+    // writable binding, then migrate to another worker on this same root.
+    let mut state = X86_64UserState::for_exec(store, 0x7fff_ffff_e000);
+    state.regs.rdi = external;
+    state.regs.rbx = 107;
+    assert!(matches!(
+        first.run(&mut state, &mut view, Duration::from_secs(1)),
+        Outcome::Syscall { .. }
+    ));
     let resident = memory.resident_bytes();
     let before = revision.load(Relaxed);
     let mut second = Executor::new().unwrap();
@@ -1385,12 +1390,12 @@ fn migrated_worker_reuses_shared_ram_and_its_mm_publication_membership() {
     assert_eq!(second.pages().len(), 10);
     assert!(second.pages().contains_key(&external));
     assert!(!second.pages().contains_key(&(external + PAGE as u64)));
-    assert_eq!(second.space().writes.read().addresses().count(), 1);
+    assert_eq!(second.space().tables.writer_counts().0, 1);
     assert!(
         revision.load(Relaxed) > before,
         "shared writable providers publish for the complete mm"
     );
-    assert_eq!(file.read_at(0, 8).unwrap(), 99u64.to_le_bytes());
+    assert_eq!(file.read_at(0, 8).unwrap(), 107u64.to_le_bytes());
     assert_eq!(memory.resident_bytes(), resident);
 }
 

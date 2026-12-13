@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One hardware owner and architectural TLB acknowledgement domain per mm.
-use super::{Page, Partition, deadline::Interrupt, writes::Writes};
+use super::{Page, Partition, deadline::Interrupt};
 use crate::{Error, Result};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 use std::sync::{
     Arc,
     atomic::{
@@ -12,7 +12,7 @@ use std::sync::{
 };
 use trames_execution::GuestAbi;
 use trames_memory::{
-    HardwareWriteFrame, Memory, MemoryError,
+    Memory, MemoryError,
     parallel::{Registry, View},
 };
 use trames_x86_64::shared_paging::SharedTables;
@@ -26,8 +26,6 @@ pub(super) struct SharedSpace {
     prepared: Mutex<()>,
     version: AtomicU64,
     publication: [AtomicU64; 2],
-    pub(super) writes: RwLock<Writes>,
-    has_writes: AtomicBool,
     ranges_enabled: AtomicBool,
     poisoned: AtomicBool,
     // Leases are registered on mm switches only, not per fault or instruction.
@@ -39,13 +37,7 @@ impl trames_memory::ExecutionState for SharedSpace {
     fn invalidate_instructions(&self) { /* amd64 coherent instruction fetch */
     }
     fn harvest_hardware_writes(&self, mark: &mut dyn FnMut(u64)) {
-        if self.has_writes.load(Relaxed) {
-            // Only joined file mappings can own a writer token. Concurrent
-            // anonymous edits cannot cover them. No CPU can install leaves
-            // while the original mm is committing.
-            self.tables
-                .harvest_dirty(self.writes.read().tracked_chunks(), mark);
-        }
+        self.tables.harvest_writes(mark);
     }
     fn concurrent_mappings(&self) -> bool {
         true
@@ -57,7 +49,7 @@ impl trames_memory::ExecutionState for SharedSpace {
         let _measurement = super::profile::enter("mapping_withdraw");
         let removed = self
             .tables
-            .invalidate_range(range.clone(), || self.partition.control_page());
+            .invalidate_range(range, || self.partition.control_page());
         match removed {
             Ok(0) => {
                 super::profile::count("mapping_no_present", 1);
@@ -65,11 +57,6 @@ impl trames_memory::ExecutionState for SharedSpace {
             }
             Ok(count) => {
                 super::profile::count("mapping_present_removed", count);
-                if self.has_writes.load(Relaxed) {
-                    let mut writes = self.writes.write();
-                    writes.remove_range(range);
-                    self.has_writes.store(!writes.is_empty(), Relaxed);
-                }
                 Ok(self.tables.tlb_generation())
             }
             Err(_) => {
@@ -131,8 +118,6 @@ impl SharedSpace {
                 prepared: Mutex::new(()),
                 version: AtomicU64::new(u64::MAX),
                 publication: std::array::from_fn(|_| AtomicU64::new(u64::MAX)),
-                writes: RwLock::new(Writes::with_dirty_tracking()),
-                has_writes: AtomicBool::new(false),
                 ranges_enabled: AtomicBool::new(false),
                 poisoned: AtomicBool::new(false),
                 tlb: Default::default(),
@@ -186,29 +171,13 @@ impl SharedSpace {
         super::profile::count("shared_pages_changed", stats.changed);
         super::profile::count("sync_chunks_retired", stats.retired);
         let refresh = super::profile::enter("sync_write_time");
-        let addresses = {
-            let writes = self.writes.read();
-            super::profile::count("sync_write_candidates", writes.addresses().len());
-            writes.refresh_addresses(changes.as_deref())
-        };
-        super::profile::count("sync_write_refresh", addresses.len());
+        let (total, refreshed) = self
+            .tables
+            .refresh_writes(memory, changes.as_deref())
+            .map_err(|e| Error(e.to_string()))?;
+        super::profile::count("sync_write_candidates", total);
+        super::profile::count("sync_write_refresh", refreshed);
         super::profile::count("sync_write_full", usize::from(changes.is_none()));
-        for address in addresses {
-            let token = if self
-                .tables
-                .lock(address)
-                .satisfies(address, trames_memory::Access::Write)
-            {
-                Some(
-                    memory
-                        .hardware_write_frame(address)
-                        .map_err(|e| Error(e.to_string()))?,
-                )
-            } else {
-                None
-            };
-            self.record_write(address, token);
-        }
         drop(refresh);
         // Mapping/cow/schema edits are still behind Runtime's original joined
         // boundary. No old execution View can run. Every CPU compares the new
@@ -225,23 +194,10 @@ impl SharedSpace {
             .store(memory.hardware_view_version().0, Release);
         Ok(())
     }
-    pub fn record_write(&self, address: u64, token: Option<HardwareWriteFrame>) {
-        if !self.has_writes.load(Relaxed) && token.as_ref().is_none_or(|t| !t.needs_publication()) {
-            return;
-        }
-        let mut writes = self.writes.write();
-        writes.replace(address, token);
-        self.has_writes.store(!writes.is_empty(), Relaxed);
-    }
     pub fn publish(&self, memory: &View) -> Result<()> {
-        if !self.has_writes.load(Relaxed) {
-            memory.mark_hardware_private_writes();
-            return Ok(());
-        }
         let _measurement = super::profile::enter("publish");
-        self.writes
-            .read()
-            .publish(memory)
+        self.tables
+            .publish_writes(memory)
             .map_err(|e| Error(e.to_string()))
     }
     pub fn register(&self, slot: usize, interrupt: &Arc<Interrupt>) {

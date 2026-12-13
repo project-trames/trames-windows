@@ -446,11 +446,10 @@ impl Executor {
         if !owner.is_live() {
             return Err(Self::host("retired storage during WHPX leaf admission"));
         }
-        // Publish provider/code dirty membership before a sibling CPU can
-        // observe the present leaf and store without taking this shard lock.
-        space.record_write(va, write);
         chunk
-            .map_4k(va, owner, info, || vm.control_page())
+            .map_4k(va, HardwareAdmission { owner, info, write }, || {
+                vm.control_page()
+            })
             .map_err(Self::host)?;
         chunk.set_version(memory.hardware_mapping_chunk_version(va));
         drop(chunk);
@@ -585,9 +584,16 @@ impl Executor {
         if chunk.satisfies(va, Access::Read) {
             return Ok(());
         }
-        space.record_write(va, write);
         chunk
-            .map_4k(va, owner.clone(), info, || self.vm.control_page())
+            .map_4k(
+                va,
+                HardwareAdmission {
+                    owner: owner.clone(),
+                    info,
+                    write,
+                },
+                || self.vm.control_page(),
+            )
             .map_err(Self::host)?;
         chunk.set_version(_memory.hardware_mapping_chunk_version(va));
         Ok(())
