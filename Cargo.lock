@@ -1020,6 +1020,7 @@ dependencies = [
  "getrandom 0.3.4",
  "trames-elf",
  "trames-execution",
+ "trames-kernel",
  "trames-memory",
  "trames-net",
  "trames-shared",
