@@ -998,10 +998,15 @@ name = "trames-kernel"
 version = "1.3.0"
 dependencies = [
  "trames-execution",
+ "trames-kernel-files",
  "trames-memory",
  "trames-shared",
  "trames-vfs",
 ]
+
+[[package]]
+name = "trames-kernel-files"
+version = "1.3.0"
 
 [[package]]
 name = "trames-linux"
@@ -1103,6 +1108,7 @@ dependencies = [
  "sha2",
  "trames-bridge",
  "trames-graphics",
+ "trames-kernel-files",
  "trames-memory",
  "trames-net",
  "trames-platform",
