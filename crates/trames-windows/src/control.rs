@@ -133,6 +133,8 @@ impl FrameLog {
     }
 }
 struct Frame {
+    scene: Option<trames_wayland::SceneTiming>,
+    picked_us: u64,
     queued_us: u64,
     window: WindowSnapshot,
     _icon: Option<Arc<WindowIcon>>,
@@ -197,6 +199,10 @@ impl Server {
         }
         let listener = UnixListener::bind(path)?;
         listener.set_nonblocking(true)?;
+        let frames = FrameLog::open();
+        if let (Some(_), Some(server)) = (&frames, &wayland) {
+            server.trace_scenes()?;
+        }
         Ok(Self {
             listener,
             path: path.into(),
@@ -204,7 +210,7 @@ impl Server {
             wayland,
             sequence: 0,
             frame_epoch: std::time::Instant::now(),
-            frames: FrameLog::open(),
+            frames,
             presenter: None,
             reset_focus: false,
             wake: None,
@@ -390,7 +396,11 @@ impl Server {
                 }
                 if let Some(log) = &mut self.frames {
                     log.record(json!({"kind":"frame","window":frame.window.id,
-                        "sequence":sequence,"queued_us":frame.queued_us,"timing":timing,
+                        "sequence":sequence,"revision":frame.window.revision,
+                        "scene":frame.scene.map(|t|json!({"revision":t.revision,
+                            "submitted_us":t.submitted_us,"gpu_submission":t.gpu_submission,
+                            "ready_us":t.ready_us,"published_us":t.published_us})),
+                        "picked_us":frame.picked_us,"queued_us":frame.queued_us,"timing":timing,
                         "presented":presented,"delivered_us":unix_us()}));
                 }
                 peer.pending.remove(&sequence);
@@ -513,6 +523,7 @@ impl Server {
             return Ok(());
         };
         let snapshot = server.snapshot();
+        let picked_us = self.frames.as_ref().map_or(0, |_| unix_us());
         let live: BTreeSet<_> = snapshot.windows.iter().map(|window| window.id).collect();
         let closed: Vec<_> = peer
             .sent
@@ -637,10 +648,20 @@ impl Server {
             self.sequence = self.sequence.checked_add(1).ok_or(io::ErrorKind::Other)?;
             let handles: Vec<_> = files.iter().map(|file| json!({"handle":file.handle as u64,"volume":file.volume,"id":file.identity})).collect();
             peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),"scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles,"gpus":gpu_metadata}))?;
-            peer.sent.insert(window.id, stamp);
+            // An icon-only update can reuse a much older content revision.
+            // Report the frame but do not time that image a second time.
+            let previous = peer.sent.insert(window.id, stamp);
+            let scene =
+                if self.frames.is_some() && previous.is_none_or(|old| old.0 != window.revision) {
+                    snapshot.scene_timings.get(&window.id).copied()
+                } else {
+                    None
+                };
             peer.pending.insert(
                 self.sequence,
                 Frame {
+                    scene,
+                    picked_us,
                     queued_us: self.frames.as_ref().map_or(0, |_| unix_us()),
                     window,
                     _icon: icon,
