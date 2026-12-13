@@ -27,15 +27,33 @@ internal sealed class GuestWindow : Window
     private ulong[]? lastOutputs;
     private uint lastScale120;
     private bool xamlRootHooked;
-    internal GuestWindow(ulong id, Action<object> send)
+    private readonly bool traceFrames;
+    [DllImport("kernel32.dll")] private static extern void GetSystemTimePreciseAsFileTime(out long time);
+    private static long UnixUs()
     {
-        this.id = id; this.send = send;
+        GetSystemTimePreciseAsFileTime(out var time);
+        return (time - DateTime.UnixEpoch.ToFileTimeUtc()) / 10;
+    }
+    internal GuestWindow(ulong id, Action<object> send, bool traceFrames)
+    {
+        this.id = id; this.send = send; this.traceFrames = traceFrames;
         var stage = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) };
         stage.Children.Add(image); input.Content = stage; Content = input;
         input.PointerMoved += (_, e) => Pointer(e);
         input.PointerPressed += (_, e) => { input.Focus(FocusState.Pointer); input.CapturePointer(e.Pointer); Pointer(e); Buttons(e); e.Handled = true; };
         input.PointerReleased += (_, e) => { Pointer(e); Buttons(e); input.ReleasePointerCapture(e.Pointer); e.Handled = true; };
-        input.PointerWheelChanged += (_, e) => { Pointer(e); var p = e.GetCurrentPoint(input).Properties; var delta = -p.MouseWheelDelta / 120.0 * 15; send(new { kind = "wheel", window = id, horizontal = p.IsHorizontalMouseWheel ? delta : 0, vertical = p.IsHorizontalMouseWheel ? 0 : delta }); e.Handled = true; };
+        input.PointerWheelChanged += (_, e) =>
+        {
+            var source = traceFrames ? UnixUs() : 0;
+            Pointer(e);
+            var p = e.GetCurrentPoint(input).Properties;
+            var delta = -p.MouseWheelDelta / 120.0 * 15;
+            var horizontal = p.IsHorizontalMouseWheel ? delta : 0;
+            var vertical = p.IsHorizontalMouseWheel ? 0 : delta;
+            if (traceFrames) send(new { kind = "wheel", window = id, horizontal, vertical, source_us = source });
+            else send(new { kind = "wheel", window = id, horizontal, vertical });
+            e.Handled = true;
+        };
         input.KeyDown += (_, e) => { if (!e.KeyStatus.WasKeyDown) Key(e, true); e.Handled = true; };
         input.KeyUp += (_, e) => { Key(e, false); e.Handled = true; };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) buttons = 0; send(new { kind = "focus", window = e.WindowActivationState == WindowActivationState.Deactivated ? (ulong?)null : id }); if (e.WindowActivationState != WindowActivationState.Deactivated) { input.Focus(FocusState.Programmatic); send(new { kind = "redraw", window = id }); } };
@@ -78,6 +96,7 @@ internal sealed class GuestWindow : Window
     {
         if (frame.Window != id || frame.Bounds.Length != 4 || frame.Bounds[2] <= 0 || frame.Bounds[3] <= 0) throw new InvalidDataException("Invalid Wayland window geometry.");
         if (closed || Minimized) { Ack(frame.Sequence, false); return; }
+        var applyUs = traceFrames ? UnixUs() : 0;
         Title = frame.Title;
         var first = last is null; last = frame;
         if (first)
@@ -134,12 +153,12 @@ internal sealed class GuestWindow : Window
             // Native presentation already waited for its source-read fence and
             // submitted the swapchain image. Its Wayland callback must not wait
             // for an unrelated XAML render of the transparent input overlay.
-            Ack(frame.Sequence, presented);
+            Ack(frame.Sequence, presented, applyUs, false);
             if (!presented) send(new { kind = "redraw", window = id });
             return;
         }
         EventHandler<object>? handler = null;
-        handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, presented && !closed && !Minimized); if (!presented && !closed) send(new { kind = "redraw", window = id }); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
+        handler = async (_, _) => { CompositionTarget.Rendering -= handler; presentations.Remove(frame.Sequence); Ack(frame.Sequence, presented && !closed && !Minimized, applyUs, true); if (!presented && !closed) send(new { kind = "redraw", window = id }); if (!closed) await Capture.SaveAsync(input, $"window-{id}-stage-{frame.Title.GetHashCode():x8}"); };
         presentations.Add(frame.Sequence, handler); CompositionTarget.Rendering += handler;
     }
     private void HookXamlRoot()
@@ -164,7 +183,12 @@ internal sealed class GuestWindow : Window
         lastScale120 = scale120;
         send(new { kind = "window_outputs", window = id, outputs, scale_120 = scale120 });
     }
-    private void Ack(ulong sequence, bool presented) => send(new { kind = "ack", sequence, presented });
+    private void Ack(ulong sequence, bool presented, long applyUs = 0, bool viaXaml = false)
+    {
+        if (applyUs == 0) send(new { kind = "ack", sequence, presented });
+        else send(new { kind = "ack", sequence, presented,
+            timing = new { apply_us = applyUs, ack_us = UnixUs(), software = viaXaml } });
+    }
     private void RetirePresentations()
     { foreach (var (sequence, handler) in presentations) { CompositionTarget.Rendering -= handler; Ack(sequence, false); } presentations.Clear(); }
     internal void CloseFromGuest() { if (closed) return; guestClosing = true; Close(); }

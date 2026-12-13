@@ -200,6 +200,65 @@ mod tests {
     }
 
     #[test]
+    fn sparse_windows_recycle_after_competing_import_and_last_release() {
+        const SLOTS: usize = 128;
+        let vm = Partition::shared().unwrap();
+        let file = trames_shared::SharedFile::anonymous().unwrap();
+        file.set_len(SLOTS * EXTENT).unwrap();
+        let base = unsafe { SharedMapping::from_shared_file(file.map(0, SLOTS * EXTENT).unwrap()) };
+        let before = vm.slot_count();
+        let maps = test_calls("map_import_window");
+        let unmaps = test_calls("unmap_import_window");
+        let sparse = || {
+            (0..SLOTS)
+                .map(|i| vm.import(base.with_offset(i * EXTENT).unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let pages = sparse();
+        assert_eq!(vm.slot_count(), before + SLOTS);
+        for page in &pages {
+            assert!(!vm.known_page(page.physical_address() + PAGE as u64));
+        }
+        assert_eq!(test_calls("map_import_window"), maps + SLOTS as u64);
+        let barrier = std::sync::Barrier::new(2);
+        let replaced = std::thread::scope(|scope| {
+            let gate = &barrier;
+            scope.spawn(move || {
+                for page in pages {
+                    gate.wait();
+                    drop(page);
+                }
+            });
+            (0..SLOTS)
+                .map(|i| {
+                    barrier.wait();
+                    vm.import(base.with_offset(i * EXTENT).unwrap()).unwrap()
+                })
+                .collect::<Vec<_>>()
+        });
+        for page in &replaced {
+            assert!(vm.known_page(page.physical_address()));
+            page.begin_host_access();
+            let wait = vm
+                .wait_for_lease(page.physical_address())
+                .unwrap()
+                .0
+                .unwrap();
+            page.end_host_access();
+            assert!(wait.ready());
+        }
+        drop(replaced);
+        assert_eq!(vm.slot_count(), before);
+        assert_eq!(
+            test_calls("map_import_window") - maps,
+            test_calls("unmap_import_window") - unmaps
+        );
+        let high = vm.storage.addresses.lock().unwrap().next;
+        drop(sparse());
+        assert_eq!(vm.storage.addresses.lock().unwrap().next, high);
+    }
+
+    #[test]
     fn short_shared_allocation_stays_page_sized() {
         let vm = Partition::shared().unwrap();
         let file = trames_shared::SharedFile::anonymous().unwrap();

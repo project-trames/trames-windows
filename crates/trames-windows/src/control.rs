@@ -50,6 +50,7 @@ enum Request {
         sequence: u64,
         #[serde(default = "presented")]
         presented: bool,
+        timing: Option<FrameTiming>,
     },
     Redraw {
         window: u64,
@@ -71,6 +72,7 @@ enum Request {
         window: u64,
         horizontal: f64,
         vertical: f64,
+        source_us: Option<u64>,
     },
     Key {
         window: u64,
@@ -102,7 +104,36 @@ enum Request {
 fn presented() -> bool {
     true
 }
+// Optional diagnostics are negotiated in hello. Only the server selects
+// the destination. Never log titles, input values, pixels or native handles.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct FrameTiming {
+    apply_us: u64,
+    ack_us: u64,
+    software: bool,
+}
+fn unix_us() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64
+}
+struct FrameLog(fs::File);
+impl FrameLog {
+    fn open() -> Option<Self> {
+        let path = std::env::var_os("TRAMES_FRAME_PROFILE").filter(|p| !p.is_empty())?;
+        fs::File::create_new(path).ok().map(Self)
+    }
+    fn record(&mut self, event: Value) {
+        if let Ok(mut bytes) = serde_json::to_vec(&event) {
+            bytes.push(b'\n');
+            let _ = self.0.write_all(&bytes);
+        }
+    }
+}
 struct Frame {
+    queued_us: u64,
     window: WindowSnapshot,
     _icon: Option<Arc<WindowIcon>>,
     _files: Vec<RemoteFile>,
@@ -149,6 +180,7 @@ pub(super) struct Server {
     wayland: Option<Wayland>,
     sequence: u64,
     frame_epoch: std::time::Instant,
+    frames: Option<FrameLog>,
     presenter: Option<std::sync::Weak<Process>>,
     reset_focus: bool,
     wake: Option<Arc<trames_linux::HostWake>>,
@@ -172,6 +204,7 @@ impl Server {
             wayland,
             sequence: 0,
             frame_epoch: std::time::Instant::now(),
+            frames: FrameLog::open(),
             presenter: None,
             reset_focus: false,
             wake: None,
@@ -319,7 +352,7 @@ impl Server {
                 let created = super::native::created(unsafe {
                     windows_sys::Win32::System::Threading::GetCurrentProcess()
                 })?;
-                peer.packet(json!({"kind":"hello","version":1,"pid":std::process::id(),"created":created,"receiver":process.pid,"receiver_created":process.created}))?;
+                peer.packet(json!({"kind":"hello","version":1,"pid":std::process::id(),"created":created,"receiver":process.pid,"receiver_created":process.created,"frame_timing":self.frames.is_some()}))?;
                 self.presenter = Some(Arc::downgrade(&process));
                 peer.process = Some(process);
                 Ok(())
@@ -341,6 +374,7 @@ impl Server {
             Request::Ack {
                 sequence,
                 presented,
+                timing,
             } => {
                 let Some(frame) = peer.pending.get(&sequence) else {
                     return Ok(());
@@ -353,6 +387,11 @@ impl Server {
                         let milliseconds = self.frame_epoch.elapsed().as_millis() as u32;
                         server.presented(frame.window.id, frame.window.revision, milliseconds)?;
                     }
+                }
+                if let Some(log) = &mut self.frames {
+                    log.record(json!({"kind":"frame","window":frame.window.id,
+                        "sequence":sequence,"queued_us":frame.queued_us,"timing":timing,
+                        "presented":presented,"delivered_us":unix_us()}));
                 }
                 peer.pending.remove(&sequence);
                 Ok(())
@@ -395,6 +434,7 @@ impl Server {
                         window,
                         horizontal,
                         vertical,
+                        source_us,
                     } => {
                         server.input(InputEvent::Focus {
                             window: Some(window),
@@ -403,7 +443,12 @@ impl Server {
                             horizontal,
                             vertical,
                             time: 0,
-                        })
+                        })?;
+                        if let Some(log) = &mut self.frames {
+                            log.record(json!({"kind":"wheel","window":window,
+                                "source_us":source_us,"delivered_us":unix_us()}));
+                        }
+                        Ok(())
                     }
                     Request::Key {
                         window,
@@ -596,6 +641,7 @@ impl Server {
             peer.pending.insert(
                 self.sequence,
                 Frame {
+                    queued_us: self.frames.as_ref().map_or(0, |_| unix_us()),
                     window,
                     _icon: icon,
                     _files: files,

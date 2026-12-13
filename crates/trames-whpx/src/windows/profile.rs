@@ -177,7 +177,25 @@ struct Counter {
     calls: AtomicU64,
     ns: AtomicU64,
 }
+// Keep individual long pauses for the browser timeline. Concurrent vCPUs
+// may park together, so the aggregate counter alone cannot give wall time.
+#[derive(Default)]
+struct Pauses {
+    spans: Vec<[u64; 2]>,
+    lost: u64,
+}
+impl Pauses {
+    fn record(&mut self, start: u64, duration: u64) {
+        if self.spans.len() < 4096 {
+            self.spans.push([start, duration]);
+        } else {
+            self.lost += 1;
+        }
+    }
+}
 struct Profile {
+    origin_unix_ns: u64,
+    pauses: parking_lot::Mutex<Pauses>,
     path: PathBuf,
     start: Instant,
     next_ns: AtomicU64,
@@ -205,6 +223,10 @@ impl Drop for Measurement {
         counter.calls.fetch_add(1, Relaxed);
         let ns = self.start.elapsed().as_nanos() as u64;
         counter.ns.fetch_add(ns, Relaxed);
+        if ns >= 1_000_000 && OPERATIONS[self.operation] == "mm_pause" {
+            let offset = self.start.duration_since(self.profile.start).as_nanos() as u64;
+            self.profile.pauses.lock().record(offset, ns);
+        }
         self.profile.report(false);
     }
 }
@@ -218,7 +240,13 @@ pub(super) fn enter(operation: &'static str) -> Option<Measurement> {
     let profile = PROFILE
         .get_or_init(|| {
             let path = std::env::var_os("TRAMES_WHPX_PROFILE").filter(|p| !p.is_empty())?;
+            let origin_unix_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_nanos() as u64;
             Some(Profile {
+                origin_unix_ns,
+                pauses: parking_lot::Mutex::default(),
                 path: path.into(),
                 start: Instant::now(),
                 next_ns: AtomicU64::new(1_000_000_000),
@@ -298,7 +326,12 @@ impl Profile {
                 counter.ns.load(Relaxed)
             ));
         }
-        line.push_str("},\"syscalls\":{");
+        // Move out the bounded batch before formatting or doing file I/O.
+        let pauses = std::mem::take(&mut *self.pauses.lock());
+        line.push_str(&format!(
+            "}},\"origin_unix_ns\":{},\"pause_lost\":{},\"pauses_ns\":{:?},\"syscalls\":{{",
+            self.origin_unix_ns, pauses.lost, pauses.spans
+        ));
         let mut separator = "";
         for (number, counter) in self.syscalls.iter().enumerate() {
             let count = counter.load(Relaxed);
