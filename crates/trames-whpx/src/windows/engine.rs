@@ -27,6 +27,18 @@ use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
 
+fn allocate_leaf(
+    vm: &Arc<Vm>,
+    ranges: bool,
+    bytes: Option<&[u8]>,
+) -> std::result::Result<Arc<dyn HardwareStorage>, MemoryError> {
+    if ranges {
+        vm.dense_page(bytes)
+    } else {
+        vm.page(bytes)
+    }
+}
+
 enum ExecutionMemory<'a> {
     Borrowed(&'a mut View),
     Parkable(
@@ -80,6 +92,7 @@ pub(crate) struct Executor {
     residency_end: Option<Instant>,
     current_space: Option<Arc<SharedSpace>>,
     synced_pml4_version: u64,
+    tlb_lease: Option<trames_memory::TlbLease<Interrupt>>,
     acked_tlb_gen: u64,
     #[cfg(test)]
     memory_interrupt_on_entry: bool,
@@ -114,6 +127,7 @@ impl Executor {
             residency_end: None,
             current_space: None,
             synced_pml4_version: 0,
+            tlb_lease: None,
             acked_tlb_gen: 0,
             #[cfg(test)]
             memory_interrupt_on_entry: false,
@@ -190,18 +204,19 @@ impl Executor {
             .is_none_or(|old| !Arc::ptr_eq(old, &space))
         {
             self.machine.detach_shared().map_err(Self::host)?;
-            if let Some(old) = self.current_space.take() {
-                old.unregister(slot);
-            }
+            self.tlb_lease.take();
+            self.current_space.take();
             self.synced_pml4_version = 0;
-            space.register(slot, &self.interrupt);
+            self.tlb_lease = Some(space.register(slot, &self.interrupt));
             self.current_space = Some(space.clone());
             self.machine
                 .sync_shared_root(&space.tables, &mut self.synced_pml4_version)
                 .map_err(Self::host)?;
+            // A generation published during the barrier needs another flush.
+            let generation = space.tables.tlb_generation();
             self.machine.invalidate_shared().map_err(Self::host)?;
-            self.acked_tlb_gen = space.tables.tlb_generation();
-            space.acknowledge(slot, self.acked_tlb_gen);
+            self.acked_tlb_gen = generation;
+            self.tlb_lease.as_ref().unwrap().acknowledge(generation);
         } else {
             self.machine
                 .sync_shared_root(&space.tables, &mut self.synced_pml4_version)
@@ -220,7 +235,7 @@ impl Executor {
         if requested || generation != self.acked_tlb_gen {
             self.machine.invalidate_shared()?;
             self.acked_tlb_gen = generation;
-            space.acknowledge(self.machine.cpu.id as usize, generation);
+            self.tlb_lease.as_ref().unwrap().acknowledge(generation);
         }
         Ok(())
     }
@@ -232,10 +247,10 @@ impl Executor {
         let generation = space.tables.tlb_generation();
         if generation != before {
             let peers = space
-                .request_peers(self.machine.cpu.id as usize, generation)
+                .request_peers(Some(self.machine.cpu.id as usize), generation)
                 .map_err(Self::host)?;
             space
-                .wait_peers(&peers, generation, || self.service_shared())
+                .wait_peers(&peers, || self.service_shared())
                 .map_err(Self::host)?;
             // All registered peers acknowledged or stopped behind their latched
             // TLB request. Native reentry must flush before using this root.
@@ -386,11 +401,7 @@ impl Executor {
                 |bytes| {
                     created.set(true);
                     zero.set(bytes.is_none());
-                    if memory.hardware_ranges_enabled() {
-                        vm.dense_page(bytes)
-                    } else {
-                        vm.page(bytes)
-                    }
+                    allocate_leaf(vm, memory.hardware_ranges_enabled(), bytes)
                 },
                 |mapping| {
                     created.set(true);
@@ -1222,8 +1233,9 @@ impl Drop for Executor {
                 // A failed native CR3 operation cannot prove retirement. Keep
                 // the owner rather than return controls still named by hardware.
                 std::mem::forget(space);
+                std::mem::forget(self.tlb_lease.take());
             } else {
-                space.unregister(self.machine.cpu.id as usize);
+                self.tlb_lease.take();
             }
         }
     }
