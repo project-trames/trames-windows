@@ -362,7 +362,8 @@ fn prepare(
     } else {
         arguments.to_vec()
     };
-    let bytes = vfs.executable(argv.first().ok_or("guest command is empty")?.as_bytes())?;
+    let executable =
+        vfs.open_executable(argv.first().ok_or("guest command is empty")?.as_bytes())?;
     let mut environment = vec![
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
         "LANG=C.UTF-8".into(),
@@ -429,8 +430,8 @@ fn prepare(
             }
         }
     };
-    let mut runtime = trames_session::Runtime::<trames_whpx::Cpu>::load_with_options(
-        &bytes,
+    let mut runtime = trames_session::Runtime::<trames_whpx::Cpu>::load_file_with_options(
+        executable,
         &argv,
         &environment,
         vfs,
