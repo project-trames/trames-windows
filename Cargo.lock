@@ -1129,6 +1129,7 @@ dependencies = [
  "cc",
  "trames-graphics",
  "trames-memory",
+ "trames-shared",
 ]
 
 [[package]]
