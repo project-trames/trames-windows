@@ -566,7 +566,7 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     )?;
     complete(&mut prepared.runtime, &mut output)
 }
-fn boot(r: &Registry, name: &str, ready: &str) -> Result<u8> {
+fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8> {
     use std::os::windows::io::AsRawHandle;
     // Open in the resident process: no parent console, pipe, lock or socket
     // handle is inherited by the new lifetime.
@@ -591,6 +591,44 @@ fn boot(r: &Registry, name: &str, ready: &str) -> Result<u8> {
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _owner = r.owner_lock(&identity.uuid)?;
+    if let [flag, mode, args @ ..] = options {
+        if flag != "--kernel" || mode != "guest" {
+            return Err("invalid deployment".into());
+        }
+        let command = trames_distro::resident::Foreground::service(args)?;
+        let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
+        let config = {
+            let _metadata = r.metadata_lock()?;
+            registry::effective(&directory, &r.config()?.defaults, &mut vfs)?
+        };
+        validate(&config)?;
+        let socket = r.socket(&identity.uuid)?;
+        let control_path = socket.with_extension("gui");
+        let mut control = super::control::Server::bind(&control_path, None)?;
+        let _record = record(&directory, &control_path, &config)?;
+        let event = super::native::Ready::open(ready)?;
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        return command.run_with_terminal(
+            &config,
+            &directory,
+            vfs,
+            available,
+            (24, 80),
+            |device| {
+                trames_host::resident::serve(
+                    device,
+                    &socket,
+                    || event.signal(),
+                    |wait| {
+                        control.bind_wake(wait.wake());
+                        control.interest(wait)?;
+                        control.poll()?;
+                        Ok(control.stopped)
+                    },
+                )
+            },
+        );
+    }
     let mut prepared = prepare(r, &directory, &[], true)?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
@@ -619,12 +657,15 @@ fn boot(r: &Registry, name: &str, ready: &str) -> Result<u8> {
     output.inner.signal_shell_ready()?;
     complete(&mut prepared.runtime, &mut output)
 }
-fn start(r: &Registry, name: &str) -> Result<()> {
+fn start(r: &Registry, name: &str, options: &[String]) -> Result<()> {
     use std::os::windows::process::CommandExt;
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _lifecycle = r.lifecycle_lock(&identity.uuid)?;
     if r.running(&identity.uuid)? {
+        if !options.is_empty() {
+            return Err("environment already running; use restart to switch deployment".into());
+        }
         println!("{} is already running", identity.name);
         return Ok(());
     }
@@ -640,6 +681,7 @@ fn start(r: &Registry, name: &str) -> Result<()> {
         .map_err(|error| format!("open resident log: {error}"))?;
     let mut child = Command::new(std::env::current_exe()?)
         .args(["env", "_boot", &identity.uuid, &event])
+        .args(options)
         .creation_flags(
             windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
                 | windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB,
@@ -819,9 +861,25 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         }
         [command, name, rest @ ..] if !manager && command == "create" => create(&r, name, rest)?,
         [command, name, rest @ ..] if !manager && command == "run" => return run(&r, name, rest),
-        [command, name] if !manager && command == "start" => start(&r, name)?,
+        [command, name, flag, mode, args @ ..]
+            if !manager
+                && matches!(command.as_str(), "start" | "restart")
+                && flag == "--kernel"
+                && mode == "guest" =>
+        {
+            trames_distro::resident::Foreground::service(args)?;
+            if command == "restart" {
+                stop(&r, name)?;
+            }
+            let mut options = vec![flag.clone(), mode.clone()];
+            options.extend_from_slice(args);
+            start(&r, name, &options)?;
+        }
+        [command, name] if !manager && command == "start" => start(&r, name, &[])?,
         [command, name] if !manager && command == "stop" => stop(&r, name)?,
-        [command, name, event] if !manager && command == "_boot" => return boot(&r, name, event),
+        [command, name, event, options @ ..] if !manager && command == "_boot" => {
+            return boot(&r, name, event, options)
+        }
         [command, name, rest @ ..] if !manager && (command == "exec" || command == "shell") => {
             return exec(&r, name, rest);
         }
