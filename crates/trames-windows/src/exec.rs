@@ -297,3 +297,62 @@ mod tests {
         }
     }
 }
+
+struct ForegroundConsole {
+    output: super::console::Output,
+    signals: Signals,
+    finishing: bool,
+}
+impl trames_host::terminal::Frontend for ForegroundConsole {
+    fn interest(&mut self, wait: &mut HostWait, _: bool, _: bool) -> io::Result<()> {
+        self.output.host_interest(wait)
+    }
+    fn event(&mut self) -> Option<TerminalEvent> {
+        for signal in [2, 3] {
+            let bit = 1 << signal;
+            if self.signals.0.pending.fetch_and(!bit, Ordering::Relaxed) & bit != 0 {
+                return Some(TerminalEvent::Signal(signal));
+            }
+        }
+        self.output.terminal_event()
+    }
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.output.read_stdin(bytes)
+    }
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.output.write(OutputFd::Stdout, bytes)
+    }
+    fn finish(&mut self) -> io::Result<bool> {
+        if !self.finishing {
+            self.output.finish_host();
+            self.finishing = true;
+        }
+        self.output.flush_output()
+    }
+}
+
+pub(super) fn terminal(
+    command: trames_distro::resident::Foreground<'_>,
+    config: &trames_distro::environment::Manifest,
+    directory: &std::path::Path,
+    vfs: trames_vfs::Vfs,
+    available: usize,
+) -> trames_distro::environment::Result<u8> {
+    let mut wait = HostWait::new()?;
+    let mut console = ForegroundConsole {
+        signals: Signals::new(wait.wake())?,
+        output: super::console::Output::client()?,
+        finishing: false,
+    };
+    let size = match console.output.terminal_event() {
+        Some(TerminalEvent::Resize { rows, columns }) => (rows, columns),
+        _ => (24, 80),
+    };
+    let result = command.run_with_terminal(config, directory, vfs, available, size, |stream| {
+        trames_host::terminal::forward(stream, &mut wait, &mut console)
+    });
+    let drained = console.output.close_client();
+    let code = result?;
+    drained?;
+    Ok(code)
+}

@@ -538,6 +538,9 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
         };
         validate(&config)?;
         let available = std::thread::available_parallelism().map_or(1, usize::from);
+        if command.pty() {
+            return super::exec::terminal(command, &config, &directory, vfs, available);
+        }
         return command.run(&config, &directory, vfs, available);
     }
     let mut prepared = prepare(r, &directory, arguments, false)?;
