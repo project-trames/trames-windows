@@ -346,11 +346,7 @@ fn prepare(
     }
     vfs.chdir(login.cwd.as_bytes())?;
     let argv = if systemd {
-        vec![
-            "/usr/lib/systemd/systemd".into(),
-            "--system".into(),
-            "--unit=multi-user.target".into(),
-        ]
+        trames_distro::systemd::manager_argv()
     } else if resident {
         vec![
             "/bin/sh".into(),
@@ -738,6 +734,21 @@ fn stop(r: &Registry, name: &str) -> Result<()> {
             return Err("environment did not stop within 120 seconds".into());
         }
         _ => return Err(std::io::Error::last_os_error().into()),
+    }
+    // Waiting for termination alone also succeeds on an aborted monitor.
+    // Reject that result before a restart opens the same volume.
+    let mut code = 0;
+    if unsafe {
+        windows_sys::Win32::System::Threading::GetExitCodeProcess(
+            process.handle.as_raw_handle(),
+            &mut code,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    if code != 0 {
+        return Err(format!("environment shutdown failed with exit code {code}").into());
     }
     println!("Stopped {}", identity.name);
     Ok(())
