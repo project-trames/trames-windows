@@ -513,6 +513,15 @@ fn complete<I: trames_linux::GuestOutput>(
     }
 }
 fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
+    let (guest, arguments) = match arguments {
+        [flag, kernel, rest @ ..] if flag == "--kernel" && kernel == "guest" => (
+            Some(trames_distro::resident::Foreground::parse(rest)?),
+            rest,
+        ),
+        [flag, kernel, rest @ ..] if flag == "--kernel" && kernel == "hosted" => (None, rest),
+        [flag, ..] if flag == "--kernel" => return Err(trames_distro::resident::USAGE.into()),
+        _ => (None, arguments),
+    };
     let (terminal, arguments) = match arguments.split_first() {
         Some((flag, rest)) if flag == "--pty" => (Some(true), rest),
         Some((flag, rest)) if flag == "--no-pty" => (Some(false), rest),
@@ -521,6 +530,16 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _owner = r.owner_lock(&identity.uuid)?;
+    if let Some(command) = guest {
+        let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
+        let config = {
+            let _metadata = r.metadata_lock()?;
+            registry::effective(&directory, &r.config()?.defaults, &mut vfs)?
+        };
+        validate(&config)?;
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        return command.run(&config, &directory, vfs, available);
+    }
     let mut prepared = prepare(r, &directory, arguments, false)?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
