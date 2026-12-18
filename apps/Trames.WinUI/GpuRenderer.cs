@@ -37,7 +37,8 @@ internal sealed class GpuRenderer : IDisposable
         try { renderer = trames_gpu_create(child, GetWindowLongPtrW(child, -6)); }
         catch { DestroyWindow(child); child = IntPtr.Zero; throw; }
     }
-    internal Task<bool> PresentAsync(SceneFrame frame, GpuHandles handles, int width, int height)
+    internal byte? Marker { get; private set; }
+    internal Task<bool> PresentAsync(SceneFrame frame, GpuHandles handles, int width, int height, bool probe)
     {
         // Keep the hit-test-transparent Vulkan child above DesktopChildSiteBridge (HWND_TOP, SWP_NOACTIVATE).
         SetWindowPos(child, IntPtr.Zero, 0, 0, width, height, 0x0010);
@@ -61,10 +62,11 @@ internal sealed class GpuRenderer : IDisposable
                 }
                 return new { surface.X, surface.Y, surface.Destination, surface.Source, surface.Transform, buffer };
             }).ToArray();
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { scene, width, height, bounds = frame.Bounds }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { scene, width, height, bounds = frame.Bounds, probe }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             var error = new byte[2048];
             var status = trames_gpu_present(renderer, bytes, (nuint)bytes.Length, error, (nuint)error.Length);
             if (status < 0) throw new IOException(Encoding.UTF8.GetString(error).TrimEnd('\0'));
+            Marker = probe && status == 0 ? trames_gpu_marker(renderer) : null;
             return status == 0;
         });
         current = result;
@@ -75,6 +77,7 @@ internal sealed class GpuRenderer : IDisposable
     { if (!current.IsCompleted) throw new InvalidOperationException("GPU work is still in flight."); if (renderer != IntPtr.Zero) { trames_gpu_destroy(renderer); renderer = IntPtr.Zero; } if (child != IntPtr.Zero) { DestroyWindow(child); child = IntPtr.Zero; } GC.KeepAlive(procedure); }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate IntPtr WindowProcedure(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("trames_win_gpu", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr trames_gpu_create(IntPtr window, IntPtr instance);
+    [DllImport("trames_win_gpu", CallingConvention = CallingConvention.Cdecl)] private static extern byte trames_gpu_marker(IntPtr renderer);
     [DllImport("trames_win_gpu", CallingConvention = CallingConvention.Cdecl)] private static extern int trames_gpu_present(IntPtr renderer, byte[] json, nuint length, byte[] message, nuint capacity);
     [DllImport("trames_win_gpu", CallingConvention = CallingConvention.Cdecl)] private static extern void trames_gpu_destroy(IntPtr renderer);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateWindowExW(uint extended, string name, string? title, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);

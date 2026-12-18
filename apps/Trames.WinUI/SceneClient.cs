@@ -43,6 +43,7 @@ internal sealed class SceneClient : IDisposable
             var hello = await ReadAsync(stream);
             using var owner = NativePeer.Validate(socket, hello.RootElement);
             var traceFrames = hello.RootElement.TryGetProperty("frame_timing", out var timing) && timing.GetBoolean();
+            var probeTitle = traceFrames && hello.RootElement.TryGetProperty("probe_title", out var probe) ? probe.GetString() : null;
             hello.Dispose();
             Send(DisplayOutputs.BuildDesktopOutputsPacket());
             await OnUi(() =>
@@ -89,7 +90,7 @@ internal sealed class SceneClient : IDisposable
                             if (closing.Contains(frame.Window)) { Send(new { kind = "ack", sequence = frame.Sequence, presented = false }); return; }
                             if (!windows.TryGetValue(frame.Window, out var window))
                             {
-                                window = new GuestWindow(frame.Window, Send, traceFrames);
+                                window = new GuestWindow(frame.Window, Send, traceFrames, probeTitle);
                                 windows.Add(frame.Window, window);
                                 window.Closed += (_, _) => { windows.Remove(frame.Window); closing.Add(frame.Window); };
                             }

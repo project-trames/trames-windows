@@ -66,6 +66,8 @@ pub struct WindowSnapshot {
 }
 #[derive(Deserialize)]
 pub struct Frame {
+    #[serde(default)]
+    pub probe: bool,
     pub scene: Vec<SurfaceImage>,
     pub width: u32,
     pub height: u32,

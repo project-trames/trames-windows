@@ -112,6 +112,9 @@ struct FrameTiming {
     apply_us: u64,
     ack_us: u64,
     software: bool,
+    // Diagnostic test pattern only. No raw pixels leave the GPU renderer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    marker: Option<u8>,
 }
 fn unix_us() -> u64 {
     std::time::SystemTime::now()
@@ -358,7 +361,7 @@ impl Server {
                 let created = super::native::created(unsafe {
                     windows_sys::Win32::System::Threading::GetCurrentProcess()
                 })?;
-                peer.packet(json!({"kind":"hello","version":1,"pid":std::process::id(),"created":created,"receiver":process.pid,"receiver_created":process.created,"frame_timing":self.frames.is_some()}))?;
+                peer.packet(json!({"kind":"hello","version":1,"pid":std::process::id(),"created":created,"receiver":process.pid,"receiver_created":process.created,"frame_timing":self.frames.is_some(),"probe_title": self.frames.as_ref().and_then(|_| std::env::var("TRAMES_FRAME_PROBE_TITLE").ok()).filter(|t| !t.is_empty())}))?;
                 self.presenter = Some(Arc::downgrade(&process));
                 peer.process = Some(process);
                 Ok(())

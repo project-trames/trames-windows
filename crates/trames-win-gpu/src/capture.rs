@@ -12,10 +12,29 @@ pub(super) fn record(
     cmd: vk::CommandBuffer,
     image: vk::Image,
     extent: vk::Extent2D,
+    probe: bool,
 ) -> io::Result<Option<Capture>> {
-    if std::env::var_os("TRAMES_GPU_CAPTURE_DIR").is_none() {
+    let full = std::env::var_os("TRAMES_GPU_CAPTURE_DIR").is_some();
+    if !probe && !full {
         return Ok(None);
     }
+    // Reuse the existing submission and fence. Never copy a whole image
+    // for the marker probe or write it to the frame log.
+    let (offset, extent) = if full {
+        (vk::Offset3D::default(), extent)
+    } else {
+        (
+            vk::Offset3D {
+                x: (extent.width / 2) as i32,
+                y: (extent.height / 2) as i32,
+                z: 0,
+            },
+            vk::Extent2D {
+                width: 1,
+                height: 1,
+            },
+        )
+    };
     let d = &c.device;
     let length = u64::from(extent.width) * u64::from(extent.height) * 4;
     let buffer = unsafe {
@@ -77,6 +96,7 @@ pub(super) fn record(
                         .aspect_mask(vk::ImageAspectFlags::COLOR)
                         .layer_count(1),
                 )
+                .image_offset(offset)
                 .image_extent(vk::Extent3D {
                     width: extent.width,
                     height: extent.height,
@@ -106,6 +126,33 @@ pub(super) fn record(
     }))
 }
 impl Capture {
+    /// 1 for the blue control, 2 for the red response, 0 if unavailable.
+    pub(super) fn marker(&self, c: &Context, format: vk::Format) -> u8 {
+        // SAFETY: the transfer fence signaled and the coherent allocation
+        // belongs to this frame. Read exactly the center texel.
+        let pixel = unsafe {
+            let Ok(address) =
+                c.device
+                    .map_memory(self.memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
+            else {
+                return 0;
+            };
+            let index = (self.height as usize / 2) * self.width as usize + self.width as usize / 2;
+            let pixel = address.cast::<[u8; 4]>().add(index).read();
+            c.device.unmap_memory(self.memory);
+            pixel
+        };
+        let [mut r, g, mut b, _] = pixel;
+        if format == vk::Format::B8G8R8A8_UNORM {
+            std::mem::swap(&mut r, &mut b);
+        }
+        match (r, g, b) {
+            (0..=89, 0..=104, 181..) => 1,
+            (181.., 0..=104, 0..=89) => 2,
+            _ => 0,
+        }
+    }
+
     pub fn save(
         self,
         c: &Context,

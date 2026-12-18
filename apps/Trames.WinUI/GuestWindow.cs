@@ -28,15 +28,16 @@ internal sealed class GuestWindow : Window
     private uint lastScale120;
     private bool xamlRootHooked;
     private readonly bool traceFrames;
+    private readonly string? probeTitle;
     [DllImport("kernel32.dll")] private static extern void GetSystemTimePreciseAsFileTime(out long time);
     private static long UnixUs()
     {
         GetSystemTimePreciseAsFileTime(out var time);
         return (time - DateTime.UnixEpoch.ToFileTimeUtc()) / 10;
     }
-    internal GuestWindow(ulong id, Action<object> send, bool traceFrames)
+    internal GuestWindow(ulong id, Action<object> send, bool traceFrames, string? probeTitle)
     {
-        this.id = id; this.send = send; this.traceFrames = traceFrames;
+        this.id = id; this.send = send; this.traceFrames = traceFrames; this.probeTitle = probeTitle;
         var stage = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)) };
         stage.Children.Add(image); input.Content = stage; Content = input;
         input.PointerMoved += (_, e) => Pointer(e);
@@ -132,7 +133,8 @@ internal sealed class GuestWindow : Window
             try
             {
                 gpu ??= new GpuRenderer(WinRT.Interop.WindowNative.GetWindowHandle(this));
-                presented = await gpu.PresentAsync(frame, gpuHandles, Math.Max(1, AppWindow.ClientSize.Width), Math.Max(1, AppWindow.ClientSize.Height));
+                presented = await gpu.PresentAsync(frame, gpuHandles, Math.Max(1, AppWindow.ClientSize.Width), Math.Max(1, AppWindow.ClientSize.Height),
+                    !string.IsNullOrEmpty(probeTitle) && frame.Title.StartsWith(probeTitle, StringComparison.Ordinal));
                 software = false;
             }
             catch (Exception error) when (frame.Scene.All(s => s.Gpu is null))
@@ -187,7 +189,7 @@ internal sealed class GuestWindow : Window
     {
         if (applyUs == 0) send(new { kind = "ack", sequence, presented });
         else send(new { kind = "ack", sequence, presented,
-            timing = new { apply_us = applyUs, ack_us = UnixUs(), software = viaXaml } });
+            timing = new { apply_us = applyUs, ack_us = UnixUs(), software = viaXaml, marker = viaXaml ? null : gpu?.Marker } });
     }
     private void RetirePresentations()
     { foreach (var (sequence, handler) in presentations) { CompositionTarget.Rendering -= handler; Ack(sequence, false); } presentations.Clear(); }

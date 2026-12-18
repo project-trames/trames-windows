@@ -84,6 +84,7 @@ pub unsafe extern "C" fn trames_gpu_present(
             &snapshot,
             (frame.width, frame.height),
             frame.bounds,
+            frame.probe,
         )
     }))
     .unwrap_or_else(|_| Err(std::io::Error::other("native Vulkan renderer panicked")));
@@ -109,4 +110,16 @@ pub unsafe extern "C" fn trames_gpu_destroy(state: *mut c_void) {
     if !state.is_null() {
         drop(unsafe { Box::from_raw(state.cast::<State>()) });
     }
+}
+
+/// # Safety
+/// A live, exclusively held renderer after a successful presentation.
+#[no_mangle]
+pub unsafe extern "C" fn trames_gpu_marker(state: *const c_void) -> u8 {
+    // SAFETY: the WinUI presentation task still owns this state.
+    let state = unsafe { &*state.cast::<State>() };
+    state
+        .renderer
+        .as_ref()
+        .map_or(0, |renderer| renderer.marker)
 }

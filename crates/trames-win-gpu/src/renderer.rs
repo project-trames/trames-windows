@@ -509,6 +509,8 @@ impl Drop for Frame {
 pub struct Renderer {
     target: Target,
     frame_number: u64,
+    readable: bool,
+    pub(super) marker: u8,
     surface: Surface,
     context: Context,
     chain: vk::SwapchainKHR,
@@ -537,6 +539,8 @@ impl Renderer {
         let mut r = Self {
             target,
             frame_number: 0,
+            readable: false,
+            marker: 0,
             surface,
             context,
             chain: vk::SwapchainKHR::null(),
@@ -735,9 +739,9 @@ impl Renderer {
                 return Err(error(e));
             }
         };
-        self.resize(size)
+        self.resize(size, false)
     }
-    fn resize(&mut self, size: (u32, u32)) -> io::Result<()> {
+    fn resize(&mut self, size: (u32, u32), probe: bool) -> io::Result<()> {
         let c = &self.context;
         let d = &c.device;
         let caps = unsafe {
@@ -761,7 +765,14 @@ impl Renderer {
         if extent.width == 0 || extent.height == 0 {
             return Err(error("host surface has zero extent"));
         }
-        if self.chain != vk::SwapchainKHR::null() && extent == self.extent {
+        let readable = probe
+            && caps
+                .supported_usage_flags
+                .contains(vk::ImageUsageFlags::TRANSFER_SRC);
+        if self.chain != vk::SwapchainKHR::null()
+            && extent == self.extent
+            && (!readable || self.readable)
+        {
             return Ok(());
         }
         let loader = ash::khr::swapchain::Device::new(&c.instance, d);
@@ -815,7 +826,7 @@ impl Renderer {
                     .image_array_layers(1)
                     .image_usage(
                         vk::ImageUsageFlags::COLOR_ATTACHMENT
-                            | if std::env::var_os("TRAMES_GPU_CAPTURE_DIR").is_some() {
+                            | if readable || std::env::var_os("TRAMES_GPU_CAPTURE_DIR").is_some() {
                                 vk::ImageUsageFlags::TRANSFER_SRC
                             } else {
                                 vk::ImageUsageFlags::empty()
@@ -830,6 +841,7 @@ impl Renderer {
             )
         }
         .map_err(error)?;
+        self.readable = readable;
         self.extent = extent;
         self.images = unsafe { loader.get_swapchain_images(self.chain) }.map_err(error)?;
         for _ in &self.images {
@@ -845,8 +857,10 @@ impl Renderer {
         scene: &WindowSnapshot,
         size: (u32, u32),
         bounds: [i32; 4],
+        probe: bool,
     ) -> io::Result<bool> {
-        self.resize(size)?;
+        self.marker = 0;
+        self.resize(size, probe)?;
         let c = &self.context;
         let d = &c.device;
         let loader = ash::khr::swapchain::Device::new(&c.instance, d);
@@ -1024,7 +1038,14 @@ impl Renderer {
         unsafe {
             d.cmd_end_render_pass(cmd);
         }
-        let capture = capture::record(c, &mut f, cmd, self.images[index as usize], self.extent)?;
+        let capture = capture::record(
+            c,
+            &mut f,
+            cmd,
+            self.images[index as usize],
+            self.extent,
+            probe && self.readable,
+        )?;
         unsafe {
             let releases: Vec<_> = f
                 .external
@@ -1077,6 +1098,9 @@ impl Renderer {
         }
         self.frame_number += 1;
         if let Some(capture) = capture {
+            if probe && self.readable {
+                self.marker = capture.marker(c, self.format);
+            }
             capture.save(c, self.target.hwnd, scene, self.frame_number)?;
         }
         let chains = [self.chain];
