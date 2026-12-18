@@ -76,7 +76,7 @@ internal sealed class LauncherWindow : Window
     private readonly HashSet<string> pendingRestart = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ManagerJob> jobs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Process> presenters = new(StringComparer.Ordinal);
-    private readonly List<FileSystemWatcher> watchers = [];
+    private readonly Dictionary<string, FileSystemWatcher> watchers = new(StringComparer.OrdinalIgnoreCase);
 
     private string page = "env"; // "env" | "networks" | "settings"
     private int selectedTab;     // 0..4
@@ -94,7 +94,7 @@ internal sealed class LauncherWindow : Window
     private bool managerHidden;
     private TextBlock? activeActivityLog;
     private ScrollViewer? activeActivityScroll;
-    private DateTimeOffset lastWatchRefresh = DateTimeOffset.MinValue;
+    private int watchRefreshPending;
 
     public LauncherWindow(
         BackendClient backend,
@@ -540,25 +540,37 @@ internal sealed class LauncherWindow : Window
 
     private void WatchRegistry()
     {
-        DisposeWatchers();
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var reg = snapshot.RegistryDisplay;
-        if (Directory.Exists(reg)) paths.Add(reg);
+        if (Directory.Exists(reg)) paths[reg] = "*";
         var envDir = Path.Combine(reg, "environments");
-        if (Directory.Exists(envDir)) paths.Add(envDir);
+        if (Directory.Exists(envDir)) paths[envDir] = "*";
         var selected = SelectedRow();
         if (selected is not null && Directory.Exists(selected.DisplayPath))
-            paths.Add(selected.DisplayPath);
+            paths[selected.DisplayPath] = "*";
 
-        foreach (var dir in paths)
+        // The CLI can start an unselected environment. Watch the actual
+        // scene sockets, including those bound by a Guest monitor after boot.
+        foreach (var row in rows)
         {
+            if (string.IsNullOrEmpty(row.Control)) continue;
+            var dir = Path.GetDirectoryName(BackendClient.StripExtendedPrefix(row.Control));
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) paths.TryAdd(dir, "*.gui");
+        }
+        foreach (var dir in watchers.Keys.Where(d => !paths.ContainsKey(d)).ToArray())
+        {
+            watchers[dir].Dispose();
+            watchers.Remove(dir);
+        }
+        foreach (var (dir, filter) in paths)
+        {
+            if (watchers.ContainsKey(dir)) continue;
             try
             {
-                var watcher = new FileSystemWatcher(dir)
+                var watcher = new FileSystemWatcher(dir, filter)
                 {
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
                     IncludeSubdirectories = false,
-                    EnableRaisingEvents = true,
                 };
                 FileSystemEventHandler onFs = (_, _) => ScheduleWatchRefresh();
                 RenamedEventHandler onRename = (_, _) => ScheduleWatchRefresh();
@@ -566,7 +578,9 @@ internal sealed class LauncherWindow : Window
                 watcher.Created += onFs;
                 watcher.Deleted += onFs;
                 watcher.Renamed += onRename;
-                watchers.Add(watcher);
+                watcher.Error += (_, _) => ScheduleWatchRefresh();
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(dir, watcher);
             }
             catch (Exception ex)
             {
@@ -577,21 +591,30 @@ internal sealed class LauncherWindow : Window
 
     private void ScheduleWatchRefresh()
     {
-        var now = DateTimeOffset.UtcNow;
-        if ((now - lastWatchRefresh).TotalMilliseconds < 350) return;
-        lastWatchRefresh = now;
+        // Coalesce bursts with a trailing refresh. A dropped final event
+        // used to leave the tray without a presenter until the next click.
+        if (Interlocked.Exchange(ref watchRefreshPending, 1) != 0) return;
         DispatcherQueue.TryEnqueue(async () =>
         {
-            // Do not clobber active text editing in Configuration
-            if (FocusManager.GetFocusedElement(windowRoot.XamlRoot) is TextBox)
+            try { await Task.Delay(350, lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            Interlocked.Exchange(ref watchRefreshPending, 0);
+            if (isClosed) return;
+            if (windowRoot.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is TextBox)
+            {
+                // Keep a configuration draft intact while attaching windows.
+                try { UpdatePresenters((await backend.SnapshotAsync(lifetime.Token)).Environments); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { TramesApplication.Log(ex); }
                 return;
+            }
             await RefreshAsync();
         });
     }
 
     private void DisposeWatchers()
     {
-        foreach (var w in watchers)
+        foreach (var w in watchers.Values)
         {
             try { w.EnableRaisingEvents = false; w.Dispose(); }
             catch { }
@@ -602,6 +625,24 @@ internal sealed class LauncherWindow : Window
     // -------------------------------------------------------------------------
     // Backend orchestration
     // -------------------------------------------------------------------------
+
+    private void UpdatePresenters(IEnumerable<EnvironmentRow> environments)
+    {
+        if (isClosed) return;
+        foreach (var row in environments.Where(r => r.Running && !string.IsNullOrEmpty(r.Control)))
+        {
+            if (!presenters.TryGetValue(row.Uuid, out var existing) || existing.HasExited)
+            {
+                existing?.Dispose();
+                presenters[row.Uuid] = Program.StartPresenter(row.Control!);
+            }
+        }
+        foreach (var stopped in presenters.Keys.Where(id => !environments.Any(r => r.Uuid == id && r.Running)).ToArray())
+        {
+            presenters[stopped].Dispose();
+            presenters.Remove(stopped);
+        }
+    }
 
     private async Task RefreshAsync()
     {
@@ -614,20 +655,7 @@ internal sealed class LauncherWindow : Window
             rows = [.. snapshot.Environments];
             MergeCreationTasks();
 
-            // Manage per-environment Wayland presenter processes identically to prior lifecycle
-            foreach (var row in rows.Where(r => r.Running && !string.IsNullOrEmpty(r.Control)))
-            {
-                if (!presenters.TryGetValue(row.Uuid, out var existing) || existing.HasExited)
-                {
-                    existing?.Dispose();
-                    presenters[row.Uuid] = Program.StartPresenter(row.Control!);
-                }
-            }
-            foreach (var stopped in presenters.Keys.Where(id => !rows.Any(r => r.Uuid == id && r.Running)).ToArray())
-            {
-                presenters[stopped].Dispose();
-                presenters.Remove(stopped);
-            }
+            UpdatePresenters(rows);
 
             if (!string.IsNullOrEmpty(pendingSelectionName))
             {

@@ -202,7 +202,7 @@ impl Server {
         }
         let listener = UnixListener::bind(path)?;
         listener.set_nonblocking(true)?;
-        let frames = FrameLog::open();
+        let frames = wayland.as_ref().and_then(|_| FrameLog::open());
         if let (Some(_), Some(server)) = (&frames, &wayland) {
             server.trace_scenes()?;
         }

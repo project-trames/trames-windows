@@ -234,18 +234,8 @@ struct Prepared {
     init: Option<trames_distro::systemd::Monitor>,
     _network: Option<trames_net::Fabric>,
 }
-fn prepare(
-    r: &Registry,
-    directory: &Path,
-    arguments: &[String],
-    resident: bool,
-) -> Result<Prepared> {
-    let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
-    let config = {
-        let _metadata = r.metadata_lock()?;
-        registry::effective(directory, &r.config()?.defaults, &mut vfs)?
-    };
-    validate(&config)?;
+// Both deployments select the same guest driver assets and toolkit defaults.
+fn graphics(config: &Manifest, vfs: &mut Vfs) -> Result<(bool, Vec<String>)> {
     let bundle = std::env::var_os("TRAMES_GUEST_ASSETS")
         .map(PathBuf::from)
         .unwrap_or(
@@ -262,8 +252,8 @@ fn prepare(
         }
     };
     let libc = match (
-        exists(&mut vfs, b"/lib/ld-musl-x86_64.so.1")?,
-        exists(&mut vfs, b"/lib64/ld-linux-x86-64.so.2")?,
+        exists(vfs, b"/lib/ld-musl-x86_64.so.1")?,
+        exists(vfs, b"/lib64/ld-linux-x86-64.so.2")?,
     ) {
         (true, false) => Some("musl"),
         (false, true) => Some("glibc"),
@@ -286,9 +276,47 @@ fn prepare(
         _ => config.components.vulkan.resolve(true)?,
     };
     if vulkan {
-        trames_distro::prepare_vulkan_icd(&bundle, &mut vfs)?;
+        trames_distro::prepare_vulkan_icd(&bundle, vfs)?;
     }
-    let zink = vulkan && trames_distro::prepare_zink(&bundle, &mut vfs)?;
+    let zink = vulkan && trames_distro::prepare_zink(&bundle, vfs)?;
+    let mut environment = Vec::new();
+    if config.display.windows {
+        environment.extend([
+            "WAYLAND_DISPLAY=wayland-0".into(),
+            "GDK_BACKEND=wayland".into(),
+            "QT_QPA_PLATFORM=wayland".into(),
+            "MOZ_ENABLE_WAYLAND=1".into(),
+            trames_wayland::NATIVE_DECORATION_ENV.into(),
+        ]);
+    }
+    if zink {
+        let vendor = trames_distro::ZINK_VENDOR_MANIFEST;
+        if libc == Some("glibc") && exists(vfs, vendor.as_bytes())? {
+            environment.push(format!("__EGL_VENDOR_LIBRARY_FILENAMES={vendor}"));
+        }
+        environment.extend([
+            format!("LD_LIBRARY_PATH={}", trames_distro::ZINK_LIBRARY_PATH),
+            "GALLIUM_DRIVER=zink".into(),
+            "MESA_LOADER_DRIVER_OVERRIDE=zink".into(),
+            "LIBGL_KOPPER_WAYLAND_NO_DRM=true".into(),
+            "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/trames.json".into(),
+        ]);
+    }
+    Ok((vulkan, environment))
+}
+fn prepare(
+    r: &Registry,
+    directory: &Path,
+    arguments: &[String],
+    resident: bool,
+) -> Result<Prepared> {
+    let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
+    let config = {
+        let _metadata = r.metadata_lock()?;
+        registry::effective(directory, &r.config()?.defaults, &mut vfs)?
+    };
+    validate(&config)?;
+    let (vulkan, display_env) = graphics(&config, &mut vfs)?;
     if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
@@ -370,28 +398,9 @@ fn prepare(
         format!("SHELL={}", login.shell),
     ];
     if wayland.is_some() {
-        environment.extend([
-            format!("XDG_RUNTIME_DIR=/run/user/{}", login.uid),
-            "WAYLAND_DISPLAY=wayland-0".into(),
-            "GDK_BACKEND=wayland".into(),
-            "QT_QPA_PLATFORM=wayland".into(),
-            "MOZ_ENABLE_WAYLAND=1".into(),
-            trames_wayland::NATIVE_DECORATION_ENV.into(),
-        ]);
+        environment.push(format!("XDG_RUNTIME_DIR=/run/user/{}", login.uid));
     }
-    if zink {
-        let vendor = trames_distro::ZINK_VENDOR_MANIFEST;
-        if libc == Some("glibc") && exists(&mut vfs, vendor.as_bytes())? {
-            environment.push(format!("__EGL_VENDOR_LIBRARY_FILENAMES={vendor}"));
-        }
-        environment.extend([
-            format!("LD_LIBRARY_PATH={}", trames_distro::ZINK_LIBRARY_PATH),
-            "GALLIUM_DRIVER=zink".into(),
-            "MESA_LOADER_DRIVER_OVERRIDE=zink".into(),
-            "LIBGL_KOPPER_WAYLAND_NO_DRM=true".into(),
-            "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/trames.json".into(),
-        ]);
-    }
+    environment.extend(display_env);
     if systemd {
         environment.extend([
             "container=trames".into(),
@@ -599,7 +608,17 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
         };
         validate(&config)?;
         let socket = r.socket(&identity.uuid)?;
-        let control_path = socket.with_extension("gui");
+        // The owner retains the authenticated stop endpoint through final
+        // disk teardown. Only the monitor can duplicate its scene handles.
+        let (command, control_path) = if config.display.windows {
+            let (vulkan, environment) = graphics(&config, &mut vfs)?;
+            (
+                command.desktop(socket.with_extension("gui"), vulkan, environment),
+                socket.with_extension("ctl"),
+            )
+        } else {
+            (command, socket.with_extension("gui"))
+        };
         let mut control = super::control::Server::bind(&control_path, None)?;
         let _record = record(&directory, &control_path, &config)?;
         let event = super::native::Ready::open(ready)?;
@@ -711,9 +730,13 @@ fn stop(r: &Registry, name: &str) -> Result<()> {
         return Ok(());
     }
     let owner: Owner = serde_json::from_slice(&fs::read(directory.join("owner.json"))?)?;
-    let mut socket = trames_platform::local_net::UnixStream::connect(
-        r.socket(&identity.uuid)?.with_extension("gui"),
-    )?;
+    let endpoint = r.socket(&identity.uuid)?;
+    if owner.control != endpoint.with_extension("gui")
+        && owner.control != endpoint.with_extension("ctl")
+    {
+        return Err("unknown owner endpoint".into());
+    }
+    let mut socket = trames_platform::local_net::UnixStream::connect(&owner.control)?;
     let process = super::native::Process::peer(&socket, false)?;
     if owner.version != 1 || owner.pid != process.pid || owner.created != process.created {
         return Err("environment process identity changed; refresh and retry".into());

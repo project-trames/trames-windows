@@ -32,3 +32,10 @@ serde_json = "=1.0.151"
 trames-memory = { path = "../../runtime/crates/trames-memory" }
 trames-wayland = { path = "../../runtime/crates/trames-wayland" }
 sha2 = "=0.10.9"
+
+trames-vulkan = { path = "../../runtime/crates/trames-vulkan" }
+
+[[example]]
+name = "session_desktop"
+path = "src/desktop.rs"
+crate-type = ["staticlib"]

@@ -14,6 +14,10 @@ $toolchain = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]
 $arguments = @('run', $toolchain, 'cargo', 'build', '--locked', '--workspace', '--target-dir', $TargetDirectory)
 $profile = 'debug'
 if ($Release) { $arguments += '--release'; $profile = 'release' }
+if ($env:TRAMES_SESSION_IMAGES -and $Channel -ne 'Dev') { throw 'Guest command images are currently for Dev builds only' }
+# Build all Release targets together so the monitor and product share the
+# same dependency graph, feature selection and optimized artifacts.
+if ($env:TRAMES_SESSION_IMAGES -and $Release) { $arguments += @('--lib','--bins','--example','session_desktop') }
 & rustup @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Native backend build failed' }
 & dotnet build apps/Trames.WinUI/Trames.WinUI.csproj -c Release -p:Platform=x64
@@ -24,14 +28,18 @@ Copy-Item 'apps\Trames.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\
 Copy-Item (Join-Path $TargetDirectory "$profile\trames.exe") (Join-Path $destination 'trames.exe') -Force
 Copy-Item (Join-Path $TargetDirectory "$profile\trames_win_gpu.dll") $destination -Force
 $kernelDir = Join-Path $destination 'kernel'
-if ($env:TRAMES_SESSION_IMAGES -and $Channel -ne 'Dev') { throw 'Guest command images are currently for Dev builds only' }
 if (Test-Path -LiteralPath $kernelDir) {
     Get-ChildItem -LiteralPath $kernelDir -File | Where-Object {
         $_.Name -eq 'trames-monitor.exe' -or $_.Name -match '^session-[0-9]+-[0-9]+\.ram$'
     } | Remove-Item -Force
 }
 if ($env:TRAMES_SESSION_IMAGES) {
-    & '.\runtime\scripts\build-session-whpx.ps1' -Images $env:TRAMES_SESSION_IMAGES -Destination $kernelDir -TargetDirectory $TargetDirectory
+    if (!$Release) {
+        & rustup run $toolchain cargo build --locked --release --target-dir $TargetDirectory --workspace --example session_desktop
+        if ($LASTEXITCODE -ne 0) { throw 'Session desktop adapter build failed' }
+    }
+    $library = Join-Path $TargetDirectory 'release\examples\session_desktop.lib'
+    & '.\runtime\scripts\build-session-whpx.ps1' -DesktopLibrary $library -Images $env:TRAMES_SESSION_IMAGES -Destination $kernelDir -TargetDirectory $TargetDirectory
 }
 if (Test-Path 'guest\amd64') { Copy-Item 'guest' $destination -Recurse -Force }
 [IO.File]::WriteAllText((Join-Path $destination 'trames-channel'), $Channel.ToLowerInvariant() + "`n", [Text.UTF8Encoding]::new($false))
