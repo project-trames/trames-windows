@@ -9,8 +9,12 @@ launcher waiting on private fd 3. `env exec` uses original guest process familie
 credentials, pipes, cancellation and Linux wait status. Stop verifies native
 AF_UNIX peer PID, retained process handle and creation time against the per-run
 owner record, then waits on that exact handle. Completion synchronizes VFS.
-Resident boot inherits no parent handles, requests Windows Job breakaway and
-opens its own log, so the calling terminal/SSH/GUI can end independently.
+Resident boot inherits no parent handles and opens its own log. It requests
+Windows Job breakaway so the terminal, SSH session or GUI can exit independently.
+If Windows denies process creation with ERROR_ACCESS_DENIED, the launcher
+retries once without CREATE_BREAKAWAY_FROM_JOB. The resident then remains
+subject to the parent job's limits and lifetime. Once Windows has created a
+child, a readiness failure never triggers a second launch.
 
 SSH logon default process/token DACLs can exclude the same account's desktop.
 The resident merges account-SID grants of only process limited-query/wait and

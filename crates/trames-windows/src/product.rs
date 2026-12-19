@@ -788,18 +788,29 @@ fn start(r: &Registry, name: &str, options: &[String]) -> Result<()> {
         .append(true)
         .open(&log)
         .map_err(|error| format!("open resident log: {error}"))?;
-    let mut child = Command::new(std::env::current_exe()?)
+    use windows_sys::Win32::{
+        Foundation::ERROR_ACCESS_DENIED,
+        System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW},
+    };
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .args(["env", "_boot", &identity.uuid, &event])
         .args(options)
-        .creation_flags(
-            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
-                | windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB,
-        )
         .inherit_handles(false)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    // Outlive short-lived launchers where permitted. Task Scheduler can deny
+    // breakaway while allowing a child that stays in the launcher's job.
+    let mut child = command
+        .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
+        .or_else(|error| {
+            if error.raw_os_error() != Some(ERROR_ACCESS_DENIED as i32) {
+                return Err(error);
+            }
+            command.creation_flags(CREATE_NO_WINDOW).spawn()
+        })
         .map_err(|error| format!("cannot create resident Windows process: {error}"))?;
     if let Err(error) = ready.wait(&child) {
         let _ = child.kill();
