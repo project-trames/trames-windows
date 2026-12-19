@@ -133,21 +133,34 @@ fn ensure_systemd(r: &Registry, directory: &Path) -> Result<()> {
             "This image needs systemd and D-Bus preinstalled. Select shell or use Debian.".into(),
         );
     }
-    println!("Preparing Debian systemd and D-Bus…");
-    let args = [
+    provision_debian(r, directory, true)
+}
+
+fn provision_debian(r: &Registry, directory: &Path, systemd: bool) -> Result<()> {
+    let mut args: Vec<String> = vec![
         "/bin/sh".into(),
         "-ec".into(),
-        trames_distro::packages::debian_script("minimal", true)?,
+        r#"export DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 update --error-on=any
+apt-get install -y --no-install-recommends "$@"
+apt-get clean
+test -x /usr/bin/whiptail && test -x /bin/bash
+"#
+        .into(),
+        "trames-setup".into(),
+        "whiptail".into(),
     ];
+    if systemd {
+        args.extend(["systemd".into(), "dbus".into()]);
+    }
+    println!("Preparing Debian packages: {}", args[4..].join(" "));
     let mut prepared = prepare(r, directory, &args, false, true)?;
     let mut output = super::memory::Output::new(super::console::Output::new()?, prepared.managed)?;
     let result = prepared.runtime.run(&mut output, u64::MAX);
     prepared.runtime.linux.vfs.sync()?;
     drop(prepared);
-    if result?.code != 0 || !has_systemd(directory)? {
-        return Err(
-            "Debian systemd setup failed. Check networking and apt, or select shell.".into(),
-        );
+    if result?.code != 0 || (systemd && !has_systemd(directory)?) {
+        return Err("Debian package setup failed. Check networking and apt.".into());
     }
     Ok(())
 }
@@ -271,7 +284,9 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     vfs.sync()?;
     drop(vfs);
     r.register(&stage.0, &config, explicit)?;
-    if config.boot.mode == model::Init::Systemd {
+    if config.image.distribution == "debian" {
+        provision_debian(r, &stage.0, config.boot.mode == model::Init::Systemd)?;
+    } else if config.boot.mode == model::Init::Systemd {
         ensure_systemd(r, &stage.0)?;
     }
     r.publish(&stage.0, &config)?;
@@ -307,6 +322,7 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
 type Runtime = trames_session::Runtime<trames_whpx::Cpu>;
 struct Prepared {
     runtime: Runtime,
+    login_argv: Vec<String>,
     managed: bool,
     wayland: Option<trames_wayland::Server>,
     terminals: Option<trames_distro::terminals::NativeTerminals>,
@@ -544,6 +560,7 @@ fn prepare(
     )?;
     Ok(Prepared {
         runtime,
+        login_argv: login.argv,
         managed: memory.is_none(),
         wayland,
         terminals,
@@ -563,6 +580,8 @@ struct Owner {
     control: PathBuf,
     user: String,
     cwd: String,
+    #[serde(default)]
+    login_argv: Vec<String>,
 }
 struct OwnedRecord {
     path: PathBuf,
@@ -579,7 +598,12 @@ impl Drop for OwnedRecord {
         }
     }
 }
-fn record(directory: &Path, control: &Path, config: &Manifest) -> Result<OwnedRecord> {
+fn record(
+    directory: &Path,
+    control: &Path,
+    config: &Manifest,
+    login_argv: Vec<String>,
+) -> Result<OwnedRecord> {
     super::native::publish_identity()?;
     let owner = Owner {
         version: 1,
@@ -591,6 +615,7 @@ fn record(directory: &Path, control: &Path, config: &Manifest) -> Result<OwnedRe
         control: control.into(),
         user: config.session.user.clone(),
         cwd: config.session.cwd.clone(),
+        login_argv,
     };
     let path = directory.join("owner.json");
     registry::atomic_write(&path, &serde_json::to_vec(&owner)?)?;
@@ -647,7 +672,12 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     let control_path = socket.with_extension("gui");
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
     let exec = trames_host::exec::Server::bind(&socket, prepared.environment)?;
-    let _record = record(&directory, &control_path, &prepared.config)?;
+    let _record = record(
+        &directory,
+        &control_path,
+        &prepared.config,
+        prepared.login_argv,
+    )?;
     let inner = super::console::Output::new()?;
     if terminal.unwrap_or_else(|| inner.is_terminal()) {
         prepared.runtime.enable_terminal(Default::default())?;
@@ -714,7 +744,12 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             (command, socket.with_extension("gui"))
         };
         let mut control = super::control::Server::bind(&control_path, None)?;
-        let _record = record(&directory, &control_path, &config)?;
+        let _record = record(
+            &directory,
+            &control_path,
+            &config,
+            config.resolve_login(&mut vfs).argv,
+        )?;
         let event = super::native::Ready::open(ready)?;
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         return command.run_with_terminal(
@@ -751,7 +786,12 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             .take()
             .ok_or("terminal services missing")?,
     );
-    let _record = record(&directory, &control_path, &prepared.config)?;
+    let _record = record(
+        &directory,
+        &control_path,
+        &prepared.config,
+        prepared.login_argv,
+    )?;
     let mut output = super::memory::Output::new(
         super::services::Output {
             inner,
@@ -890,8 +930,18 @@ fn exec(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     }
     let owner: Owner = serde_json::from_slice(&fs::read(directory.join("owner.json"))?)?;
     let options = super::args::Exec::parse(arguments)?;
+    let argv = if !options.argv.is_empty() {
+        options.argv
+    } else if !owner.login_argv.is_empty()
+        && options.user.as_ref().is_none_or(|user| user == &owner.user)
+    {
+        owner.login_argv
+    } else {
+        // Older residents and alternate users do not have a resolved session.
+        vec!["/bin/sh".into(), "-l".into()]
+    };
     let request = trames_host::exec::Request {
-        argv: options.argv,
+        argv,
         user: options.user.or(Some(owner.user)),
         cwd: options
             .cwd

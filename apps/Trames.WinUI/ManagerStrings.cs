@@ -257,7 +257,7 @@ internal static class S
         ["Alpine — lightweight Linux (amd64)"] = "Alpine — 轻量 Linux (amd64)",
         ["Fast boot, small footprint, musl libc and apk."] = "启动快、体积小巧，基于 musl libc 与 apk 包管理。",
         ["Debian — full Linux ecosystem (amd64)"] = "Debian — 完整日常与开发生态 (amd64)",
-        ["glibc, apt repositories, daily utilities and rich developer packages."] = "基于 glibc 与 apt 软件源，适合日常开发与桌面应用。",
+        ["Bash login shell. Setup downloads whiptail for interactive package configuration."] = "默认使用 Bash。初始化时会联网安装 whiptail，供软件包交互配置使用。",
         ["Custom amd64 rootfs"] = "自定义 amd64 rootfs",
         ["Import an amd64 Linux rootfs tar/tar.gz archive or directory."] = "导入本地 amd64 Linux rootfs 压缩包（tar/tar.gz）或目录。",
         ["Environment name"] = "环境名称",

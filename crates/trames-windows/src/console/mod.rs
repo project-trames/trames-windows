@@ -181,11 +181,16 @@ impl Output {
                     if !terminal {
                         continue;
                     }
-                    (original | ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT)
+                    // Read keyboard and resize records only. Leave drag selection,
+                    // paste and wheel scrollback to Windows Terminal / conhost.
+                    (original
+                        | ENABLE_EXTENDED_FLAGS
+                        | ENABLE_WINDOW_INPUT
+                        | ENABLE_QUICK_EDIT_MODE)
                         & !(ENABLE_LINE_INPUT
                             | ENABLE_ECHO_INPUT
                             | ENABLE_PROCESSED_INPUT
-                            | ENABLE_QUICK_EDIT_MODE
+                            | ENABLE_MOUSE_INPUT
                             | ENABLE_VIRTUAL_TERMINAL_INPUT)
                 } else {
                     original | ENABLE_VIRTUAL_TERMINAL_PROCESSING

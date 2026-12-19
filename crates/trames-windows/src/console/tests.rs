@@ -173,6 +173,14 @@ fn native_console_child() {
         0
     );
     let original = mode(Some(&screen)).unwrap();
+    let input_mode = mode(Some(&input)).unwrap();
+    let captured =
+        (input_mode | ENABLE_EXTENDED_FLAGS | ENABLE_MOUSE_INPUT) & !ENABLE_QUICK_EDIT_MODE;
+    assert_ne!(
+        unsafe { SetConsoleMode(input.as_raw_handle(), captured) },
+        0
+    );
+    let before = mode(Some(&input)).unwrap();
     let mut output = Output::with_files([
         Some(input.clone()),
         Some(screen.clone()),
@@ -180,6 +188,14 @@ fn native_console_child() {
     ])
     .unwrap();
     assert!(output.is_terminal());
+    let active = mode(Some(&input)).unwrap();
+    assert_ne!(active & ENABLE_QUICK_EDIT_MODE, 0);
+    assert_eq!(active & ENABLE_MOUSE_INPUT, 0);
+    assert_ne!(active & ENABLE_WINDOW_INPUT, 0);
+    assert_eq!(
+        active & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT),
+        0
+    );
     assert_eq!(viewport(Some(&screen)), Some((20, 80)));
     assert_ne!(unsafe { FlushConsoleInputBuffer(input.as_raw_handle()) }, 0);
     inject(
@@ -265,6 +281,7 @@ fn native_console_child() {
     );
     assert!(actual.contains(&0x4e2d) && actual.contains(&0xfffd));
     drop(output);
+    assert_eq!(mode(Some(&input)), Some(before));
     assert_eq!(
         mode(Some(&screen)),
         Some(original),

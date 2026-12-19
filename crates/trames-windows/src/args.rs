@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 pub const HELP: &str = "Trames for Windows (amd64 WHPX)\n\nUsage: trames <command>\n\nCommands:\n  doctor       Check native Windows/amd64 and WHPX availability\n  smoke        Check Runtime monitor, syscall, SIMD/TLS and page faults\n  run ELF [ARG...]  Run an amd64 Linux ELF\n  network      Manage named bridge networks (trames network --help)\n  env          Manage Linux environments (trames env --help)\n  --version    Show version\n  --help       Show help\n";
 pub const ENV_HELP: &str = "Usage: trames env <command>\n\n  list                             List environments as JSON\n  create NAME [--distro alpine|debian] [--archive FILE] [--rootfs FILE [--sha256 HASH]] [--init shell|systemd]\n  setup NAME --init systemd       Prepare systemd without changing boot mode\n  remove NAME                     Permanently delete a stopped environment\n  run NAME [--kernel hosted] [--pty|--no-pty] [-- COMMAND [ARG...]]\n  run NAME --kernel guest (--offline|--outbound) [--pty] [--cpus N] [--memory-mib N] -- /COMMAND [ARG...]\n  start|restart NAME --kernel guest (--offline|--outbound) [--cpus N] [--memory-mib N]\n  start NAME                       Start a resident environment\n  stop NAME                        Stop and sync an environment\n  exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n  shell NAME [OPTIONS]             Open a shell in a running environment\n  put NAME HOST GUEST [--executable]  Import a new file while stopped\n  publish NAME HOST:PORT GUEST_PORT [tcp|udp]\n  unpublish NAME HOST:PORT [tcp|udp]\n  grant NAME [ports on|off]         Show or update host grants\n  config                           Show or update cold configuration\n\nUse trames env exec --help or trames env config --help for details.\n";
-pub const EXEC_HELP: &str = "Usage: trames env exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n       trames env shell NAME [OPTIONS]\n\n  -t, --pty       Request the existing guest PTY\n  -T, --no-pty    Use separate binary stdin/stdout/stderr pipes\n  --user USER    Guest user (defaults to environment login)\n  --cwd PATH     Absolute guest working directory\n  --env KEY=VALUE Add a guest environment variable; repeatable\n\nDefault: PTY on a native console, byte pipes when redirected.\nNo COMMAND opens /bin/sh -l. Start the environment first.\nCtrl+C and resize use the existing Runtime protocol; closing the connection\nterminates that command, leaving the resident environment running.\n";
+pub const EXEC_HELP: &str = "Usage: trames env exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n       trames env shell NAME [OPTIONS]\n\n  -t, --pty       Request the existing guest PTY\n  -T, --no-pty    Use separate binary stdin/stdout/stderr pipes\n  --user USER    Guest user (defaults to environment login)\n  --cwd PATH     Absolute guest working directory\n  --env KEY=VALUE Add a guest environment variable; repeatable\n\nDefault: PTY on a native console, byte pipes when redirected.\nNo COMMAND opens the environment's login shell. Start the environment first.\nCtrl+C and resize use the existing Runtime protocol; closing the connection\nterminates that command, leaving the resident environment running.\n";
 pub const CONFIG_HELP: &str = "Usage: trames env config <command>\n\n  fields                       List editable fields and types as JSON\n  get NAME [KEY]               Show configuration and revision, or one value\n  set NAME KEY VALUE [KEY VALUE...] [--preview] [--revision HASH]\n\nValues accept JSON (2, true, null, \"auto\") or plain strings (4GiB, root).\n--preview validates and prints changes without saving.\n--revision rejects an update if another editor changed the configuration.\nChanges apply on the next start; running guests keep their current settings.\nAtomic example: set NAME network.mode bridge network.bridge NAME\nWhole-table JSON is also supported: set NAME network '{\"mode\":\"bridge\",\"bridge\":\"NAME\",\"publish\":[]}'\n";
 pub const NETWORK_HELP: &str = "Usage: trames network <command>\n\n  ls [--json]\n  create NAME [--internal]\n  inspect NAME\n  remove NAME\n\nBridge mode uses Trames private networks. NAT enables outbound access;\n--internal retains bridge-local traffic and DNS without external forwarding.\n";
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -81,9 +81,6 @@ impl Exec {
         result.argv = args[at..].to_vec();
         if result.argv.iter().any(|s| s.contains('\0')) {
             return Err("guest arguments contain NUL".into());
-        }
-        if result.argv.is_empty() {
-            result.argv = vec!["/bin/sh".into(), "-l".into()];
         }
         Ok(result)
     }
@@ -198,6 +195,16 @@ pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_command_defers_to_the_resident_login_shell() {
+        assert!(Exec::parse(&[]).unwrap().argv.is_empty());
+        assert!(Exec::parse(&["--pty".into()]).unwrap().argv.is_empty());
+        assert_eq!(
+            Exec::parse(&["--".into(), "/bin/sh".into()]).unwrap().argv,
+            ["/bin/sh"]
+        );
+    }
+
     #[test]
     fn guest_arguments_after_separator_remain_literal() {
         let args = [

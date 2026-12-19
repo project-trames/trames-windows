@@ -376,7 +376,7 @@ internal static class ManagerDialogs
                 var choices = new (string Id, string Glyph, string Title, string Subtitle)[]
                 {
                     ("alpine", "\uE756", S.T("Alpine — lightweight Linux (amd64)"), S.T("Fast boot, small footprint, musl libc and apk.")),
-                    ("debian", "\uE770", S.T("Debian — full Linux ecosystem (amd64)"), S.T("glibc, apt repositories, daily utilities and rich developer packages.")),
+                    ("debian", "\uE770", S.T("Debian — full Linux ecosystem (amd64)"), S.T("Bash login shell. Setup downloads whiptail for interactive package configuration.")),
                     ("custom", "\uE8B7", S.T("Custom amd64 rootfs"), S.T("Import an amd64 Linux rootfs tar/tar.gz archive or directory.")),
                 };
 
