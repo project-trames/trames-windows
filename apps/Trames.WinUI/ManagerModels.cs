@@ -134,6 +134,13 @@ internal sealed class ManagerJob
 
 internal static class ManagerModelHelpers
 {
+    public static string BootHelp(string distro) => S.T(distro switch
+    {
+        "debian" => "Selecting systemd installs missing systemd and D-Bus packages over the network.",
+        "alpine" => "Alpine uses shell. Choose Debian for systemd.",
+        _ => "Custom images must already include systemd and D-Bus for systemd boot.",
+    });
+
     private static readonly Dictionary<string, (string TitleKey, string SectionKey, string Kind, string[] Options, string HelpKey)> KnownFields =
         new(StringComparer.Ordinal)
         {

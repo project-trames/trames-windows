@@ -1148,6 +1148,34 @@ internal sealed class LauncherWindow : Window
         doctorItem.Click += async (_, _) => await ShowDiagnosticsAsync();
         flyout.Items.Add(doctorItem);
 
+        if (!row.IsCreatingPlaceholder && !string.IsNullOrEmpty(row.Uuid))
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var delete = new MenuFlyoutItem
+            {
+                Text = S.T("Delete environment…"), Icon = Ui.Glyph("\uE74D", 14),
+                IsEnabled = !busy && !row.Running,
+            };
+            AutomationProperties.SetAutomationId(delete, "environment.delete");
+            delete.Click += async (_, _) =>
+            {
+                if (!await ManagerDialogs.ConfirmAsync(windowRoot, S.T("Delete environment…"),
+                    $"{row.Name}\n\n{S.T("This permanently deletes the environment, its files and settings. This cannot be undone.")}",
+                    S.T("Delete"), primaryAccent: false)) return;
+                if (!await RunJobAsync(row.Key, row.Name, S.T("Deleting environment…"),
+                    ["env", "remove", row.RawPath], switchToActivity: false)) return;
+                drafts.Remove(row.Key);
+                pendingRestart.Remove(row.Key);
+                jobs.Remove(row.Key);
+                if (selectedKey == row.Key) selectedKey = rows.FirstOrDefault(r => r.Key != row.Key)?.Key;
+                if (preferences.SelectedEnvironment == row.Key) preferences.SelectedEnvironment = selectedKey;
+                preferences.AutoStartEnvironments.RemoveAll(id => string.Equals(id, row.Uuid, StringComparison.OrdinalIgnoreCase));
+                preferences.Save();
+                Render();
+            };
+            flyout.Items.Add(delete);
+        }
+
         return new DropDownButton
         {
             Content = S.T("More…"),
@@ -1291,9 +1319,10 @@ internal sealed class LauncherWindow : Window
             foreach (var field in fields)
             {
                 var control = BuildFieldControl(row, field);
+                if (HasActiveWork(row.Key) && control is Control editor) editor.IsEnabled = false;
                 settingRows.Add(Ui.SettingRow(
                     S.T(field.Title),
-                    string.IsNullOrEmpty(field.Help) ? null : S.T(field.Help),
+                    field.Path == "boot.mode" ? ManagerModelHelpers.BootHelp(row.Distribution) : string.IsNullOrEmpty(field.Help) ? null : S.T(field.Help),
                     control,
                     windowRoot,
                     Ui.GlyphForField(field.Path)));
@@ -1384,6 +1413,11 @@ internal sealed class LauncherWindow : Window
             var options = field.Kind == "network"
                 ? new[] { "" }.Concat(snapshot.Networks.Select(n => n.Name)).ToList()
                 : field.Options.ToList();
+            if (field.Path == "boot.mode")
+            {
+                if (row.Distribution == "alpine" && row.BootMode == "shell") options.Remove("systemd");
+                combo.IsEnabled = !row.Running && options.Count > 1;
+            }
             if (options.Count == 0 && field.Kind == "switch")
                 options = ["auto", "true", "false"];
 
@@ -1946,8 +1980,13 @@ internal sealed class LauncherWindow : Window
     // Actions
     // -------------------------------------------------------------------------
 
+    private Task<bool> PrepareSystemdAsync(EnvironmentRow row) =>
+        RunJobAsync(row.Key, row.Name, S.T("Preparing systemd…"),
+            ["env", "setup", row.RawPath, "--init", "systemd"], switchToActivity: false);
+
     private async Task StartEnvironmentAsync(EnvironmentRow row)
     {
+        if (row.BootMode == "systemd" && !await PrepareSystemdAsync(row)) return;
         var ok = await RunJobAsync(row.Key, row.Name, S.T("Starting environment…"), ["env", "start", row.RawPath], switchToActivity: false);
         if (ok) pendingRestart.Remove(row.Key);
     }
@@ -2027,7 +2066,7 @@ internal sealed class LauncherWindow : Window
         var request = await ManagerDialogs.ShowCreateWizardAsync(windowRoot, hwnd);
         if (request is null) return;
 
-        var args = new List<string> { "env", "create", request.Name };
+        var args = new List<string> { "env", "create", request.Name, "--init", request.BootMode };
         if (request.Kind == "custom")
         {
             args.Add("--rootfs");
@@ -2098,12 +2137,21 @@ internal sealed class LauncherWindow : Window
 
         try
         {
-            var preview = await backend.ValidateOrSaveAsync(row, draft.Revision, draft.Changes, save: false, lifetime.Token);
+            var changes = new Dictionary<string, object?>(draft.Changes);
+            var revision = draft.Revision;
+            var preview = await backend.ValidateOrSaveAsync(row, revision, changes, save: false, lifetime.Token);
             if (!await ManagerDialogs.ConfirmSaveDiffAsync(windowRoot, row.Name, preview.Changes))
                 return;
 
-            await backend.ValidateOrSaveAsync(row, draft.Revision, draft.Changes, save: true, lifetime.Token);
-            drafts.Remove(row.Key);
+            if (changes.TryGetValue("boot.mode", out var mode) && mode is "systemd"
+                && !await PrepareSystemdAsync(row)) return;
+
+            var saved = await backend.ValidateOrSaveAsync(row, revision, changes, save: true, lifetime.Token);
+            foreach (var (key, value) in changes)
+                if (draft.Changes.TryGetValue(key, out var current) && Equals(current, value))
+                    draft.Changes.Remove(key);
+            if (!draft.HasChanges) drafts.Remove(row.Key);
+            else if (saved.Revision is not null) draft.Revision = saved.Revision;
             pendingRestart.Add(row.Key);
             errorMessage = null;
             await RefreshAsync();

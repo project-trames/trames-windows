@@ -117,16 +117,90 @@ fn source(r: &Registry, distribution: &str, archive: Option<&str>) -> Result<Pat
     }
     result
 }
+fn has_systemd(directory: &Path) -> Result<bool> {
+    let vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
+    Ok(vfs.open_executable(b"/usr/lib/systemd/systemd").is_ok()
+        && vfs.open_executable(b"/usr/bin/dbus-daemon").is_ok())
+}
+
+// Called on a private stage or with exclusive ownership of a stopped guest.
+fn ensure_systemd(r: &Registry, directory: &Path) -> Result<()> {
+    if has_systemd(directory)? {
+        return Ok(());
+    }
+    if registry::instance(directory)?.distribution != "debian" {
+        return Err(
+            "This image needs systemd and D-Bus preinstalled. Select shell or use Debian.".into(),
+        );
+    }
+    println!("Preparing Debian systemd and D-Bus…");
+    let args = [
+        "/bin/sh".into(),
+        "-ec".into(),
+        trames_distro::packages::debian_script("minimal", true)?,
+    ];
+    let mut prepared = prepare(r, directory, &args, false, true)?;
+    let mut output = super::memory::Output::new(super::console::Output::new()?, prepared.managed)?;
+    let result = prepared.runtime.run(&mut output, u64::MAX);
+    prepared.runtime.linux.vfs.sync()?;
+    drop(prepared);
+    if result?.code != 0 || !has_systemd(directory)? {
+        return Err(
+            "Debian systemd setup failed. Check networking and apt, or select shell.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn maintain(r: &Registry, name: &str, remove: bool) -> Result<()> {
+    let directory = selected(r, name)?;
+    let id = registry::instance(&directory)?.uuid;
+    let _lifecycle = r.lifecycle_lock(&id)?;
+    let _owner = r.owner_lock(&id)?;
+    if !remove {
+        return ensure_systemd(r, &directory);
+    }
+    // Detach atomically so readers never see a partially erased registry entry.
+    let trash = r
+        .root
+        .join("environments")
+        .join(format!(".deleted-{}", model::uuid()?));
+    {
+        let _metadata = r.metadata_lock()?;
+        if registry::instance(&directory)?.uuid != id
+            || directory.file_name() != Some(std::ffi::OsStr::new(&id))
+        {
+            return Err("environment identity changed".into());
+        }
+        fs::rename(&directory, &trash)?;
+    }
+    fs::remove_dir_all(&trash).map_err(|e| {
+        format!(
+            "Environment detached but cleanup failed at {}: {e}",
+            trash.display()
+        )
+    })?;
+    Ok(())
+}
+
 fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     registry::name(name)?;
     if r.directory(name)?.exists() {
         return Err("environment already exists".into());
     }
+    let mut init = None;
     let mut distribution = "debian";
     let (mut archive, mut custom, mut expected) = (None, None, None);
     let (options, remainder) = args.as_chunks::<2>();
     for option in options {
         match option[0].as_str() {
+            "--init" if init.is_none() => {
+                init = Some(match option[1].as_str() {
+                    "shell" => model::Init::Shell,
+                    "systemd" => model::Init::Systemd,
+                    _ => return Err("expected shell or systemd".into()),
+                })
+            }
             "--distro" => distribution = &option[1],
             "--archive" => archive = Some(option[1].as_str()),
             "--rootfs" => custom = Some(option[1].as_str()),
@@ -153,6 +227,10 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     } else {
         distribution
     });
+    let explicit = init.is_some();
+    if let Some(mode) = init {
+        config.boot.mode = mode;
+    }
     config.environment.name = name.into();
     config.environment.uuid = model::uuid()?;
     config.validate()?;
@@ -192,7 +270,10 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     }
     vfs.sync()?;
     drop(vfs);
-    r.register(&stage.0, &config, false)?;
+    r.register(&stage.0, &config, explicit)?;
+    if config.boot.mode == model::Init::Systemd {
+        ensure_systemd(r, &stage.0)?;
+    }
     r.publish(&stage.0, &config)?;
     println!("Created {name} ({})", config.image.distribution);
     Ok(())
@@ -309,14 +390,27 @@ fn prepare(
     directory: &Path,
     arguments: &[String],
     resident: bool,
+    installing: bool,
 ) -> Result<Prepared> {
     let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
-    let config = {
+    let config = if installing {
+        // Provision as guest root even when repairing a broken PID 1 selection.
+        let mut config = registry::load(directory)?;
+        config.boot.mode = model::Init::Shell;
+        config.session.user = "root".into();
+        config.session.cwd = "/".into();
+        config.display.windows = false;
+        config
+    } else {
         let _metadata = r.metadata_lock()?;
         registry::effective(directory, &r.config()?.defaults, &mut vfs)?
     };
     validate(&config)?;
-    let (vulkan, display_env) = graphics(&config, &mut vfs)?;
+    let (vulkan, display_env) = if installing {
+        (false, Vec::new())
+    } else {
+        graphics(&config, &mut vfs)?
+    };
     if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
@@ -548,7 +642,7 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
         }
         return command.run(&config, &directory, vfs, available);
     }
-    let mut prepared = prepare(r, &directory, arguments, false)?;
+    let mut prepared = prepare(r, &directory, arguments, false, false)?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
@@ -644,7 +738,7 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             },
         );
     }
-    let mut prepared = prepare(r, &directory, &[], true)?;
+    let mut prepared = prepare(r, &directory, &[], true, false)?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
@@ -910,9 +1004,15 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
             start(&r, name, &options)?;
         }
         [command, name] if !manager && command == "start" => start(&r, name, &[])?,
+        [command, name] if !manager && command == "remove" => maintain(&r, name, true)?,
+        [command, name, flag, mode]
+            if !manager && command == "setup" && flag == "--init" && mode == "systemd" =>
+        {
+            maintain(&r, name, false)?
+        }
         [command, name] if !manager && command == "stop" => stop(&r, name)?,
         [command, name, event, options @ ..] if !manager && command == "_boot" => {
-            return boot(&r, name, event, options)
+            return boot(&r, name, event, options);
         }
         [command, name, rest @ ..] if !manager && (command == "exec" || command == "shell") => {
             return exec(&r, name, rest);

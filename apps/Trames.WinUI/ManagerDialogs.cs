@@ -16,7 +16,8 @@ internal sealed record CreateRequest(
     string? CustomRootfsPath,
     string? Sha256,
     object? Cpus,
-    object? Memory);
+    object? Memory,
+    string BootMode);
 
 internal sealed record NetworkCreateRequest(string Name, bool Internal);
 internal sealed record PortPublishRequest(string Host, int GuestPort, string Protocol);
@@ -335,6 +336,7 @@ internal static class ManagerDialogs
     {
         var step = 0;
         var kind = "alpine";
+        var bootMode = "shell";
         var envName = "";
         var rootfsPath = "";
         var sha256 = "";
@@ -434,6 +436,7 @@ internal static class ManagerDialogs
                     var captured = choice.Id;
                     btn.Click += (_, _) =>
                     {
+                        if (kind != captured) bootMode = "shell";
                         kind = captured;
                         validationError = "";
                         RenderWizard();
@@ -495,9 +498,16 @@ internal static class ManagerDialogs
                     container.Children.Add(shaBox);
                 }
 
+                var boot = new ComboBox { Width = 150, IsEnabled = kind != "alpine" };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(boot, "environment.create.boot");
+                boot.Items.Add("shell");
+                if (kind != "alpine") boot.Items.Add("systemd");
+                boot.SelectedIndex = bootMode == "systemd" ? 1 : 0;
+                boot.SelectionChanged += (_, _) => bootMode = boot.SelectedIndex == 1 ? "systemd" : "shell";
                 var cpuCombo = Ui.ResourceCombo("resources.cpus", selectedCpus, v => selectedCpus = v);
                 var memCombo = Ui.ResourceCombo("resources.memory", selectedMemory, v => selectedMemory = v);
                 container.Children.Add(Ui.CardGroup([
+                    Ui.SettingRow(S.T("Boot mode"), ManagerModelHelpers.BootHelp(kind), boot, owner, "\uE7E8"),
                     Ui.SettingRow(S.T("CPU cores"), S.T("all, or a positive core count"), cpuCombo, owner, "\uE950"),
                     Ui.SettingRow(S.T("Memory"), S.T("auto shares host memory; a size is a demand-backed limit"), memCombo, owner, "\uE964"),
                 ], owner));
@@ -515,6 +525,7 @@ internal static class ManagerDialogs
                 container.Children.Add(Ui.CardGroup([
                     Ui.SettingRow(S.T("Environment name"), null, Ui.Label(envName.Trim(), 13.5, semiBold: true, scope: owner), owner),
                     Ui.SettingRow(S.T("Source"), null, sourceValue, owner),
+                    Ui.SettingRow(S.T("Boot mode"), null, Ui.Label(bootMode, 13, scope: owner), owner),
                     Ui.SettingRow(S.T("CPU cores"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.cpus", selectedCpus), 13, scope: owner), owner),
                     Ui.SettingRow(S.T("Memory"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.memory", selectedMemory), 13, scope: owner), owner),
                 ], owner));
@@ -586,7 +597,7 @@ internal static class ManagerDialogs
                 kind == "custom" ? rootfsPath.Trim() : null,
                 kind == "custom" && !string.IsNullOrWhiteSpace(sha256) ? sha256.Trim() : null,
                 selectedCpus,
-                selectedMemory);
+                selectedMemory, bootMode);
         }
         return null;
     }
