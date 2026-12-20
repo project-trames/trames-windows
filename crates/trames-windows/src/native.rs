@@ -304,7 +304,9 @@ impl Ready {
     }
     pub fn wait(&self, child: &std::process::Child) -> io::Result<()> {
         let handles = [self.0.as_raw_handle(), child.as_raw_handle()];
-        match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, 30000) } {
+        // Large Docker stores can take longer than 30 seconds to replay.
+        // Keep observing the child so an early boot failure still returns immediately.
+        match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, 300_000) } {
             WAIT_OBJECT_0 => Ok(()),
             WAIT_TIMEOUT => Err(io::ErrorKind::TimedOut.into()),
             value if value == WAIT_OBJECT_0 + 1 => {
