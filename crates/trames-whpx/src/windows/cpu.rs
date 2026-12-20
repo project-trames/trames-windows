@@ -154,6 +154,7 @@ impl Cpu {
 }
 impl trames_engine::Cpu<X86_64Abi> for Cpu {
     type Engine = Engine;
+    type Options = ();
     const NATIVE_POINTER_IMPORTS: bool = true;
     const VDSO_GETCPU_LSL: bool = true;
     const CLOCK_SAMPLE_MAX_DURATION: std::time::Duration = std::time::Duration::from_micros(10);
@@ -326,10 +327,20 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
     }
     const QUIESCED: Option<trames_engine::Quiesced<Self, X86_64Abi>> = Some(Self::coordinated);
     const PARKABLE: Option<trames_engine::Parkable<Self, X86_64Abi>> = Some(Self::run_parkable);
-    fn run_parallel(&mut self, engine: &mut Engine, memory: &mut View, _: u64) -> Outcome {
+    fn run_scheduled(
+        &mut self,
+        engine: &mut Engine,
+        memory: &mut View,
+        _: Option<u64>,
+        _: bool,
+    ) -> Outcome {
         self.parallel(engine, memory, std::time::Duration::from_millis(2))
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[path = "../../../../runtime/crates/trames-engine/test-support/hardware_remap.rs"]
+mod hardware_remap;

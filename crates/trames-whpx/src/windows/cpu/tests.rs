@@ -318,7 +318,7 @@ fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     let mut engine = Engine::default();
     Cpu::begin_execution(&mut engine).unwrap();
     reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
-        cpu.run_scheduled_deferred(engine, &mut view, 0, false)
+        cpu.run_scheduled(engine, &mut view, None, false)
     });
     let mut other = Engine::default();
     assert_eq!(cpu.clone().architectural_state(), cpu.architectural_state());
@@ -335,7 +335,7 @@ fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     cpu.set_pc(CODE);
     Cpu::begin_execution(&mut other).unwrap();
     reach_getpid(&mut cpu, &mut other, |cpu, engine| {
-        cpu.run_parallel(engine, &mut view, 0)
+        cpu.run_scheduled(engine, &mut view, None, false)
     });
     assert_eq!(
         &cpu.architectural_state().fp.0[160..164],
@@ -385,18 +385,18 @@ fn ordinary_public_entry_preserves_complete_worker_state() {
     let original = cpu.architectural_state();
     Cpu::set_execution_deadline(&mut engine, Some(Instant::now()));
     assert!(matches!(
-        cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
+        cpu.run_scheduled(&mut engine, &mut view, None, false),
         Outcome::Yield { .. }
     ));
     assert_eq!(original, cpu.architectural_state());
     Cpu::finish_execution(&mut engine);
     Cpu::begin_execution(&mut engine).unwrap();
     reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
-        cpu.run_scheduled_deferred(engine, &mut view, 0, false)
+        cpu.run_scheduled(engine, &mut view, None, true)
     });
     cpu.set_pc(CODE);
     reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
-        cpu.run_parallel(engine, &mut view, 0)
+        cpu.run_scheduled(engine, &mut view, None, false)
     });
     assert_eq!(
         &cpu.architectural_state().fp.0[160..164],

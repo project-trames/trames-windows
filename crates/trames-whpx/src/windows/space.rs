@@ -44,20 +44,22 @@ impl trames_memory::ExecutionState for SharedSpace {
     }
     fn invalidate_mappings(
         &self,
-        range: std::ops::Range<u64>,
-    ) -> std::result::Result<u64, MemoryError> {
+        ranges: &[std::ops::Range<u64>],
+    ) -> std::result::Result<trames_memory::MappingWithdrawal, MemoryError> {
         let _measurement = super::profile::enter("mapping_withdraw");
-        let removed = self
-            .tables
-            .invalidate_range(range, || self.partition.control_page());
+        let removed = ranges.iter().try_fold(0, |count, range| {
+            self.tables
+                .invalidate_range(range.clone(), || self.partition.control_page())
+                .map(|n| count + n)
+        });
         match removed {
             Ok(0) => {
                 super::profile::count("mapping_no_present", 1);
-                Ok(0)
+                Ok(0.into())
             }
             Ok(count) => {
                 super::profile::count("mapping_present_removed", count);
-                Ok(self.tables.tlb_generation())
+                Ok(self.tables.tlb_generation().into())
             }
             Err(_) => {
                 self.poison();
