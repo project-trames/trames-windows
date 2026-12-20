@@ -3427,7 +3427,7 @@ fn twenty_native_cpus_share_one_mm_and_deduplicate_atomic_counter_faults() {
     let mut registry = Registry::default();
     let mut view = memory.hardware_view(&mut registry).unwrap();
     view.enable_hardware();
-    let space = view.execution_state::<SharedSpace>().unwrap();
+    let space = view.mm().execution_state::<SharedSpace>().unwrap();
     let barrier = Arc::new(std::sync::Barrier::new(20));
     std::thread::scope(|scope| {
         let mut threads = Vec::new();
@@ -3466,7 +3466,7 @@ fn live_anonymous_edits_without_present_ptes_do_not_cancel_native_cpus() {
     let mut registry = Registry::default();
     let mut view = memory.hardware_view(&mut registry).unwrap();
     view.enable_hardware();
-    let space = view.execution_state::<SharedSpace>().unwrap();
+    let space = view.mm().execution_state::<SharedSpace>().unwrap();
     view.write_array(LIVE, 17u64.to_le_bytes()).unwrap();
     let generation = space.tables.tlb_generation();
     let cancels = super::super::profile::test_calls("cancel");
@@ -3560,7 +3560,7 @@ fn twenty_native_readers_fault_after_completed_unmap_and_atomic_notification() {
     let mut registry = Registry::default();
     let mut view = memory.hardware_view(&mut registry).unwrap();
     view.enable_hardware();
-    let space = view.execution_state::<SharedSpace>().unwrap();
+    let space = view.mm().execution_state::<SharedSpace>().unwrap();
     // Allocate the controller's private monitor before freeing the old data
     // slot, so subsequent pressure exercises data reuse while all readers live.
     let mut controller = Executor::new().unwrap();

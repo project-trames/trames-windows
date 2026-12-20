@@ -194,6 +194,7 @@ impl Executor {
     fn synchronize(&mut self, memory: &View) -> std::result::Result<(), Fault> {
         let _measurement = super::profile::enter("synchronize");
         let space = memory
+            .mm()
             .execution_state::<SharedSpace>()
             .ok_or_else(|| Self::host("missing prepared WHPX SharedSpace"))?;
         space.ensure_prepared(memory).map_err(Self::host)?;
