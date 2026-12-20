@@ -58,7 +58,7 @@ without presentation. Receiver mappings retire before ack, then Runtime retires
 its slots and leases. These callbacks are not display/GPU hardware timestamps.
 
 Initial desktop presentation is software SHM. Native Vulkan/DXGI interop, audio,
-host filesystem grants, bridge management and Android product boot are
+bridge management and Android product boot are
 not yet connected; explicit unsupported requests fail. Shared original Runtime
 execution does not imply parity with every Mac product integration.
 

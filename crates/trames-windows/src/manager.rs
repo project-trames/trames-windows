@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Cold configuration editing using the original manifest codec and validator.
-use super::product::{validate, Result};
-use serde_json::{json, Value};
+use super::product::{Result, validate};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -64,6 +64,7 @@ fn prepare(directory: &Path, patch: Patch) -> Result<(Manifest, Value)> {
     let descriptors = fields();
     for (path, value) in patch.changes {
         if path != "network"
+            && path != "mounts"
             && !descriptors
                 .as_array()
                 .unwrap()

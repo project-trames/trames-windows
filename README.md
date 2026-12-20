@@ -62,7 +62,7 @@ listeners. WinUI exposes the same network selection, rules and authorization.
 
 ### Current Scope & Parity Notes
 
-Audio, `hostfs` authorization, and Android guest boot are not yet wired on Windows; full feature parity with [Trames Mac](https://github.com/project-trames/trames-mac) is in progress. See [Native Desktop Architecture](docs/architecture/native-desktop.md) and [Windows GPU Architecture](docs/architecture/windows-gpu.md).
+[Windows directory shares](docs/architecture/windows-shares.md) use local file handles and start with the environment. Audio and Android guest boot are not yet wired on Windows; full feature parity with [Trames Mac](https://github.com/project-trames/trames-mac) is in progress. See [Native Desktop Architecture](docs/architecture/native-desktop.md) and [Windows GPU Architecture](docs/architecture/windows-gpu.md).
 
 ---
 

@@ -417,8 +417,8 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
     config.components.vulkan.resolve(true)?;
     config.components.vaapi.resolve(false)?;
     config.components.thunking.resolve(false)?;
-    if config.components.audio || config.components.audio_input || !config.mounts.is_empty() {
-        return Err("requested native audio or host mount is not yet available on Windows".into());
+    if config.components.audio || config.components.audio_input {
+        return Err("requested native audio is not yet available on Windows".into());
     }
     Ok(())
 }
@@ -546,6 +546,14 @@ fn prepare(
         trames_distro::boot::prepare_hostname(&mut vfs)?;
         None
     };
+    if !installing && !config.mounts.is_empty() {
+        let grants = super::networks::grants(directory, &config)?;
+        if !systemd {
+            // Shell boot normally publishes /dev only when its session starts.
+            vfs.set_runtime_info(1, trames_vfs::RuntimeInfo::default());
+        }
+        super::shares::attach(&mut vfs, &config, &grants)?;
+    }
     let login = config.resolve_login(&mut vfs);
     if !login.user_found && config.session.user != "root" {
         return Err("configured login user does not exist in the guest".into());
@@ -1103,6 +1111,14 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
                 "{}",
                 super::networks::permission(&r, name, capability, value, Some(revision))?
             );
+        }
+        [command, name, action, alias, source, mode]
+            if !manager && command == "grant" && action == "share" =>
+        {
+            super::shares::grant(&r, name, alias, Some((source, mode)))?;
+        }
+        [command, name, action, alias] if !manager && command == "grant" && action == "unshare" => {
+            super::shares::grant(&r, name, alias, None)?;
         }
         [command, name, capability, value] if !manager && command == "grant" => {
             println!(

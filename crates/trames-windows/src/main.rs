@@ -88,6 +88,8 @@ mod memory;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod product;
 #[cfg(all(windows, target_arch = "x86_64"))]
+mod shares;
+#[cfg(all(windows, target_arch = "x86_64"))]
 fn product(args: &[std::ffi::OsString], manager: bool) -> trames_whpx::Result<u8> {
     product::dispatch(args, manager).map_err(|error| trames_whpx::Error(error.to_string()))
 }
