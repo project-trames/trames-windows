@@ -3459,7 +3459,7 @@ fn twenty_native_cpus_share_one_mm_and_deduplicate_atomic_counter_faults() {
 
 #[test]
 fn live_anonymous_edits_without_present_ptes_do_not_cancel_native_cpus() {
-    use trames_memory::parallel::AnonymousEdit;
+    use trames_memory::AnonymousEdit;
     const LIVE: u64 = 0x2_0000_0000;
     let mut memory = memory(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
     memory.map(LIVE, RANGE, Permissions::RW).unwrap();
@@ -3489,7 +3489,7 @@ fn live_anonymous_edits_without_present_ptes_do_not_cancel_native_cpus() {
 
 #[test]
 fn live_discard_splits_large_ptes_and_inactive_cpus_flush_before_reentry() {
-    use trames_memory::parallel::AnonymousEdit;
+    use trames_memory::AnonymousEdit;
     const LIVE: u64 = 0x2_0000_0000;
     // Load into RBX and return the original getpid syscall.
     let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
@@ -3548,7 +3548,7 @@ fn live_discard_splits_large_ptes_and_inactive_cpus_flush_before_reentry() {
 
 #[test]
 fn twenty_native_readers_fault_after_completed_unmap_and_atomic_notification() {
-    use trames_memory::{parallel::AnonymousEdit, AtomicOp};
+    use trames_memory::{AnonymousEdit, AtomicOp};
     const LIVE: u64 = 0x2_0000_0000;
     // Cache the old translation, publish readiness, wait for the host's atomic
     // flag, then load the revoked VA. The final load must never reach getpid.
