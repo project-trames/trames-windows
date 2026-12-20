@@ -699,7 +699,7 @@ fn guest_activates_staged_extent_without_a_host_fault_and_revokes_it() {
         assert!(matches!(result, Outcome::Syscall { .. }), "{result:?}");
         assert_eq!(state.regs.rbx, 0);
     };
-    assert!(view.hardware_ranges_enabled());
+    assert!(view.mm().hardware_ranges_enabled());
     executor.synchronize(&view).unwrap();
     executor
         .map_page(&mut view, DATA + EXTENT - PAGE as u64, Access::Write, CODE)
@@ -2405,7 +2405,7 @@ fn retained_old_view_excludes_its_physical_slot_from_warm_reuse() {
     // The owning Memory can disappear while this frozen View still owns its
     // frames. No mapping mutation or concurrent hardware entry is performed.
     drop(m);
-    let replacement = allocate_leaf(&e.vm, old.hardware_ranges_enabled(), None).unwrap();
+    let replacement = allocate_leaf(&e.vm, old.mm().hardware_ranges_enabled(), None).unwrap();
     assert!(
         owner.upgrade().is_some(),
         "the actual frozen View retains the old hardware owner"
@@ -2441,7 +2441,7 @@ fn recycled_gpa_cannot_leak_through_an_inactive_root_or_expired_journal() {
         load(&mut e, &mut b, &mut registry, 22); // A's old shadow root is now inactive.
         a.unmap(DATA, PAGE as u64).unwrap();
         let view = a.hardware_view(&mut registry).unwrap();
-        let ranges = view.hardware_ranges_enabled();
+        let ranges = view.mm().hardware_ranges_enabled();
         drop(view);
         a.commit_parallel().unwrap();
         assert!(old.upgrade().is_none());

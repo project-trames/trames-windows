@@ -318,7 +318,7 @@ impl Executor {
             space.fault_history.observe(va);
         }
         let vm = &self.vm;
-        if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
+        if memory.mm().hardware_ranges_enabled() && !matches!(access, Access::Execute) {
             if let Some(range) = unsafe { memory.export_hardware_range(va, || vm.range()) }
                 .map_err(|error| Self::memory(pc, error))?
             {
@@ -400,7 +400,7 @@ impl Executor {
                 |bytes| {
                     created.set(true);
                     zero.set(bytes.is_none());
-                    allocate_leaf(vm, memory.hardware_ranges_enabled(), bytes)
+                    allocate_leaf(vm, memory.mm().hardware_ranges_enabled(), bytes)
                 },
                 |mapping| {
                     created.set(true);
