@@ -328,7 +328,6 @@ impl Executor {
                 chunk
                     .map_2m(va & !(RANGE - 1), range, || vm.control_page())
                     .map_err(Self::host)?;
-                chunk.set_version(memory.hardware_mapping_chunk_version(va));
                 memory.mark_hardware_private_writes();
                 drop(chunk);
                 return Ok(());
@@ -376,7 +375,6 @@ impl Executor {
                                     }
                                 }
                             }
-                            chunk.set_version(memory.hardware_mapping_chunk_version(va));
                             memory.mark_hardware_private_writes();
                             return Ok(());
                         }
@@ -463,7 +461,6 @@ impl Executor {
                 vm.control_page()
             })
             .map_err(Self::host)?;
-        chunk.set_version(memory.hardware_mapping_chunk_version(va));
         drop(chunk);
         if !created.get()
             && (!info.permissions.write || (info.writable && !info.permissions.execute))
@@ -546,9 +543,7 @@ impl Executor {
                                 }
                                 Some(token)
                             };
-                            if let Err(error) =
-                                self.bind_page(memory, address, owner, neighbor, write)
-                            {
+                            if let Err(error) = self.bind_page(address, owner, neighbor, write) {
                                 failure = Some(error);
                                 return false;
                             }
@@ -578,7 +573,6 @@ impl Executor {
     }
     fn bind_page(
         &mut self,
-        _memory: &View,
         va: u64,
         owner: &Arc<dyn HardwareStorage>,
         info: HardwarePageInfo,
@@ -607,7 +601,6 @@ impl Executor {
                 || self.vm.control_page(),
             )
             .map_err(Self::host)?;
-        chunk.set_version(_memory.hardware_mapping_chunk_version(va));
         Ok(())
     }
     fn finish_save(&mut self) -> Result<Option<u8>> {
