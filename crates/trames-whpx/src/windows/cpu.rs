@@ -5,8 +5,8 @@ use trames_execution::{
     X86_64Abi, X86_64Features, X86_64RegisterFile, X86_64Registers, X86_64UserState,
 };
 use trames_memory::{
-    Memory, MemoryError,
     parallel::{Registry, View},
+    Memory, MemoryError,
 };
 type Fault = CpuFault<X86_64Abi>;
 type Outcome = SliceOutcome<X86_64Abi>;
@@ -98,6 +98,28 @@ impl Cpu {
         {
             let _ = (engine, memory, quantum);
             Outcome::Fault(Fault::Host("amd64 WHPX requires Windows/amd64".into()))
+        }
+    }
+    fn run_parkable(
+        &mut self,
+        engine: &mut Engine,
+        memory: &mut Option<Box<View>>,
+        pause: &mut dyn trames_engine::MemoryPause,
+    ) -> Outcome {
+        match engine.prepare() {
+            Ok(executor) => {
+                if let Err(error) = executor.set_processor(self.processor, self.processors.max(1)) {
+                    return Outcome::Fault(Fault::Host(error.to_string()));
+                }
+                executor.run_with_memory_pause(
+                    &mut self.state,
+                    memory,
+                    std::time::Duration::from_millis(2),
+                    self.media_calls,
+                    pause,
+                )
+            }
+            Err(error) => Outcome::Fault(error),
         }
     }
     fn coordinated(
@@ -302,47 +324,8 @@ impl trames_engine::Cpu<X86_64Abi> for Cpu {
         engine.registry = registry;
         result
     }
-    fn run_quiesced(
-        &mut self,
-        engine: &mut Engine,
-        memory: &mut Memory,
-        registry: &mut Registry,
-        quantum: std::time::Duration,
-    ) -> Option<Outcome> {
-        Some(self.coordinated(engine, memory, registry, quantum))
-    }
-    fn run_scheduled_memory_pause(
-        &mut self,
-        engine: &mut Engine,
-        memory: &mut Option<Box<View>>,
-        budget: u64,
-        precise: bool,
-        pause: &mut dyn trames_engine::MemoryPause,
-    ) -> Outcome {
-        if precise {
-            return self.run_scheduled_deferred(
-                engine,
-                memory.as_deref_mut().expect("execution View"),
-                budget,
-                true,
-            );
-        }
-        match engine.prepare() {
-            Ok(executor) => {
-                if let Err(error) = executor.set_processor(self.processor, self.processors.max(1)) {
-                    return Outcome::Fault(Fault::Host(error.to_string()));
-                }
-                executor.run_with_memory_pause(
-                    &mut self.state,
-                    memory,
-                    std::time::Duration::from_millis(2),
-                    self.media_calls,
-                    pause,
-                )
-            }
-            Err(error) => Outcome::Fault(error),
-        }
-    }
+    const QUIESCED: Option<trames_engine::Quiesced<Self, X86_64Abi>> = Some(Self::coordinated);
+    const PARKABLE: Option<trames_engine::Parkable<Self, X86_64Abi>> = Some(Self::run_parkable);
     fn run_parallel(&mut self, engine: &mut Engine, memory: &mut View, _: u64) -> Outcome {
         self.parallel(engine, memory, std::time::Duration::from_millis(2))
     }
