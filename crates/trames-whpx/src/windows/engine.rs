@@ -328,7 +328,7 @@ impl Executor {
                 chunk
                     .map_2m(va & !(RANGE - 1), range, || vm.control_page())
                     .map_err(Self::host)?;
-                memory.mark_hardware_private_writes();
+                memory.mm().mark_private_writes();
                 drop(chunk);
                 return Ok(());
             }
@@ -375,7 +375,7 @@ impl Executor {
                                     }
                                 }
                             }
-                            memory.mark_hardware_private_writes();
+                            memory.mm().mark_private_writes();
                             return Ok(());
                         }
                     }
