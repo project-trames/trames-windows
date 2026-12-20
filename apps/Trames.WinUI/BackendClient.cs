@@ -252,6 +252,9 @@ internal sealed class BackendClient
             RegistryRaw = registry,
             GlobalPath = StripExtendedPrefix(globalPath),
             DefaultEnvironment = defaultEnv,
+            DefaultClipboard = global.ValueKind == JsonValueKind.Object &&
+                global.TryGetProperty("permission_defaults", out var defaults) &&
+                defaults.TryGetProperty("clipboard", out var clipboard) && clipboard.ValueKind == JsonValueKind.True,
             GlobalError = root.TryGetProperty("global_error", out var gErr) && gErr.ValueKind == JsonValueKind.String ? gErr.GetString() : null,
             NetworksError = root.TryGetProperty("networks_error", out var nErr) && nErr.ValueKind == JsonValueKind.String ? nErr.GetString() : null,
             Environments = environments,

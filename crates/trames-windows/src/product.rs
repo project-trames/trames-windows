@@ -48,7 +48,7 @@ fn snapshot(r: &Registry) -> Result<serde_json::Value> {
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
     Ok(
-        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","networks":networks,"networks_error":networks_error,"capabilities":[{"key":"ports","title":"Port management","help":"Authorize host port publication; changes apply on restart","device":"port-forward"}],"fields":super::manager::fields()}),
+        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","networks":networks,"networks_error":networks_error,"capabilities":[{"key":"clipboard","title":"Clipboard","help":"Clipboard permission for guest integrations. Windows Terminal copy and paste is separate.","device":"clipboard"},{"key":"ports","title":"Port management","help":"Authorize host port publication; changes apply on restart","device":"port-forward"}],"fields":super::manager::fields()}),
     )
 }
 fn catalog(distribution: &str) -> Result<(&'static str, &'static str)> {
@@ -133,10 +133,10 @@ fn ensure_systemd(r: &Registry, directory: &Path) -> Result<()> {
             "This image needs systemd and D-Bus preinstalled. Select shell or use Debian.".into(),
         );
     }
-    provision_debian(r, directory, true)
+    provision_debian(r, directory, true, "minimal")
 }
 
-fn provision_debian(r: &Registry, directory: &Path, systemd: bool) -> Result<()> {
+fn provision_debian(r: &Registry, directory: &Path, systemd: bool, packages: &str) -> Result<()> {
     let mut args: Vec<String> = vec![
         "/bin/sh".into(),
         "-ec".into(),
@@ -150,6 +150,20 @@ test -x /usr/bin/whiptail && test -x /bin/bash
         "trames-setup".into(),
         "whiptail".into(),
     ];
+    if packages != "minimal" {
+        args.extend(
+            trames_distro::packages::STANDARD
+                .split_whitespace()
+                .map(String::from),
+        );
+    }
+    if packages == "development" {
+        args.extend(
+            trames_distro::packages::DEVELOPMENT
+                .split_whitespace()
+                .map(String::from),
+        );
+    }
     if systemd {
         args.extend(["systemd".into(), "dbus".into()]);
     }
@@ -203,10 +217,27 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     }
     let mut init = None;
     let mut distribution = "debian";
+    let (mut profile, mut packages, mut cpus, mut memory, mut clipboard) =
+        (None, None, None, None, None);
+    let mut seen = std::collections::BTreeSet::new();
     let (mut archive, mut custom, mut expected) = (None, None, None);
     let (options, remainder) = args.as_chunks::<2>();
     for option in options {
+        if !seen.insert(option[0].as_str()) {
+            return Err(format!("repeated create option: {}", option[0]).into());
+        }
         match option[0].as_str() {
+            "--config" => profile = Some(Path::new(&option[1])),
+            "--packages" => packages = Some(option[1].as_str()),
+            "--cpus" => cpus = Some(option[1].as_str()),
+            "--memory" => memory = Some(option[1].as_str()),
+            "--clipboard" => {
+                clipboard = Some(match option[1].as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("expected --clipboard on or off".into()),
+                })
+            }
             "--init" if init.is_none() => {
                 init = Some(match option[1].as_str() {
                     "shell" => model::Init::Shell,
@@ -224,29 +255,84 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     if !remainder.is_empty() {
         return Err("create options require a value".into());
     }
+    let mut config = if let Some(path) = profile {
+        if seen.contains("--distro") || custom.is_some() || archive.is_some() || expected.is_some()
+        {
+            return Err("use --config without other image options".into());
+        }
+        Manifest::parse(&fs::read_to_string(path)?)?
+    } else {
+        r.config()?.defaults.using_image(if custom.is_some() {
+            "custom"
+        } else {
+            distribution
+        })
+    };
+    let custom = custom.map(PathBuf::from).or_else(|| {
+        config.image.source.as_ref().map(|source| {
+            profile
+                .and_then(Path::parent)
+                .unwrap_or(Path::new("."))
+                .join(source)
+        })
+    });
     if custom.is_some() && archive.is_some() {
         return Err("choose --rootfs or --archive".into());
     }
     if expected.is_some() && custom.is_none() {
         return Err("--sha256 requires --rootfs".into());
     }
-    let source = if let Some(custom) = custom {
-        PathBuf::from(custom)
+    if custom.is_some() {
+        config.image.distribution = "custom".into();
+    }
+    let distribution = config.image.distribution.clone();
+    let distribution = distribution.as_str();
+    let packages = packages.unwrap_or(if distribution == "debian" {
+        "standard"
     } else {
-        source(r, distribution, archive)?
-    };
-    let mut config = r.config()?.defaults.using_image(if custom.is_some() {
-        "custom"
-    } else {
-        distribution
+        "minimal"
     });
-    let explicit = init.is_some();
+    if !matches!(packages, "minimal" | "standard" | "development")
+        || (distribution != "debian" && packages != "minimal")
+    {
+        return Err("tool presets require the built-in Debian image".into());
+    }
+    let explicit = profile.is_some() || init.is_some() || cpus.is_some() || memory.is_some();
     if let Some(mode) = init {
         config.boot.mode = mode;
     }
+    if distribution == "alpine" && config.boot.mode == model::Init::Systemd {
+        return Err("Alpine uses shell. Choose Debian for systemd.".into());
+    }
+    if let Some(value) = cpus {
+        config.resources.cpus = if value == "all" {
+            model::CpuCount::default()
+        } else {
+            model::CpuCount::Count(value.parse()?)
+        };
+    }
+    if let Some(value) = memory {
+        config.resources.memory = value.into();
+    }
     config.environment.name = name.into();
     config.environment.uuid = model::uuid()?;
-    config.validate()?;
+    validate(&config)?;
+    config.resources.cpus.resolve(
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(32),
+    )?;
+    let profile_sha = config.image.sha256.clone();
+    let expected = expected.or_else(|| (!profile_sha.is_empty()).then_some(profile_sha.as_str()));
+    let source = if let Some(path) = custom.as_ref() {
+        path.clone()
+    } else {
+        let (_, pinned) = catalog(distribution)?;
+        if expected.is_some_and(|hash| hash != pinned) {
+            return Err("profile SHA-256 does not match the pinned amd64 image".into());
+        }
+        source(r, distribution, archive)?
+    };
     let stage = r.stage()?;
     println!("Importing {} rootfs…", config.image.distribution);
     let mut vfs = Vfs::open_disk(stage.0.join("store"), DiskOptions::default())?;
@@ -284,8 +370,25 @@ fn create(r: &Registry, name: &str, args: &[String]) -> Result<()> {
     vfs.sync()?;
     drop(vfs);
     r.register(&stage.0, &config, explicit)?;
+    if let Some(enabled) = clipboard {
+        let mut grant = super::networks::grants(&stage.0, &config)?;
+        grant.clipboard = enabled;
+        registry::atomic_write(
+            &stage.0.join("grants.toml"),
+            model::encode(&model::Authorization {
+                environment_uuid: config.environment.uuid.clone(),
+                grant,
+            })?
+            .as_bytes(),
+        )?;
+    }
     if config.image.distribution == "debian" {
-        provision_debian(r, &stage.0, config.boot.mode == model::Init::Systemd)?;
+        provision_debian(
+            r,
+            &stage.0,
+            config.boot.mode == model::Init::Systemd,
+            packages,
+        )?;
     } else if config.boot.mode == model::Init::Systemd {
         ensure_systemd(r, &stage.0)?;
     }
@@ -1047,6 +1150,16 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         }
         [command, name] if manager && (command == "validate" || command == "save") => {
             println!("{}", super::manager::edit(&r, name, command == "save")?);
+        }
+        [command, name, path] if !manager && command == "backup" => {
+            let id = registry::instance(&selected(&r, name)?)?.uuid;
+            trames_distro::registry_data::backup(&r, &id, Path::new(path))?;
+        }
+        [command, name, path] if !manager && command == "restore" => {
+            trames_distro::registry_data::restore(&r, name, Path::new(path), validate)?;
+        }
+        [command, name, path] if !manager && command == "import-store" => {
+            trames_distro::registry_data::import_store(&r, name, Path::new(path), validate)?;
         }
         [command, name, rest @ ..] if !manager && command == "create" => create(&r, name, rest)?,
         [command, name, rest @ ..] if !manager && command == "run" => return run(&r, name, rest),

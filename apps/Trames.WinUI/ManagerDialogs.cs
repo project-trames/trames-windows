@@ -2,6 +2,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -13,11 +14,13 @@ namespace Trames.WinUI;
 internal sealed record CreateRequest(
     string Name,
     string Kind,
-    string? CustomRootfsPath,
+    string? SourcePath,
     string? Sha256,
     object? Cpus,
     object? Memory,
-    string BootMode);
+    string BootMode,
+    string Packages,
+    bool Clipboard);
 
 internal sealed record NetworkCreateRequest(string Name, bool Internal);
 internal sealed record PortPublishRequest(string Host, int GuestPort, string Protocol);
@@ -32,8 +35,8 @@ internal static class ManagerDialogs
         var body = new StackPanel { Spacing = 12, MinWidth = 400 };
         var name = new TextBox { Header = S.T("Network name"), PlaceholderText = "work" };
         var internalOnly = new CheckBox { Content = S.T("Internal network only"), IsChecked = false };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(name, "network.create.name");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(internalOnly, "network.create.internal");
+        AutomationProperties.SetAutomationId(name, "network.create.name");
+        AutomationProperties.SetAutomationId(internalOnly, "network.create.internal");
         body.Children.Add(name);
         body.Children.Add(internalOnly);
         body.Children.Add(Ui.Label(S.T("NAT enables external access. Internal networks keep local traffic and DNS only."), 12.5, secondary: true, scope: owner));
@@ -56,9 +59,9 @@ internal static class ManagerDialogs
         protocol.Items.Add("TCP"); protocol.Items.Add("UDP"); protocol.SelectedIndex = 0;
         var error = Ui.Label("", 12.5, scope: owner);
         error.Foreground = new SolidColorBrush(Ui.ErrorRed);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, "network.publish.host");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(guest, "network.publish.guest");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(protocol, "network.publish.protocol");
+        AutomationProperties.SetAutomationId(host, "network.publish.host");
+        AutomationProperties.SetAutomationId(guest, "network.publish.guest");
+        AutomationProperties.SetAutomationId(protocol, "network.publish.protocol");
         body.Children.Add(host); body.Children.Add(guest); body.Children.Add(protocol); body.Children.Add(error);
         dialog.Content = body;
         dialog.PrimaryButtonText = S.T("Add");
@@ -332,13 +335,29 @@ internal static class ManagerDialogs
         await dialog.ShowAsync();
     }
 
-    public static async Task<CreateRequest?> ShowCreateWizardAsync(FrameworkElement owner, IntPtr hwnd)
+    public static async Task<CreateRequest?> ShowCreateWizardAsync(FrameworkElement owner, IntPtr hwnd, IReadOnlyCollection<string> existingNames, bool defaultClipboard)
     {
         var step = 0;
         var kind = "alpine";
         var bootMode = "shell";
         var envName = "";
-        var rootfsPath = "";
+        var sourcePath = "";
+        var clipboard = defaultClipboard;
+        var packages = "standard";
+        var presets = new[] {
+            (Id: "standard", Title: S.T("Daily tools (default)"), Help: S.T("Git, curl, SSH, editors, networking and archive tools.")),
+            (Id: "development", Title: S.T("Daily + development tools"), Help: S.T("Daily tools plus C/C++, Python, pip, venv, CMake and Ninja.")),
+            (Id: "minimal", Title: S.T("Minimal base"), Help: S.T("Debian with Bash and whiptail only. No additional tool set.")),
+        };
+        var choices = new (string Id, string Glyph, string Title, string Subtitle)[]
+        {
+            ("alpine", "\uE756", S.T("Alpine Linux"), S.T("Small image with musl and apk.")),
+            ("debian", "\uE770", S.T("Debian Linux"), S.T("Bash, optional systemd and tool presets.")),
+            ("custom", "\uE8B7", S.T("Custom amd64 rootfs"), S.T("Import a tar archive or directory.")),
+            ("profile", "\uE943", S.T("From a TOML profile"), S.T("Create a fresh image using saved settings.")),
+            ("backup", "\uE777", S.T("Restore a backup"), S.T("Verify and restore a Trames backup.")),
+            ("store", "\uE8C8", S.T("Import existing store"), S.T("Copy a stopped private store.")),
+        };
         var sha256 = "";
         object? selectedCpus = "all";
         object? selectedMemory = "auto";
@@ -349,18 +368,28 @@ internal static class ManagerDialogs
         // The dialog's content presenter subtracts its own padding. A content
         // MinWidth can exceed that constraint and clip the cards' right edge.
         var container = new StackPanel { Spacing = 14, MaxWidth = 640 };
-        dialog.Content = container;
+        var scroll = new ScrollViewer
+        {
+            Content = container,
+            MaxHeight = Math.Clamp(owner.ActualHeight - 210, 220, 580),
+            HorizontalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        dialog.Content = scroll;
         dialog.CloseButtonText = S.T("Cancel");
         dialog.DefaultButton = ContentDialogButton.Primary;
 
         void RenderWizard()
         {
             container.Children.Clear();
+            scroll.ChangeView(null, 0, null, true);
+            var imported = kind is "profile" or "backup" or "store";
+            var source = choices.First(c => c.Id == kind);
             var stepTitles = new[]
             {
                 S.T("1 · Choose source"),
                 S.T("2 · Configure"),
-                S.T("3 · Review and confirm"),
+                S.T("3 · Review and authorize"),
             };
 
             // Step indicator pills
@@ -373,18 +402,14 @@ internal static class ManagerDialogs
 
             if (step == 0)
             {
-                var choices = new (string Id, string Glyph, string Title, string Subtitle)[]
-                {
-                    ("alpine", "\uE756", S.T("Alpine — lightweight Linux (amd64)"), S.T("Fast boot, small footprint, musl libc and apk.")),
-                    ("debian", "\uE770", S.T("Debian — full Linux ecosystem (amd64)"), S.T("Bash login shell. Setup downloads whiptail for interactive package configuration.")),
-                    ("custom", "\uE8B7", S.T("Custom amd64 rootfs"), S.T("Import an amd64 Linux rootfs tar/tar.gz archive or directory.")),
-                };
-
-                var cards = new StackPanel { Spacing = 8 };
+                var cards = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
+                cards.ColumnDefinitions.Add(new ColumnDefinition());
+                cards.ColumnDefinitions.Add(new ColumnDefinition());
+                for (var i = 0; i < 3; i++) cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 foreach (var choice in choices)
                 {
                     var selected = kind == choice.Id;
-                    var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 12, 14, 12) };
+                    var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(10, 13, 10, 13) };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -424,6 +449,7 @@ internal static class ManagerDialogs
                         Content = row,
                         HorizontalAlignment = HorizontalAlignment.Stretch,
                         HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Stretch,
                         Padding = new Thickness(0),
                         CornerRadius = new CornerRadius(8),
                         Background = Ui.ThemeBrush(selected ? "NavActive" : "CardBackground", owner),
@@ -432,58 +458,69 @@ internal static class ManagerDialogs
                             : Ui.ThemeBrush("CardBorder", owner),
                         BorderThickness = new Thickness(selected ? 1.5 : 1),
                     };
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "environment.create.source." + choice.Id);
+                    AutomationProperties.SetAutomationId(btn, "environment.create.source." + choice.Id);
+                    AutomationProperties.SetName(btn, choice.Title);
+                    AutomationProperties.SetHelpText(btn, choice.Subtitle);
                     var captured = choice.Id;
                     btn.Click += (_, _) =>
                     {
-                        if (kind != captured) bootMode = "shell";
-                        kind = captured;
+                        if (kind != captured)
+                        {
+                            sourcePath = sha256 = "";
+                            bootMode = "shell";
+                            kind = captured;
+                        }
                         validationError = "";
                         RenderWizard();
                     };
+                    Grid.SetColumn(btn, cards.Children.Count % 2);
+                    Grid.SetRow(btn, cards.Children.Count / 2);
                     cards.Children.Add(btn);
                 }
+                container.Children.Add(Ui.Label(S.T("Linux images · amd64"), 13, semiBold: true, scope: owner));
                 container.Children.Add(cards);
+                container.Children.Add(Ui.Label(S.T("Profiles and imports get a new identity. The original environment stays unchanged."), 12, secondary: true, scope: owner));
             }
             else if (step == 1)
             {
                 var nameBox = new TextBox
                 {
                     Header = S.T("Environment name"),
-                    PlaceholderText = kind == "debian" ? "debian-dev" : kind == "alpine" ? "alpine-dev" : "custom-linux",
+                    PlaceholderText = kind == "debian" ? "debian-dev" : kind == "alpine" ? "alpine-dev" : "linux-dev",
                     Text = envName,
                 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(nameBox, "environment.create.name");
+                AutomationProperties.SetAutomationId(nameBox, "environment.create.name");
                 nameBox.TextChanged += (_, _) => envName = nameBox.Text;
                 container.Children.Add(nameBox);
                 container.Children.Add(Ui.Label(S.T("Use letters, numbers, '-' or '_' (max 40 characters)."), 11.5, secondary: true, scope: owner));
 
-                if (kind == "custom")
+                if (kind == "custom" || imported)
                 {
                     var pathBox = new TextBox
                     {
-                        Header = S.T("Rootfs path"),
-                        PlaceholderText = @"C:\path\to\rootfs.tar.gz",
-                        Text = rootfsPath,
+                        Header = kind == "custom" ? S.T("Rootfs path") : source.Title,
+                        PlaceholderText = source.Subtitle,
+                        Text = sourcePath,
                     };
-                    pathBox.TextChanged += (_, _) => rootfsPath = pathBox.Text;
+                    AutomationProperties.SetAutomationId(pathBox, "environment.create.path");
+                    pathBox.TextChanged += (_, _) => sourcePath = pathBox.Text;
 
                     var pickFile = new Button { Content = S.T("Choose File…") };
                     var pickDir = new Button { Content = S.T("Choose Folder…") };
                     pickFile.Click += async (_, _) =>
                     {
                         var f = await PickFileAsync(hwnd);
-                        if (!string.IsNullOrEmpty(f)) { rootfsPath = f; pathBox.Text = f; }
+                        if (!string.IsNullOrEmpty(f)) { sourcePath = f; pathBox.Text = f; }
                     };
                     pickDir.Click += async (_, _) =>
                     {
                         var d = await PickFolderAsync(hwnd);
-                        if (!string.IsNullOrEmpty(d)) { rootfsPath = d; pathBox.Text = d; }
+                        if (!string.IsNullOrEmpty(d)) { sourcePath = d; pathBox.Text = d; }
                     };
 
                     var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                    buttons.Children.Add(pickFile);
-                    buttons.Children.Add(pickDir);
+                    if (kind != "store") buttons.Children.Add(pickFile);
+                    if (kind is "custom" or "store") buttons.Children.Add(pickDir);
 
                     var shaBox = new TextBox
                     {
@@ -495,40 +532,79 @@ internal static class ManagerDialogs
 
                     container.Children.Add(pathBox);
                     container.Children.Add(buttons);
-                    container.Children.Add(shaBox);
+                    if (kind == "custom") container.Children.Add(shaBox);
+                    if (imported) container.Children.Add(Ui.Label(kind switch
+                    {
+                        "profile" => S.T("The profile supplies the image, boot mode, CPU and memory. Local image paths resolve relative to the TOML file."),
+                        "backup" => S.T("Choose an amd64 Trames backup. Its inventory and checksums are verified before restore."),
+                        _ => S.T("Choose the store directory containing manifest and objects. Stop the source environment first."),
+                    }, 12, secondary: true, scope: owner));
                 }
 
-                var boot = new ComboBox { Width = 150, IsEnabled = kind != "alpine" };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(boot, "environment.create.boot");
-                boot.Items.Add("shell");
-                if (kind != "alpine") boot.Items.Add("systemd");
-                boot.SelectedIndex = bootMode == "systemd" ? 1 : 0;
-                boot.SelectionChanged += (_, _) => bootMode = boot.SelectedIndex == 1 ? "systemd" : "shell";
-                var cpuCombo = Ui.ResourceCombo("resources.cpus", selectedCpus, v => selectedCpus = v);
-                var memCombo = Ui.ResourceCombo("resources.memory", selectedMemory, v => selectedMemory = v);
-                container.Children.Add(Ui.CardGroup([
-                    Ui.SettingRow(S.T("Boot mode"), ManagerModelHelpers.BootHelp(kind), boot, owner, "\uE7E8"),
-                    Ui.SettingRow(S.T("CPU cores"), S.T("all, or a positive core count"), cpuCombo, owner, "\uE950"),
-                    Ui.SettingRow(S.T("Memory"), S.T("auto shares host memory; a size is a demand-backed limit"), memCombo, owner, "\uE964"),
-                ], owner));
+                if (!imported)
+                {
+                    var rows = new List<UIElement>();
+                    var boot = new ComboBox { Width = 190, IsEnabled = kind != "alpine" };
+                    AutomationProperties.SetAutomationId(boot, "environment.create.boot");
+                    AutomationProperties.SetName(boot, S.T("Boot mode"));
+                    boot.Items.Add("shell");
+                    if (kind != "alpine") boot.Items.Add("systemd");
+                    boot.SelectedIndex = bootMode == "systemd" ? 1 : 0;
+                    boot.SelectionChanged += (_, _) => { if (boot.SelectedIndex >= 0) bootMode = boot.SelectedIndex == 1 ? "systemd" : "shell"; };
+                    rows.Add(Ui.SettingRow(S.T("Boot mode"), ManagerModelHelpers.BootHelp(kind), boot, owner, "\uE7E8"));
+                    if (kind == "debian")
+                    {
+                        var tools = new ComboBox { Width = 228 };
+                        AutomationProperties.SetAutomationId(tools, "environment.create.packages");
+                        AutomationProperties.SetName(tools, S.T("Debian tools"));
+                        foreach (var preset in presets) tools.Items.Add(preset.Title);
+                        tools.SelectedIndex = Array.FindIndex(presets, p => p.Id == packages);
+                        var note = Ui.Label(presets[tools.SelectedIndex].Help, 12, secondary: true, scope: owner);
+                        tools.SelectionChanged += (_, _) =>
+                        {
+                            if (tools.SelectedIndex < 0) return;
+                            packages = presets[tools.SelectedIndex].Id;
+                            note.Text = presets[tools.SelectedIndex].Help;
+                        };
+                        rows.Add(Ui.SettingRow(S.T("Debian tools"), S.T("All presets download whiptail for interactive setup."), tools, owner, "\uE7B8"));
+                        rows.Add(new Border { Padding = new Thickness(14, 8, 14, 8), Child = note });
+                    }
+                    var cpuCombo = Ui.ResourceCombo("resources.cpus", selectedCpus, v => selectedCpus = v);
+                    var memCombo = Ui.ResourceCombo("resources.memory", selectedMemory, v => selectedMemory = v);
+                    AutomationProperties.SetName(cpuCombo, S.T("CPU cores"));
+                    AutomationProperties.SetName(memCombo, S.T("Memory"));
+                    rows.Add(Ui.SettingRow(S.T("CPU cores"), S.T("all, or a positive core count"), cpuCombo, owner, "\uE950"));
+                    rows.Add(Ui.SettingRow(S.T("Memory"), S.T("auto shares host memory; a size is a demand-backed limit"), memCombo, owner, "\uE964"));
+                    container.Children.Add(Ui.CardGroup(rows, owner));
+                }
             }
             else
             {
-                var sourceLabel = kind switch
+                var review = new List<UIElement>();
+                void Add(string label, string value)
                 {
-                    "alpine" => "Alpine Linux (amd64)",
-                    "debian" => "Debian Linux (amd64)",
-                    _ => rootfsPath,
-                };
-                var sourceValue = Ui.Label(sourceLabel, 13, secondary: true, scope: owner);
-                sourceValue.MaxWidth = 300;
-                container.Children.Add(Ui.CardGroup([
-                    Ui.SettingRow(S.T("Environment name"), null, Ui.Label(envName.Trim(), 13.5, semiBold: true, scope: owner), owner),
-                    Ui.SettingRow(S.T("Source"), null, sourceValue, owner),
-                    Ui.SettingRow(S.T("Boot mode"), null, Ui.Label(bootMode, 13, scope: owner), owner),
-                    Ui.SettingRow(S.T("CPU cores"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.cpus", selectedCpus), 13, scope: owner), owner),
-                    Ui.SettingRow(S.T("Memory"), null, Ui.Label(ManagerModelHelpers.FormatDisplayValue("resources.memory", selectedMemory), 13, scope: owner), owner),
-                ], owner));
+                    var text = Ui.Label(value, 13, scope: owner);
+                    text.MaxWidth = 300;
+                    review.Add(Ui.SettingRow(S.T(label), null, text, owner));
+                }
+                Add("Environment name", envName);
+                Add("Source", source.Title);
+                if (sourcePath.Length != 0) Add("Path", sourcePath);
+                if (kind == "custom" && sha256.Length != 0) Add("SHA-256", sha256);
+                if (!imported)
+                {
+                    Add("Boot mode", bootMode);
+                    if (kind == "debian") Add("Debian tools", presets.First(p => p.Id == packages).Title);
+                    Add("CPU cores", ManagerModelHelpers.FormatDisplayValue("resources.cpus", selectedCpus));
+                    Add("Memory", ManagerModelHelpers.FormatDisplayValue("resources.memory", selectedMemory));
+                }
+                container.Children.Add(Ui.CardGroup(review, owner));
+                var allow = new CheckBox { Content = S.T("Allow clipboard access for guest integrations"), IsChecked = clipboard };
+                AutomationProperties.SetAutomationId(allow, "environment.create.clipboard");
+                allow.Checked += (_, _) => clipboard = true;
+                allow.Unchecked += (_, _) => clipboard = false;
+                container.Children.Add(allow);
+                container.Children.Add(Ui.Label(S.T("Windows Terminal copy and paste is separate. Imported environments do not inherit the source's host grants."), 12, secondary: true, scope: owner));
                 container.Children.Add(Ui.Label(S.T("The new environment receives its own identity. Existing environments are not replaced."), 12, secondary: true, scope: owner));
             }
 
@@ -536,7 +612,7 @@ internal static class ManagerDialogs
             {
                 var err = Ui.Label(validationError, 12.5, scope: owner);
                 err.Foreground = new SolidColorBrush(Ui.ErrorRed);
-                container.Children.Add(err);
+                container.Children.Insert(1, err);
             }
 
             dialog.PrimaryButtonText = step == 2 ? S.T("Create Environment") : S.T("Continue");
@@ -569,6 +645,7 @@ internal static class ManagerDialogs
             if (step == 1)
             {
                 e.Cancel = true;
+                validationError = "";
                 var trimmed = envName.Trim();
                 if (trimmed.Length is < 1 or > 40 || !trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
                 {
@@ -576,9 +653,27 @@ internal static class ManagerDialogs
                     RenderWizard();
                     return;
                 }
-                if (kind == "custom" && string.IsNullOrWhiteSpace(rootfsPath))
-                {
+                sourcePath = sourcePath.Trim();
+                sha256 = sha256.Trim();
+                if (existingNames.Contains(trimmed))
+                    validationError = S.T("This environment name is already in use.");
+                else if (kind is "profile" or "backup" && !File.Exists(sourcePath))
+                    validationError = S.T("Choose an existing file.");
+                else if (kind == "store" && !Directory.Exists(sourcePath))
+                    validationError = S.T("Choose an existing store directory.");
+                else if (kind == "custom" && !File.Exists(sourcePath) && !Directory.Exists(sourcePath))
                     validationError = S.T("Please choose a rootfs file or directory.");
+                else if (kind == "custom" && sha256.Length > 0 && (Directory.Exists(sourcePath) || sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)))
+                    validationError = S.T("SHA-256 requires a file and 64 hexadecimal digits.");
+                else if (kind is "debian" or "alpine" or "custom")
+                {
+                    if (selectedCpus is not "all" && (selectedCpus is not int count || count < 1 || count > Math.Min(32, Environment.ProcessorCount)))
+                        validationError = S.T("Choose an available CPU count or all cores.");
+                    else if (!System.Text.RegularExpressions.Regex.IsMatch(selectedMemory?.ToString() ?? "", @"^(auto|[1-9][0-9]*(GiB|MiB|KiB|B)?)$"))
+                        validationError = S.T("Use auto or a positive memory size such as 4GiB.");
+                }
+                if (!string.IsNullOrEmpty(validationError))
+                {
                     RenderWizard();
                     return;
                 }
@@ -594,10 +689,10 @@ internal static class ManagerDialogs
             return new CreateRequest(
                 envName.Trim(),
                 kind,
-                kind == "custom" ? rootfsPath.Trim() : null,
+                string.IsNullOrEmpty(sourcePath) ? null : sourcePath,
                 kind == "custom" && !string.IsNullOrWhiteSpace(sha256) ? sha256.Trim() : null,
                 selectedCpus,
-                selectedMemory, bootMode);
+                selectedMemory, bootMode, packages, clipboard);
         }
         return null;
     }
@@ -611,7 +706,7 @@ internal static class ManagerDialogs
         return file?.Path;
     }
 
-    private static async Task<string?> PickFolderAsync(IntPtr hwnd)
+    internal static async Task<string?> PickFolderAsync(IntPtr hwnd)
     {
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
         picker.FileTypeFilter.Add("*");

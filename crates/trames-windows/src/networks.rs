@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Windows selects the existing registry; network policy and transport are shared.
-use super::product::{selected, validate, Result};
+use super::product::{Result, selected, validate};
 use std::{fs, path::Path};
 use trames_distro::{
     environment::{self as model, Grant, Manifest},
@@ -70,8 +70,8 @@ pub(super) fn permission(
     value: &str,
     expected: Option<&str>,
 ) -> Result<serde_json::Value> {
-    if capability != "ports" {
-        return Err("only ports host grants are available on Windows".into());
+    if !matches!(capability, "ports" | "clipboard") {
+        return Err("unsupported Windows host grant".into());
     }
     let enabled = match value {
         "on" => true,
@@ -87,7 +87,7 @@ pub(super) fn permission(
     }
     let config = registry::load(&directory)?;
     let mut grant = grants(&directory, &config)?;
-    grant.ports = enabled;
+    grant.set_permission(capability, enabled)?;
     registry::atomic_write(
         &directory.join("grants.toml"),
         model::encode(&model::Authorization {

@@ -127,6 +127,22 @@ GPU SDK build instructions are in [guest/README.md](guest/README.md). Vulkan mod
 
 ---
 
+## New Environment
+
+Choose Alpine, Debian, a custom amd64 rootfs, a TOML profile, a Trames backup, or a stopped private store. A profile creates a fresh filesystem using the specified image. Relative image paths resolve from the profile directory. To retain installed files, use a backup or a store copy instead. Both receive a new UUID and independent host grants.
+
+Debian downloads the standard daily tools by default. Choose `development` for additional C/C++ and Python tools, or `minimal` to skip the daily tools. All three presets install `whiptail` and require network access. Choose shell or systemd independently. CPU and memory choices apply during setup.
+
+```powershell
+trames env create work --distro debian --packages development --init systemd --cpus 4 --memory 4GiB
+trames env create from-profile --config .\env.toml
+trames env backup work .\work.tar.gz
+trames env restore restored .\work.tar.gz
+trames env import-store imported C:\archives\work\store
+```
+
+Use **More → Back up environment** while stopped to save a new archive. Restore verifies the archive inventory and checksums. The clipboard grant records authorization for guest integrations. It does not change Windows Terminal copy and paste or enable a Windows clipboard bridge on its own.
+
 ## CLI Terminal and Configuration
 
 Persistent environments work directly inside Windows Terminal or the system console with full interactive PTY input, `Ctrl+C`, and resize forwarding; redirected I/O defaults to separate binary `stdin`/`stdout`/`stderr` pipes.

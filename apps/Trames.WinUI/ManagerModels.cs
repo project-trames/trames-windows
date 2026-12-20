@@ -82,6 +82,7 @@ internal sealed class ManagerSnapshot
     public string RegistryRaw { get; init; } = AppChannel.DataRoot;
     public string RegistryDisplay => BackendClient.StripExtendedPrefix(RegistryRaw);
     public string GlobalPath { get; init; } = "";
+    public bool DefaultClipboard { get; init; }
     public string? DefaultEnvironment { get; init; }
     public string? GlobalError { get; init; }
     public string? NetworksError { get; init; }

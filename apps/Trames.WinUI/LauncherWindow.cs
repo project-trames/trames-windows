@@ -286,6 +286,7 @@ internal sealed class LauncherWindow : Window
         newEnvButton.HorizontalContentAlignment = HorizontalAlignment.Left;
         newEnvButton.Padding = new Thickness(12, 8, 12, 8);
         newEnvButton.CornerRadius = new CornerRadius(6);
+        AutomationProperties.SetAutomationId(newEnvButton, "environment.new");
         newEnvButton.Click += async (_, _) => await CreateEnvironmentAsync();
         Grid.SetRow(newEnvButton, 3);
         sidebar.Children.Add(newEnvButton);
@@ -929,6 +930,7 @@ internal sealed class LauncherWindow : Window
         var newContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
         newContent.Children.Add(Ui.Glyph("\uE710", 13.5, Ui.ThemeBrush("TextPrimary", windowRoot)));
         newContent.Children.Add(Ui.Label(S.T("New Environment…"), 13.5, scope: windowRoot, wrap: false));
+        AutomationProperties.SetName(newEnvButton, S.T("New Environment…"));
         newEnvButton.Content = newContent;
         newEnvButton.Background = Ui.ThemeBrush("CardBackground", windowRoot);
         newEnvButton.BorderBrush = Ui.ThemeBrush("CardBorder", windowRoot);
@@ -1120,6 +1122,17 @@ internal sealed class LauncherWindow : Window
             var importItem = new MenuFlyoutItem { Text = S.T("Import File…"), Icon = Ui.Glyph("\uE896", 14), IsEnabled = !busy };
             importItem.Click += async (_, _) => await ImportFileAsync(row);
             flyout.Items.Add(importItem);
+            var backup = new MenuFlyoutItem { Text = S.T("Back up environment…"), Icon = Ui.Glyph("\uE74E", 14), IsEnabled = !busy };
+            backup.Click += async (_, _) =>
+            {
+                var folder = await ManagerDialogs.PickFolderAsync(hwnd);
+                if (string.IsNullOrEmpty(folder)) return;
+                var destination = Path.Combine(folder, $"{row.Name}-{DateTime.Now:yyyyMMdd-HHmmss}.tar.gz");
+                if (await RunJobAsync(row.Key, row.Name, S.T("Backing up environment…"),
+                    ["env", "backup", row.RawPath, destination], switchToActivity: false))
+                    await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Backup saved"), destination);
+            };
+            flyout.Items.Add(backup);
             flyout.Items.Add(new MenuFlyoutSeparator());
         }
 
@@ -2063,53 +2076,65 @@ internal sealed class LauncherWindow : Window
 
     private async Task CreateEnvironmentAsync()
     {
-        var request = await ManagerDialogs.ShowCreateWizardAsync(windowRoot, hwnd);
+        var request = await ManagerDialogs.ShowCreateWizardAsync(windowRoot, hwnd,
+            rows.Select(row => row.Name).ToArray(), snapshot.DefaultClipboard);
         if (request is null) return;
 
-        var args = new List<string> { "env", "create", request.Name, "--init", request.BootMode };
-        if (request.Kind == "custom")
+        var operation = request.Kind switch
         {
-            args.Add("--rootfs");
-            args.Add(request.CustomRootfsPath!);
-            if (!string.IsNullOrEmpty(request.Sha256))
-            {
-                args.Add("--sha256");
-                args.Add(request.Sha256);
-            }
+            "backup" => "restore",
+            "store" => "import-store",
+            _ => "create",
+        };
+        var args = new List<string> { "env", operation, request.Name };
+        var clipboard = request.Clipboard ? "on" : "off";
+        if (operation != "create")
+        {
+            args.Add(request.SourcePath!);
         }
         else
         {
-            args.Add("--distro");
-            args.Add(request.Kind);
+            args.AddRange(["--clipboard", clipboard]);
+            if (request.Kind == "profile")
+            {
+                args.AddRange(["--config", request.SourcePath!]);
+            }
+            else
+            {
+                args.AddRange(["--init", request.BootMode,
+                    "--cpus", ManagerModelHelpers.FormatValue(request.Cpus),
+                    "--memory", ManagerModelHelpers.FormatValue(request.Memory)]);
+                if (request.Kind == "custom")
+                {
+                    args.AddRange(["--rootfs", request.SourcePath!]);
+                    if (request.Sha256 is not null) args.AddRange(["--sha256", request.Sha256]);
+                }
+                else
+                {
+                    args.AddRange(["--distro", request.Kind]);
+                    if (request.Kind == "debian") args.AddRange(["--packages", request.Packages]);
+                }
+            }
         }
 
         pendingSelectionName = request.Name;
-        var jobKey = "create:" + request.Name;
-        var ok = await RunJobAsync(jobKey, request.Name, S.T("Creating environment and preparing tools…"), args, switchToActivity: true, isCreate: true);
-        if (!ok) return;
-
-        // Apply custom CPU / Memory selection if non-default
-        var customChanges = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (request.Cpus is not null && !Equals(ManagerModelHelpers.FormatValue(request.Cpus), "all"))
-            customChanges["resources.cpus"] = request.Cpus;
-        if (request.Memory is not null && !Equals(ManagerModelHelpers.FormatValue(request.Memory), "auto"))
-            customChanges["resources.memory"] = request.Memory;
-
-        if (customChanges.Count > 0)
+        var title = operation switch
         {
-            var created = rows.FirstOrDefault(r => r.Name == request.Name && r.HasConfig);
-            if (created is not null)
-            {
-                try
-                {
-                    await backend.ValidateOrSaveAsync(created, created.Revision, customChanges, save: true, lifetime.Token);
-                    await RefreshAsync();
-                }
-                catch (Exception ex)
-                {
-                    TramesApplication.Log(ex);
-                }
-            }
+            "restore" => S.T("Verifying and restoring backup…"),
+            "import-store" => S.T("Copying environment store…"),
+            _ => S.T("Creating environment and preparing tools…"),
+        };
+        var ok = await RunJobAsync("create:" + request.Name, request.Name, title, args, isCreate: true);
+        if (!ok)
+        {
+            if (pendingSelectionName == request.Name) pendingSelectionName = null;
+            return;
+        }
+        if (operation != "create" && request.Clipboard != snapshot.DefaultClipboard)
+        {
+            var created = rows.FirstOrDefault(r => r.Name == request.Name);
+            await RunJobAsync(created?.Key ?? request.Name, request.Name, S.T("Saving host grant…"),
+                ["env", "grant", created?.RawPath ?? request.Name, "clipboard", clipboard], switchToActivity: false);
         }
     }
 
