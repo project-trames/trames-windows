@@ -937,7 +937,7 @@ impl Executor {
                     }
                 }
                 // Non-internal exits retain publication before the handoff.
-                self.space().publish(memory).map_err(Self::host)?;
+                self.space().publish(memory.mm()).map_err(Self::host)?;
                 unpublished = false;
                 let event = event.map_err(Self::host)?;
                 let mailbox_event = match event {
@@ -1180,7 +1180,7 @@ impl Executor {
         // Tokens own frozen-view metadata; bulk removal only covers private RW
         // RAM, whose publication is the VM dirty bit. Publish before returning.
         let result = if unpublished {
-            self.space().publish(memory).map_err(Self::host).and(result)
+            self.space().publish(memory.mm()).map_err(Self::host).and(result)
         } else {
             result
         };
