@@ -19,9 +19,8 @@ use trames_kernel::signal::x86_64::{classify_exception, Exception};
 #[cfg(test)]
 use trames_memory::HardwareRange;
 use trames_memory::{
-    parallel::{HardwareAdmission, View},
-    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, HardwareWriteFrame,
-    MemoryError, Permissions,
+    parallel::View, Access, CpuMemory, HardwareAdmission, HardwarePageInfo, HardwareStorage,
+    HardwareWait, HardwareWriteFrame, MemoryError, Permissions,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
