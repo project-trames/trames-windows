@@ -1064,8 +1064,8 @@ impl Machine {
         {
             // Continue this exact restore command without editing its live bank.
             // Saving/exception stops need normal event handling: pause may
-            // relinquish View custody, so it cannot finish then repair a fault
-            // or dispatch a syscall with the old View already gone.
+            // relinquish TaskMemory custody, so it cannot finish then repair a fault
+            // or dispatch a syscall with the old TaskMemory already gone.
             Stop::Monitor
         } else {
             Stop::Interrupted
@@ -1407,14 +1407,16 @@ mod tests {
         let pin = memory.pin_rw(0x600000, 8).unwrap();
         pin.write(0, b"original").unwrap();
         memory.prepare_hardware().unwrap();
-        let mut registry = trames_memory::parallel::Registry::default();
-        registry.use_hardware();
-        let mut view = memory.parallel_view(&mut registry).unwrap();
-        view.enable_hardware();
+
+        let view = memory.task_memory().unwrap();
+
         let mut owners = Vec::new();
+        let mut data_write = None;
         for (address, access) in [(0x400000, Access::Execute), (0x600000, Access::Write)] {
-            let (storage, info) = unsafe {
-                view.export_hardware_page_with_mapping(
+            // SAFETY: the partition retains every admitted owner until teardown.
+            let admission = unsafe {
+                view.mm().hosted_root().resolve_hosted(
+                    &view.fault(),
                     address,
                     access,
                     |bytes| machine.partition.page(bytes),
@@ -1422,6 +1424,11 @@ mod tests {
                 )
             }
             .unwrap();
+            if address == 0x600000 {
+                data_write = admission.write;
+            }
+            let storage = admission.owner;
+            let info = admission.info;
             machine
                 .map(
                     address,
@@ -1438,13 +1445,16 @@ mod tests {
             .restore_user(&X86_64UserState::for_exec(0x400000, 0x701000))
             .unwrap();
         assert!(matches!(machine.run().unwrap(), Exit::Syscall));
-        view.mark_hardware_write(0x600000).unwrap();
+        view.mm()
+            .hosted_root()
+            .publish_dirty(&data_write.unwrap())
+            .unwrap();
         assert_eq!(pin.read(0, 8).unwrap(), tag.to_le_bytes());
         let mut bytes = [0; 8];
         view.read(0x600000, &mut bytes).unwrap();
         assert_eq!(bytes, tag.to_le_bytes());
         drop(view);
-        memory.commit_parallel().unwrap();
+        memory.publish_joined().unwrap();
         memory.read(0x600000, &mut bytes).unwrap();
         assert_eq!(bytes, tag.to_le_bytes());
         drop(machine);

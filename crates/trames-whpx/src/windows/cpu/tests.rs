@@ -119,20 +119,15 @@ fn public_cpu_interrupts_uncooperative_code_and_retires_handles() {
     cpu.state.orig_rax = 39;
     let mut engine = Engine::default();
     let interrupt = Cpu::begin_execution(&mut engine).unwrap().unwrap();
-    let mut registry = Registry::default();
+
     let begin = Instant::now();
     std::thread::scope(|scope| {
         let sender = scope.spawn(|| {
             std::thread::sleep(Duration::from_millis(5));
             interrupt.request_exit();
         });
-        let outcome = Cpu::QUIESCED.unwrap()(
-            &mut cpu,
-            &mut engine,
-            &mut memory,
-            &mut registry,
-            Duration::from_secs(2),
-        );
+        let outcome =
+            Cpu::QUIESCED.unwrap()(&mut cpu, &mut engine, &mut memory, Duration::from_secs(2));
         assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
         sender.join().unwrap();
     });
@@ -150,7 +145,6 @@ fn public_cpu_interrupts_uncooperative_code_and_retires_handles() {
             &mut cpu,
             &mut engine,
             &mut memory,
-            &mut registry,
             Duration::from_millis(20)
         ),
         Outcome::Yield { .. }
@@ -308,11 +302,10 @@ fn reach_getpid(
 fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     // movd xmm0,esi; getpid
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
-    let mut registry = Registry::default();
-    registry.use_hardware();
-    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
-    let mut view = memory.parallel_view(&mut registry).unwrap();
-    view.enable_hardware();
+
+    super::super::space::SharedSpace::prepare(&mut memory).unwrap();
+    let mut view = memory.task_memory().unwrap();
+
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
     cpu.state.regs.rsi = 0xaabbccdd;
     let mut engine = Engine::default();
@@ -348,15 +341,14 @@ fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
 fn parkable_entry_keeps_the_active_view_until_a_real_mapping_request() {
     struct Uncontended;
     impl trames_engine::MemoryPause for Uncontended {
-        fn pause(&mut self, _: &mut Option<Box<View>>) -> bool {
+        fn pause(&mut self, _: &mut Option<Box<TaskMemory>>) -> bool {
             panic!("unexpected mapping handoff");
         }
     }
     let mut memory = memory(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
-    let mut registry = Registry::default();
-    Cpu::prepare_hardware_memory(&mut memory, &mut registry).unwrap();
-    let mut view = Some(Box::new(memory.parallel_view(&mut registry).unwrap()));
-    Cpu::prepare_hardware_view(view.as_deref_mut().unwrap());
+
+    Cpu::initialize_mm(&mut memory).unwrap();
+    let mut view = Some(Box::new(memory.task_memory().unwrap()));
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
     let mut engine = Engine::default();
     Cpu::begin_execution(&mut engine).unwrap();
@@ -367,17 +359,16 @@ fn parkable_entry_keeps_the_active_view_until_a_real_mapping_request() {
     assert!(view.is_some());
     Cpu::finish_execution(&mut engine);
     drop(view);
-    assert!(memory.parallel_views_quiescent());
+    assert!(memory.tasks_idle());
 }
 
 #[test]
 fn ordinary_public_entry_preserves_complete_worker_state() {
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
-    let mut registry = Registry::default();
-    registry.use_hardware();
-    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
-    let mut view = memory.parallel_view(&mut registry).unwrap();
-    view.enable_hardware();
+
+    super::super::space::SharedSpace::prepare(&mut memory).unwrap();
+    let mut view = memory.task_memory().unwrap();
+
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
     cpu.state.regs.rsi = 0x12344321;
     let mut engine = Engine::default();
