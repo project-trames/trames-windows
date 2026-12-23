@@ -14,7 +14,6 @@ $toolchain = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]
 $arguments = @('run', $toolchain, 'cargo', 'build', '--locked', '--workspace', '--target-dir', $TargetDirectory)
 $profile = 'debug'
 if ($Release) { $arguments += '--release'; $profile = 'release' }
-if ($env:TRAMES_SESSION_IMAGES -and $Channel -ne 'Dev') { throw 'Guest command images are currently for Dev builds only' }
 # Build all Release targets together so the monitor and product share the
 # same dependency graph, feature selection and optimized artifacts.
 if ($env:TRAMES_SESSION_IMAGES -and $Release) { $arguments += @('--lib','--bins','--example','session_desktop') }

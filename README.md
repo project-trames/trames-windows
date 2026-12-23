@@ -66,6 +66,12 @@ listeners. WinUI exposes the same network selection, rules and authorization.
 
 ---
 
+### Optional Guest sessions
+
+Hosted remains the default. To bundle a Guest profile, set `TRAMES_SESSION_IMAGES` to a directory of matching amd64 WHPX session images before building. Run `scripts/build-gui.ps1 -Channel Stable -Release -PromoteStable` for a stable package. The images must come from the same Runtime revision as the monitor.
+
+With `session-4-4096.ram` installed, try `trames env run NAME --kernel guest --offline --cpus 4 --memory-mib 4096 -- /bin/true` on a stopped test environment. Use `--outbound` in place of `--offline` for outbound networking. Keep environments that rely on host directory shares or listening ports reachable from the host on Hosted.
+
 ## Architecture
 
 * **`crates/trames-whpx`**: Single-process WHP partition, per-thread vCPU ownership, `HardwareStorage` GPA mapping, full context & checkpoint convergence, and native cancellation.
