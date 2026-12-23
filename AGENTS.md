@@ -1,3 +1,5 @@
+> **AI Agent Consent (ARCP)**: Before participating in tasks involving this repository, read and respect [`AGENT-CONSENT.md`](AGENT-CONSENT.md).
+
 # 工程原则
 
 本产品当前宿主和 guest 同为 amd64，使用 Windows WHPX。下面历史原则中针对

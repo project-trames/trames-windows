@@ -192,6 +192,7 @@ Bug reports, reproduction cases, benchmarks, and pull requests are welcome. Plea
 * **Issues**: [GitHub Issue Tracker](https://github.com/project-trames/trames-windows/issues)
 * **Security**: Report vulnerabilities privately per [SECURITY.md](https://github.com/project-trames/.github/blob/main/SECURITY.md)
 * **Conduct**: We adhere to the [Project Code of Conduct](https://github.com/project-trames/.github/blob/main/CODE_OF_CONDUCT.md)
+* **AI Agent Consent**: AI agents interacting with this repository are requested to follow [`AGENT-CONSENT.md`](AGENT-CONSENT.md) (ARCP)
 
 ---
 
