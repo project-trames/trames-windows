@@ -3311,7 +3311,7 @@ fn expired_journal_batches_partial_chunk_holes_without_leaf_queries() {
 
 #[test]
 fn fallback_hole_batches_stop_at_the_amd64_abi_address_limit() {
-    const TOP: u64 = <X86_64Abi as GuestAbi>::ADDRESS_LIMIT;
+    const TOP: u64 = <X86_64Abi as trames_execution::GuestAbi>::ADDRESS_LIMIT;
     const COLD: u64 = DATA + 3 * RANGE;
     fn expire(memory: &mut Memory) {
         for index in 0..2056 {
