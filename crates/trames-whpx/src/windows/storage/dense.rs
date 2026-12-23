@@ -355,7 +355,7 @@ impl<const SIZE: usize> SlotAllocator<SIZE> {
         }
         if free.dirty {
             let _measurement = super::super::profile::enter("warm_page_reuse");
-            // The previous Storage owner is gone; no active frozen View or
+            // The previous Storage owner is gone; no active frozen TaskMemory or
             // control table can still name it. No Rust guest-byte reference.
             unsafe {
                 std::ptr::write_bytes(page.pointer(), 0, SIZE);

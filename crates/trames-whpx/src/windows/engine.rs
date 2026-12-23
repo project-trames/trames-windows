@@ -14,14 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 use trames_engine::{CpuFault, SliceOutcome};
-use trames_execution::{GuestAbi, X86_64Abi, X86_64Exception, X86_64UserState};
-use trames_kernel::signal::x86_64::{classify_exception, Exception};
+use trames_execution::{X86_64Abi, X86_64Exception, X86_64UserState};
+use trames_kernel::signal::x86_64::{classify_exception, return_exception, Exception};
 #[cfg(test)]
 use trames_memory::HardwareRange;
 use trames_memory::{
-    parallel::{HardwareAdmission, View},
-    Access, CpuMemory, HardwarePageInfo, HardwareStorage, HardwareWait, HardwareWriteFrame,
-    MemoryError, Permissions,
+    Access, CpuMemory, HardwareAdmission, HardwarePageInfo, HardwareStorage, HardwareWait,
+    HardwareWriteFrame, MemoryError, Permissions, TaskMemory,
 };
 use trames_x86_64::checkpoint::{self, Location};
 type Fault = CpuFault<X86_64Abi>;
@@ -40,9 +39,9 @@ fn allocate_leaf(
 }
 
 enum ExecutionMemory<'a> {
-    Borrowed(&'a mut View),
+    Borrowed(&'a mut TaskMemory),
     Parkable(
-        &'a mut Option<Box<View>>,
+        &'a mut Option<Box<TaskMemory>>,
         &'a mut dyn trames_engine::MemoryPause,
     ),
 }
@@ -64,19 +63,19 @@ impl ExecutionMemory<'_> {
     }
 }
 impl std::ops::Deref for ExecutionMemory<'_> {
-    type Target = View;
-    fn deref(&self) -> &View {
+    type Target = TaskMemory;
+    fn deref(&self) -> &TaskMemory {
         match self {
             Self::Borrowed(view) => view,
-            Self::Parkable(view, _) => view.as_deref().expect("active execution View"),
+            Self::Parkable(view, _) => view.as_deref().expect("active execution TaskMemory"),
         }
     }
 }
 impl std::ops::DerefMut for ExecutionMemory<'_> {
-    fn deref_mut(&mut self) -> &mut View {
+    fn deref_mut(&mut self) -> &mut TaskMemory {
         match self {
             Self::Borrowed(view) => view,
-            Self::Parkable(view, _) => view.as_deref_mut().expect("active execution View"),
+            Self::Parkable(view, _) => view.as_deref_mut().expect("active execution TaskMemory"),
         }
     }
 }
@@ -191,12 +190,13 @@ impl Executor {
     fn space(&self) -> &Arc<SharedSpace> {
         self.current_space.as_ref().expect("prepared hardware mm")
     }
-    fn synchronize(&mut self, memory: &View) -> std::result::Result<(), Fault> {
+    fn synchronize(&mut self, memory: &TaskMemory) -> std::result::Result<(), Fault> {
         let _measurement = super::profile::enter("synchronize");
         let space = memory
+            .mm()
             .execution_state::<SharedSpace>()
             .ok_or_else(|| Self::host("missing prepared WHPX SharedSpace"))?;
-        space.ensure_prepared(memory).map_err(Self::host)?;
+        space.ensure_prepared(memory.mm()).map_err(Self::host)?;
         let slot = self.machine.cpu.id as usize;
         if self
             .current_space
@@ -207,7 +207,7 @@ impl Executor {
             self.tlb_lease.take();
             self.current_space.take();
             self.synced_pml4_version = 0;
-            self.tlb_lease = Some(space.register(slot, &self.interrupt));
+            self.tlb_lease = Some(space.register(memory.mm(), slot, &self.interrupt));
             self.current_space = Some(space.clone());
             self.machine
                 .sync_shared_root(&space.tables, &mut self.synced_pml4_version)
@@ -262,24 +262,54 @@ impl Executor {
     }
     fn map_page(
         &mut self,
-        memory: &mut View,
+        memory: &mut TaskMemory,
         address: u64,
         access: Access,
         pc: u64,
     ) -> std::result::Result<(), Fault> {
         let space = self.space().clone();
-        let mut before = 0;
-        memory.with_mapping_read(|memory| {
-            before = space.tables.tlb_generation();
-            self.install_page(memory, address, access, pc)
-        })?;
-        // Never hold the metadata reader while waiting for peers: a concurrent
-        // metadata writer and a peer's fault must both be able to finish.
+        let task = memory.fault();
+        let mut retried = false;
+        let before = loop {
+            let mut before = 0;
+            let result = task.mm().with_hosted_root(|memory| {
+                before = space.tables.tlb_generation();
+                self.install_page(memory, &task, address, access, pc)
+            });
+            if let Err(Fault::Memory { error, .. }) = &result {
+                if !retried {
+                    // SAFETY: this stopped vCPU is registered on this mm.
+                    // Every user services the shared TLB before native entry.
+                    let retry = unsafe {
+                        self.tlb_lease.as_ref().unwrap().retry_private_write(
+                            &task,
+                            error,
+                            |bytes| {
+                                allocate_leaf(
+                                    &self.vm,
+                                    task.mm().hardware_ranges_enabled(),
+                                    Some(bytes),
+                                )
+                            },
+                        )
+                    }
+                    .map_err(|error| Self::memory(pc, error))?;
+                    if retry {
+                        retried = true;
+                        continue;
+                    }
+                }
+            }
+            result?;
+            break before;
+        };
+        // Never hold the reader while waiting for another CPU's acknowledgement.
         self.finish_mapping(before)
     }
     fn install_page(
         &mut self,
-        memory: &View,
+        memory: &trames_memory::RootRead<'_>,
+        task: &trames_memory::HardwareFault<'_>,
         address: u64,
         access: Access,
         pc: u64,
@@ -317,7 +347,7 @@ impl Executor {
             space.fault_history.observe(va);
         }
         let vm = &self.vm;
-        if memory.hardware_ranges_enabled() && !matches!(access, Access::Execute) {
+        if memory.mm().hardware_ranges_enabled() && !matches!(access, Access::Execute) {
             if let Some(range) = unsafe { memory.export_hardware_range(va, || vm.range()) }
                 .map_err(|error| Self::memory(pc, error))?
             {
@@ -327,8 +357,7 @@ impl Executor {
                 chunk
                     .map_2m(va & !(RANGE - 1), range, || vm.control_page())
                     .map_err(Self::host)?;
-                chunk.set_version(memory.hardware_mapping_chunk_version(va));
-                memory.mark_hardware_private_writes();
+                memory.mm().mark_private_writes();
                 drop(chunk);
                 return Ok(());
             }
@@ -345,7 +374,7 @@ impl Executor {
                 && !end.is_multiple_of(RANGE)
                 && chunk.satisfies(end, Access::Write);
             if forward || backward {
-                // SAFETY: same hardware View and private demand-zero admission
+                // SAFETY: same root reader and private demand-zero admission
                 // as the full block. On resource pressure retry just the faulting
                 // page through the ordinary allocator.
                 let extent = unsafe { memory.export_hardware_extent(va, EXTENT, || vm.extent()) };
@@ -375,8 +404,7 @@ impl Executor {
                                     }
                                 }
                             }
-                            chunk.set_version(memory.hardware_mapping_chunk_version(va));
-                            memory.mark_hardware_private_writes();
+                            memory.mm().mark_private_writes();
                             return Ok(());
                         }
                     }
@@ -385,23 +413,24 @@ impl Executor {
                 }
             }
         }
-        // with_mapping_read still pins this View's VMA, access rights and
+        // The root reader still pins the VMA, access rights and
         // backing generation. Runtime serializes physical export on the page,
         // so unrelated leaves need not wait for source I/O or WHP registration.
         drop(chunk);
         let export = super::profile::enter("pf_export");
-        // SAFETY: caller owns the original hardware View. Canonical backing,
+        // SAFETY: caller holds the mapping loan. Canonical backing,
         // COW, providers and all host leases remain Runtime/storage-owned.
         let created = std::cell::Cell::new(false);
         let zero = std::cell::Cell::new(false);
         let HardwareAdmission { owner, info, write } = unsafe {
-            memory.admit_hardware_page(
+            memory.resolve_hosted(
+                task,
                 address,
                 access,
                 |bytes| {
                     created.set(true);
                     zero.set(bytes.is_none());
-                    allocate_leaf(vm, memory.hardware_ranges_enabled(), bytes)
+                    allocate_leaf(vm, memory.mm().hardware_ranges_enabled(), bytes)
                 },
                 |mapping| {
                     created.set(true);
@@ -462,7 +491,6 @@ impl Executor {
                 vm.control_page()
             })
             .map_err(Self::host)?;
-        chunk.set_version(memory.hardware_mapping_chunk_version(va));
         drop(chunk);
         if !created.get()
             && (!info.permissions.write || (info.writable && !info.permissions.execute))
@@ -490,7 +518,7 @@ impl Executor {
     }
     fn prefill(
         &mut self,
-        memory: &View,
+        memory: &trames_memory::RootRead<'_>,
         info: HardwarePageInfo,
         start: u64,
         end: u64,
@@ -545,9 +573,7 @@ impl Executor {
                                 }
                                 Some(token)
                             };
-                            if let Err(error) =
-                                self.bind_page(memory, address, owner, neighbor, write)
-                            {
+                            if let Err(error) = self.bind_page(address, owner, neighbor, write) {
                                 failure = Some(error);
                                 return false;
                             }
@@ -577,7 +603,6 @@ impl Executor {
     }
     fn bind_page(
         &mut self,
-        _memory: &View,
         va: u64,
         owner: &Arc<dyn HardwareStorage>,
         info: HardwarePageInfo,
@@ -606,13 +631,12 @@ impl Executor {
                 || self.vm.control_page(),
             )
             .map_err(Self::host)?;
-        chunk.set_version(_memory.hardware_mapping_chunk_version(va));
         Ok(())
     }
     fn finish_save(&mut self) -> Result<Option<u8>> {
         // A visible pending hard exception enters the monitor before resuming
         // the current user instruction. A partial save is trusted straight-line
-        // code. Retain the original View/bindings until this boundary completes.
+        // code. Retain the original TaskMemory/bindings until this boundary completes.
         let begin = Instant::now();
         for _ in 0..64 {
             // A staged #PF can IRET without an OUT. Bound reentry and
@@ -676,7 +700,7 @@ impl Executor {
     fn run(
         &mut self,
         state: &mut X86_64UserState,
-        memory: &mut View,
+        memory: &mut TaskMemory,
         quantum: Duration,
     ) -> Outcome {
         self.run_with_media(state, memory, quantum, Default::default())
@@ -684,7 +708,7 @@ impl Executor {
     pub fn run_with_media(
         &mut self,
         state: &mut X86_64UserState,
-        memory: &mut View,
+        memory: &mut TaskMemory,
         quantum: Duration,
         media: trames_x86_64::native::MediaCalls,
     ) -> Outcome {
@@ -698,7 +722,7 @@ impl Executor {
     pub fn run_with_memory_pause(
         &mut self,
         state: &mut X86_64UserState,
-        memory: &mut Option<Box<View>>,
+        memory: &mut Option<Box<TaskMemory>>,
         quantum: Duration,
         media: trames_x86_64::native::MediaCalls,
         pause: &mut dyn trames_engine::MemoryPause,
@@ -757,7 +781,6 @@ impl Executor {
         );
         let mut unpublished = false;
         let result = (|| -> std::result::Result<Outcome, Fault> {
-            memory.refresh_mappings();
             let requested = self.interrupt.take_requests();
             if requested & Interrupt::TLB != 0 {
                 self.service_shared().map_err(Self::host)?;
@@ -781,31 +804,8 @@ impl Executor {
                 }
                 retained = guard.map(|guard| (end, guard));
             }
-            // A guest may install a noncanonical RIP/RSP through ptrace or
-            // signal delivery. Model the user return exception before entering
-            // the trusted monitor; its kernel-mode IRET must never see those
-            // values. Other invalid/incomplete transport state remains a host error.
-            if state.regs.rip >= trames_execution::X86_64Abi::ADDRESS_LIMIT
-                || state.regs.rsp >= trames_execution::X86_64Abi::ADDRESS_LIMIT
-            {
-                let mut checked = state.clone();
-                checked.regs.rip = 0;
-                checked.regs.rsp = 0;
-                if checkpoint::restorable(&checked) {
-                    let bad_ip = state.regs.rip >= trames_execution::X86_64Abi::ADDRESS_LIMIT;
-                    state.trap = if bad_ip { 13 } else { 12 };
-                    state.error_code = 0;
-                    state.fault_address = 0;
-                    state.orig_rax = u64::MAX;
-                    return Err(Fault::Exception(X86_64Exception {
-                        pc: state.regs.rip,
-                        vector: state.trap as u32,
-                        error_code: 0,
-                        address: Some(0),
-                        signal: if bad_ip { 11 } else { 7 },
-                        code: if bad_ip { 128 } else { 2 },
-                    }));
-                }
+            if let Some(vector) = checkpoint::return_vector(state) {
+                return Err(Fault::Exception(return_exception(state, vector)));
             }
             self.machine.restore(state).map_err(Self::host)?;
             self.synchronize(memory)?;
@@ -943,7 +943,7 @@ impl Executor {
                     }
                 }
                 // Non-internal exits retain publication before the handoff.
-                self.space().publish(memory).map_err(Self::host)?;
+                self.space().publish(memory.mm()).map_err(Self::host)?;
                 unpublished = false;
                 let event = event.map_err(Self::host)?;
                 let mailbox_event = match event {
@@ -1186,7 +1186,10 @@ impl Executor {
         // Tokens own frozen-view metadata; bulk removal only covers private RW
         // RAM, whose publication is the VM dirty bit. Publish before returning.
         let result = if unpublished {
-            self.space().publish(memory).map_err(Self::host).and(result)
+            self.space()
+                .publish(memory.mm())
+                .map_err(Self::host)
+                .and(result)
         } else {
             result
         };

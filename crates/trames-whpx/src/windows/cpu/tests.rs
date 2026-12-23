@@ -119,21 +119,15 @@ fn public_cpu_interrupts_uncooperative_code_and_retires_handles() {
     cpu.state.orig_rax = 39;
     let mut engine = Engine::default();
     let interrupt = Cpu::begin_execution(&mut engine).unwrap().unwrap();
-    let mut registry = Registry::default();
+
     let begin = Instant::now();
     std::thread::scope(|scope| {
         let sender = scope.spawn(|| {
             std::thread::sleep(Duration::from_millis(5));
             interrupt.request_exit();
         });
-        let outcome = cpu
-            .run_quiesced(
-                &mut engine,
-                &mut memory,
-                &mut registry,
-                Duration::from_secs(2),
-            )
-            .unwrap();
+        let outcome =
+            Cpu::QUIESCED.unwrap()(&mut cpu, &mut engine, &mut memory, Duration::from_secs(2));
         assert!(matches!(outcome, Outcome::Yield { .. }), "{outcome:?}");
         sender.join().unwrap();
     });
@@ -147,13 +141,12 @@ fn public_cpu_interrupts_uncooperative_code_and_retires_handles() {
     let count = cpu.state.regs.r12;
     Cpu::finish_execution(&mut engine);
     assert!(matches!(
-        cpu.run_quiesced(
+        Cpu::QUIESCED.unwrap()(
+            &mut cpu,
             &mut engine,
             &mut memory,
-            &mut registry,
             Duration::from_millis(20)
-        )
-        .unwrap(),
+        ),
         Outcome::Yield { .. }
     ));
     assert!(cpu.state.regs.r12 > count);
@@ -278,23 +271,48 @@ fn media_entry_rejects_unknown_functions_and_changed_marker() {
     }
 }
 
+// WHPX may preempt even a short instruction sequence. Only an actual
+// syscall hands the mailbox to its caller. Never replay from the first PC.
+fn reach_getpid(
+    cpu: &mut Cpu,
+    engine: &mut Engine,
+    mut enter: impl FnMut(&mut Cpu, &mut Engine) -> Outcome,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "getpid did not complete");
+        match enter(cpu, engine) {
+            Outcome::Syscall { .. } => {
+                assert_eq!(cpu.syscall_number(), 39);
+                return;
+            }
+            Outcome::Yield { .. } => {
+                let state = cpu.architectural_state();
+                eprintln!("getpid preempted at {:#x}", state.regs.rip);
+                Cpu::finish_execution(engine);
+                Cpu::begin_execution(engine).unwrap();
+                assert_eq!(state, cpu.architectural_state());
+            }
+            other => panic!("unexpected getpid outcome {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
     // movd xmm0,esi; getpid
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
-    let mut registry = Registry::default();
-    registry.use_hardware();
-    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
-    let mut view = memory.parallel_view(&mut registry).unwrap();
-    view.enable_hardware();
+
+    super::super::space::SharedSpace::prepare(&mut memory).unwrap();
+    let mut view = memory.task_memory().unwrap();
+
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
     cpu.state.regs.rsi = 0xaabbccdd;
     let mut engine = Engine::default();
     Cpu::begin_execution(&mut engine).unwrap();
-    assert!(matches!(
-        cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
-        Outcome::Syscall { .. }
-    ));
+    reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
+        cpu.run_scheduled(engine, &mut view, None, false)
+    });
     let mut other = Engine::default();
     assert_eq!(cpu.clone().architectural_state(), cpu.architectural_state());
     cpu.set_syscall_result(77);
@@ -308,33 +326,69 @@ fn worker_mailbox_state_can_be_cloned_and_migrated_immediately() {
         .unwrap();
     assert_eq!(&full.fp.0[160..164], &0xaabbccddu32.to_le_bytes());
     cpu.set_pc(CODE);
-    assert!(matches!(
-        cpu.run_parallel(&mut other, &mut view, 0),
-        Outcome::Syscall { .. }
-    ));
+    Cpu::begin_execution(&mut other).unwrap();
+    reach_getpid(&mut cpu, &mut other, |cpu, engine| {
+        cpu.run_scheduled(engine, &mut view, None, false)
+    });
+    assert_eq!(
+        &cpu.architectural_state().fp.0[160..164],
+        &0xaabbccddu32.to_le_bytes()
+    );
+    Cpu::finish_execution(&mut other);
+}
+
+#[test]
+fn parkable_entry_keeps_the_active_view_until_a_real_mapping_request() {
+    struct Uncontended;
+    impl trames_engine::MemoryPause for Uncontended {
+        fn pause(&mut self, _: &mut Option<Box<TaskMemory>>) -> bool {
+            panic!("unexpected mapping handoff");
+        }
+    }
+    let mut memory = memory(&[0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
+
+    Cpu::initialize_mm(&mut memory).unwrap();
+    let mut view = Some(Box::new(memory.task_memory().unwrap()));
+    let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
+    let mut engine = Engine::default();
+    Cpu::begin_execution(&mut engine).unwrap();
+    let enter = Cpu::PARKABLE.unwrap();
+    reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
+        enter(cpu, engine, &mut view, &mut Uncontended)
+    });
+    assert!(view.is_some());
+    Cpu::finish_execution(&mut engine);
+    drop(view);
+    assert!(memory.tasks_idle());
 }
 
 #[test]
 fn ordinary_public_entry_preserves_complete_worker_state() {
     let mut memory = memory(&[0x66, 0x0f, 0x6e, 0xc6, 0xb8, 39, 0, 0, 0, 0x0f, 0x05]);
-    let mut registry = Registry::default();
-    registry.use_hardware();
-    super::super::space::SharedSpace::prepare(&mut memory, &mut registry).unwrap();
-    let mut view = memory.parallel_view(&mut registry).unwrap();
-    view.enable_hardware();
+
+    super::super::space::SharedSpace::prepare(&mut memory).unwrap();
+    let mut view = memory.task_memory().unwrap();
+
     let mut cpu = Cpu::new(CODE, 0x7fff_ffff_e000);
     cpu.state.regs.rsi = 0x12344321;
     let mut engine = Engine::default();
     Cpu::begin_execution(&mut engine).unwrap();
+    let original = cpu.architectural_state();
+    Cpu::set_execution_deadline(&mut engine, Some(Instant::now()));
     assert!(matches!(
-        cpu.run_scheduled_deferred(&mut engine, &mut view, 0, false),
-        Outcome::Syscall { .. }
+        cpu.run_scheduled(&mut engine, &mut view, None, false),
+        Outcome::Yield { .. }
     ));
+    assert_eq!(original, cpu.architectural_state());
+    Cpu::finish_execution(&mut engine);
+    Cpu::begin_execution(&mut engine).unwrap();
+    reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
+        cpu.run_scheduled(engine, &mut view, None, true)
+    });
     cpu.set_pc(CODE);
-    assert!(matches!(
-        cpu.run_parallel(&mut engine, &mut view, 0),
-        Outcome::Syscall { .. }
-    ));
+    reach_getpid(&mut cpu, &mut engine, |cpu, engine| {
+        cpu.run_scheduled(engine, &mut view, None, false)
+    });
     assert_eq!(
         &cpu.architectural_state().fp.0[160..164],
         &0x12344321u32.to_le_bytes()
