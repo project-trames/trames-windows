@@ -2,13 +2,11 @@
 //! Exact native process ownership and read-only presenter capabilities.
 use std::{
     io,
-    os::windows::io::{AsRawHandle, AsRawSocket, AsSocket, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::Arc,
 };
 use trames_platform::local_net::UnixStream;
-use windows_sys::Win32::{
-    Foundation::*, Networking::WinSock::*, Security::*, System::Threading::*,
-};
+use windows_sys::Win32::{Foundation::*, Security::*, System::Threading::*};
 pub(super) fn created(handle: HANDLE) -> io::Result<u64> {
     let (mut creation, mut exit, mut kernel, mut user) = (
         FILETIME::default(),
@@ -20,29 +18,6 @@ pub(super) fn created(handle: HANDLE) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(u64::from(creation.dwLowDateTime) | (u64::from(creation.dwHighDateTime) << 32))
-}
-pub(super) fn peer_pid(socket: &UnixStream) -> io::Result<u32> {
-    let (mut pid, mut count) = (0u32, 0u32);
-    if unsafe {
-        WSAIoctl(
-            socket.as_socket().as_raw_socket() as usize,
-            SIO_AF_UNIX_GETPEERPID,
-            std::ptr::null(),
-            0,
-            (&raw mut pid).cast(),
-            4,
-            &mut count,
-            std::ptr::null_mut(),
-            None,
-        )
-    } != 0
-    {
-        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
-    }
-    if pid == 0 {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    Ok(pid)
 }
 fn user(process: HANDLE) -> io::Result<Vec<u64>> {
     let mut token = std::ptr::null_mut();
@@ -85,7 +60,7 @@ pub(super) struct Process {
 }
 impl Process {
     pub fn peer(socket: &UnixStream, export: bool) -> io::Result<Arc<Self>> {
-        let pid = peer_pid(socket)?;
+        let pid = socket.peer_pid()?;
         let handle = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION
