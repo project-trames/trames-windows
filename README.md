@@ -68,7 +68,21 @@ listeners. WinUI exposes the same network selection, rules and authorization.
 
 ### Optional Guest sessions
 
-Hosted remains the default. To bundle a Guest profile, set `TRAMES_SESSION_IMAGES` to a directory of matching amd64 WHPX session images before building. Run `scripts/build-gui.ps1 -Channel Stable -Release -PromoteStable` for a stable package. The images must come from the same Runtime revision as the monitor.
+Choose **Trames Settings → Startup kernel**, **Environment settings → Startup kernel**, or the environment's tray submenu. Each environment starts with Hosted until you save a different choice. The manager shows the running kernel and the next selection separately. Saving keeps the current session alive. Use **More → Restart** to apply the change after saving your work. Manual starts, tray auto-start, and `env start NAME` or `env restart NAME` share the same saved profile.
+
+Guest settings include CPU count, memory in MiB, network access, authorized folders and one port rule per line. For example, `tcp,127.0.0.1:18080,8080` publishes a local TCP endpoint. Use host access for forwarding and grant ports separately. Check any service-specific proxy overrides before switching back to Hosted. Kernel selection does not rewrite systemd units, change Windows login startup, or grant access to devices.
+
+The host saves this profile in `deployment.json` alongside the environment's grants. To edit it from PowerShell, read the current revision first.
+
+```powershell
+$launch = trames env kernel work | ConvertFrom-Json
+$launch.profile.kernel = 'guest'
+$launch.profile | ConvertTo-Json -Depth 8 -Compress | trames env kernel work set $launch.revision
+```
+
+An explicit `env start NAME --kernel hosted` or a fully specified Guest command overrides only that launch. Foreground `env run` keeps its explicit deployment options.
+
+To bundle a Guest profile, set `TRAMES_SESSION_IMAGES` to a directory of matching amd64 WHPX session images before building. Run `scripts/build-gui.ps1 -Channel Stable -Release -PromoteStable` for a stable package. The images must come from the same Runtime revision as the monitor.
 
 With `session-4-4096.ram` installed, try `trames env run NAME --kernel guest --offline --cpus 4 --memory-mib 4096 -- /bin/true` on a stopped test environment. Use `--outbound` in place of `--offline` for outbound networking. Current product images also accept smaller CPU and memory requests within the environment limits.
 

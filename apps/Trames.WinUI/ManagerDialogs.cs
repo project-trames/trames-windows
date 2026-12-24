@@ -27,7 +27,7 @@ internal sealed record PortPublishRequest(string Host, int GuestPort, string Pro
 
 internal sealed record ImportFileRequest(string HostPath, string GuestPath, bool Executable);
 
-internal static class ManagerDialogs
+internal static partial class ManagerDialogs
 {
     public static async Task<NetworkCreateRequest?> PromptNetworkAsync(FrameworkElement owner)
     {

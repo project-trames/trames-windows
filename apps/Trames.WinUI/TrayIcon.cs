@@ -6,10 +6,13 @@ namespace Trames.WinUI;
 internal sealed class TrayMenuModel
 {
     public required IReadOnlyList<EnvironmentRow> Environments { get; init; }
+    public required Func<EnvironmentRow, string?> ActiveJob { get; init; }
     public required Action OnOpenWindow { get; init; }
     public required Action OnNewEnvironment { get; init; }
     public required Action OnOpenSettings { get; init; }
     public required Action OnQuit { get; init; }
+    public required Action<EnvironmentRow> OnKernelSettings { get; init; }
+    public required Action<EnvironmentRow> OnRestartEnvironment { get; init; }
     public required Action<EnvironmentRow> OnStartEnvironment { get; init; }
     public required Action<EnvironmentRow> OnStopEnvironment { get; init; }
     public required Action<EnvironmentRow> OnOpenTerminal { get; init; }
@@ -205,6 +208,12 @@ internal sealed class TrayIcon : IDisposable
             {
                 foreach (var env in model.Environments)
                 {
+                    // The owner exists before the monitor acknowledges exec readiness.
+                    if (model.ActiveJob(env) is { } job)
+                    {
+                        AppendMenuW(menu, MF_STRING | MF_GRAYED, UIntPtr.Zero, $"{env.Name} · {job}");
+                        continue;
+                    }
                     var captured = env;
                     var sub = CreatePopupMenu();
                     if (sub == IntPtr.Zero) continue;
@@ -214,6 +223,7 @@ internal sealed class TrayIcon : IDisposable
                         AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnOpenTerminal(captured))), S.T("Open Terminal"));
                         AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnRunApplication(captured))), S.T("Run App…"));
                         AppendMenuW(sub, MF_SEPARATOR, UIntPtr.Zero, null);
+                        AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnRestartEnvironment(captured))), $"{S.T("Restart")} · {env.NextKernel}");
                         AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnStopEnvironment(captured))), S.T("Stop"));
                     }
                     else
@@ -221,9 +231,11 @@ internal sealed class TrayIcon : IDisposable
                         AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnStartEnvironment(captured))), S.T("Start Environment"));
                     }
 
+                    AppendMenuW(sub, MF_SEPARATOR, UIntPtr.Zero, null);
+                    AppendMenuW(sub, MF_STRING, new UIntPtr(Register(() => model.OnKernelSettings(captured))), $"{S.T("Startup kernel")} · {env.NextKernel}…");
                     var dot = env.Running ? "●" : "○";
                     var stateText = env.Running ? S.T("Running") : S.T("Stopped");
-                    AppendMenuW(menu, MF_POPUP, new UIntPtr((ulong)sub.ToInt64()), $"{dot}  {env.Name}  ({stateText})");
+                    AppendMenuW(menu, MF_POPUP, new UIntPtr((ulong)sub.ToInt64()), $"{dot}  {env.Name}  ({stateText} · {env.KernelSummary})");
                 }
             }
 

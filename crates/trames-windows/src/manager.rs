@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Cold configuration editing using the original manifest codec and validator.
-use super::product::{Result, validate};
-use serde_json::{Value, json};
+use super::product::{validate, Result};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -31,7 +31,13 @@ pub(super) fn fields() -> Value {
 }
 pub(super) fn revision(directory: &Path) -> Result<String> {
     let mut hash = Sha256::new();
-    for file in ["instance.toml", "env.toml", "effective.toml", "grants.toml"] {
+    for file in [
+        "instance.toml",
+        "env.toml",
+        "effective.toml",
+        "grants.toml",
+        "deployment.json",
+    ] {
         hash.update(file.as_bytes());
         match fs::read(directory.join(file)) {
             Ok(bytes) => {

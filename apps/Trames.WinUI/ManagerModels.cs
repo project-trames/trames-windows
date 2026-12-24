@@ -34,6 +34,13 @@ internal sealed class EnvironmentRow
     public required string Distribution { get; init; }
     public string BootMode { get; init; } = "shell";
     public bool Running { get; init; }
+    public JsonObject? Deployment { get; init; }
+    public string? DeploymentError { get; init; }
+    public string? ActiveMode { get; init; }
+    public string NextKernel => Deployment?["kernel"]?.GetValue<string>() == "guest" ? "Guest" : "Hosted";
+    public string CurrentKernel => ActiveMode switch { "guest" => "Guest", "hosted" => "Hosted", _ => S.T("Unknown") };
+    public string KernelSummary => DeploymentError is not null ? S.T("Repair settings") :
+        !Running ? NextKernel : CurrentKernel == NextKernel ? CurrentKernel : $"{CurrentKernel} → {NextKernel}";
     public string RawPath { get; init; } = "";
     public string DisplayPath => BackendClient.StripExtendedPrefix(RawPath);
     public string? ProfilePath { get; init; }
@@ -62,7 +69,7 @@ internal sealed class EnvironmentRow
         {
             if (IsCreatingPlaceholder) return S.T("Preparing environment…");
             if (!HasConfig) return S.T("Configuration needs attention.");
-            return $"{DistributionTitle} · {BootMode}";
+            return $"{DistributionTitle} · {BootMode} · {KernelSummary}";
         }
     }
 

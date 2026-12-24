@@ -299,6 +299,7 @@ internal sealed class LauncherWindow : Window
         networksNavButton.BorderThickness = new Thickness(0);
         networksNavButton.Click += (_, _) => { page = "networks"; Render(); };
 
+        AutomationProperties.SetAutomationId(settingsNavButton, "TramesSettings");
         settingsNavButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         settingsNavButton.HorizontalContentAlignment = HorizontalAlignment.Left;
         settingsNavButton.Padding = new Thickness(12, 8, 12, 8);
@@ -960,6 +961,7 @@ internal sealed class LauncherWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
         row.Children.Add(Ui.Glyph(glyph, 14, Ui.ThemeBrush(active ? "TextPrimary" : "TextSecondary", windowRoot)));
         row.Children.Add(Ui.Label(label, 13.5, secondary: !active, semiBold: active, scope: windowRoot, wrap: false));
+        AutomationProperties.SetName(button, label);
         button.Content = row;
         button.Background = active ? Ui.ThemeBrush("NavActive", windowRoot) : new SolidColorBrush(Colors.Transparent);
     }
@@ -1102,6 +1104,11 @@ internal sealed class LauncherWindow : Window
 
         if (row.Running && row.HasConfig)
         {
+            var restart = new MenuFlyoutItem { Text = $"{S.T("Restart")} · {row.NextKernel}", Icon = Ui.Glyph("\uE777", 14), IsEnabled = !busy };
+            AutomationProperties.SetAutomationId(restart, "RestartEnvironment");
+            restart.Click += async (_, _) => await RestartEnvironmentAsync(row);
+            flyout.Items.Add(restart);
+
             var wtItem = new MenuFlyoutItem { Text = S.T("Open Windows Terminal"), Icon = Ui.Glyph("\uE756", 14) };
             wtItem.Click += (_, _) => LaunchConsoleTerminal(row, preferWt: true);
             flyout.Items.Add(wtItem);
@@ -1309,6 +1316,10 @@ internal sealed class LauncherWindow : Window
         toolbar.Children.Add(openEd);
         topBar.Children.Add(toolbar);
         contentCanvas.Children.Add(topBar);
+
+        contentCanvas.Children.Add(Ui.CardGroup([
+            Ui.SettingRow(S.T("Startup kernel"), row.Running ? $"{S.T("Running kernel")} · {row.CurrentKernel}" : S.T("Next start"),
+                KernelButton(row), windowRoot, "\uE950")], windowRoot));
 
         // Group fields by section preserving backend order
         var sections = new List<(string Section, List<FieldDescriptor> Fields)>();
@@ -1906,6 +1917,12 @@ internal sealed class LauncherWindow : Window
         var validEnvs = rows.Where(r => r.HasConfig && !string.IsNullOrEmpty(r.Uuid)).ToList();
         if (validEnvs.Count > 0)
         {
+            var kernels = validEnvs.Select(env => Ui.SettingRow(env.Name,
+                env.Running ? $"{S.T("Running kernel")} · {env.CurrentKernel}" : S.T("Next start"),
+                KernelButton(env), windowRoot, "\uE950"));
+            contentCanvas.Children.Add(Ui.Section(S.T("Startup kernel"), Ui.CardGroup(kernels, windowRoot), windowRoot,
+                S.T("Each environment uses its saved kernel for manual starts, restarts and tray auto-start.")));
+
             var autoRows = validEnvs.Select(env =>
             {
                 var uuid = env.Uuid;
@@ -1996,6 +2013,45 @@ internal sealed class LauncherWindow : Window
     private Task<bool> PrepareSystemdAsync(EnvironmentRow row) =>
         RunJobAsync(row.Key, row.Name, S.T("Preparing systemd…"),
             ["env", "setup", row.RawPath, "--init", "systemd"], switchToActivity: false);
+
+    private Button KernelButton(EnvironmentRow row)
+    {
+        var button = Ui.IconTextButton("\uE950", row.DeploymentError is null ? row.NextKernel : S.T("Repair settings"),
+            automationId: "KernelSettings." + row.Name);
+        AutomationProperties.SetName(button, $"{row.Name} · {S.T("Startup kernel")} · {row.NextKernel}");
+        button.IsEnabled = row.Deployment is not null && !HasActiveWork(row.Key);
+        button.Click += async (_, _) => await EditKernelAsync(row);
+        return button;
+    }
+
+    private async Task EditKernelAsync(EnvironmentRow row)
+    {
+        if (row.Deployment is null || HasActiveWork(row.Key)) return;
+        if (drafts.TryGetValue(row.Key, out var draft) && draft.HasChanges)
+        {
+            await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Startup kernel"), S.T("Save or discard the environment draft first."));
+            return;
+        }
+        if (!await ManagerDialogs.EditKernelAsync(windowRoot, row, async json =>
+        {
+            await backend.RunAsync(["_manager", "kernel", row.RawPath, "set", row.Revision],
+                input: json, cancellation: lifetime.Token);
+        })) return;
+        if (row.Running) pendingRestart.Add(row.Key);
+        await RefreshAsync();
+    }
+
+    private async Task RestartEnvironmentAsync(EnvironmentRow row)
+    {
+        if (HasActiveWork(row.Key) || !row.Running) return;
+        if (!await ManagerDialogs.ConfirmAsync(windowRoot,
+            $"{S.T("Restart environment?")} · {row.Name}",
+            $"{S.T("Next start")} · {row.NextKernel}\n{S.T("This ends its terminals and services. Other environments keep running.")}",
+            S.T("Restart"))) return;
+        if (await RunJobAsync(row.Key, row.Name, S.T("Restarting environment…"),
+            ["env", "restart", row.RawPath], switchToActivity: false))
+            pendingRestart.Remove(row.Key);
+    }
 
     private async Task StartEnvironmentAsync(EnvironmentRow row)
     {
@@ -2295,6 +2351,7 @@ internal sealed class LauncherWindow : Window
         new()
         {
             Environments = rows.Where(r => r.HasConfig).ToList(),
+            ActiveJob = env => HasActiveWork(env.Key) ? jobs[env.Key].Title : null,
             OnOpenWindow = () => DispatcherQueue.TryEnqueue(ShowAndActivate),
             OnNewEnvironment = () => DispatcherQueue.TryEnqueue(async () =>
             {
@@ -2308,6 +2365,20 @@ internal sealed class LauncherWindow : Window
                 ShowAndActivate();
             }),
             OnQuit = () => DispatcherQueue.TryEnqueue(async () => await RequestQuitAsync()),
+            OnKernelSettings = env => DispatcherQueue.TryEnqueue(async () =>
+            {
+                selectedKey = env.Key;
+                selectedTab = 1;
+                page = "env";
+                ShowAndActivate();
+                Render();
+                await EditKernelAsync(env);
+            }),
+            OnRestartEnvironment = env => DispatcherQueue.TryEnqueue(async () =>
+            {
+                ShowAndActivate();
+                await RestartEnvironmentAsync(env);
+            }),
             OnStartEnvironment = env => DispatcherQueue.TryEnqueue(async () => await StartEnvironmentAsync(env)),
             OnStopEnvironment = env => DispatcherQueue.TryEnqueue(async () =>
             {

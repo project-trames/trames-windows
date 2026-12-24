@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Native product lifetime around the original cold registry and guest store.
+mod deployment;
+use deployment::{Kernel, Profile};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -37,7 +39,15 @@ fn snapshot(r: &Registry) -> Result<serde_json::Value> {
                 let (grants, grants_error) = match super::networks::grants(&path, &config) {
                     Ok(g) => (Some(g), None), Err(e) => (None, Some(e.to_string())),
                 };
-                rows.push(serde_json::json!({"path":path,"config":config,"running":r.running(&identity.uuid)?,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"grants":grants,"grants_error":grants_error,"error":null}));
+                let running = r.running(&identity.uuid)?;
+                let current_kernel = running.then(|| {
+                    fs::read(path.join("owner.json")).ok().and_then(|bytes| serde_json::from_slice::<Owner>(&bytes).ok())
+                        .and_then(|o| o.kernel.or_else(|| (o.control.extension()? == "ctl").then_some(Kernel::Guest)))
+                }).flatten();
+                let (deployment, deployment_error) = match Profile::load(&path, &config) {
+                    Ok(p) => (p, None), Err(e) => (Profile::defaults(&config), Some(e.to_string())),
+                };
+                rows.push(serde_json::json!({"path":path,"config":config,"running":running,"current_kernel":current_kernel,"deployment":deployment,"deployment_error":deployment_error,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"grants":grants,"grants_error":grants_error,"error":null}));
             },
             Err(error) => rows.push(serde_json::json!({"path":path,"config":{"environment":{"name":identity.name,"uuid":identity.uuid},"image":{"distribution":identity.distribution}},"running":false,"error":error.to_string()})),
         }
@@ -684,6 +694,8 @@ fn prepare(
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
+    #[serde(default)]
+    kernel: Option<Kernel>,
     version: u32,
     run: String,
     pid: u32,
@@ -710,6 +722,7 @@ impl Drop for OwnedRecord {
     }
 }
 fn record(
+    kernel: Kernel,
     directory: &Path,
     control: &Path,
     config: &Manifest,
@@ -717,6 +730,7 @@ fn record(
 ) -> Result<OwnedRecord> {
     super::native::publish_identity()?;
     let owner = Owner {
+        kernel: Some(kernel),
         version: 1,
         run: model::uuid()?,
         pid: std::process::id(),
@@ -784,6 +798,7 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
     let exec = trames_host::exec::Server::bind(&socket, prepared.environment)?;
     let _record = record(
+        Kernel::Hosted,
         &directory,
         &control_path,
         &prepared.config,
@@ -864,6 +879,7 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
         let mut control = super::control::Server::bind(&control_path, None)
             .inspect_err(|_| failed("binding the stop socket"))?;
         let _record = record(
+            Kernel::Guest,
             &directory,
             &control_path,
             &config,
@@ -907,6 +923,7 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             .ok_or("terminal services missing")?,
     );
     let _record = record(
+        Kernel::Hosted,
         &directory,
         &control_path,
         &prepared.config,
@@ -926,19 +943,23 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
     output.inner.signal_shell_ready()?;
     complete(&mut prepared.runtime, &mut output)
 }
-fn start(r: &Registry, name: &str, options: &[String]) -> Result<()> {
+fn start(r: &Registry, name: &str, requested: &[String], restart: bool) -> Result<()> {
     use std::os::windows::process::CommandExt;
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _lifecycle = r.lifecycle_lock(&identity.uuid)?;
-    if r.running(&identity.uuid)? {
-        if !options.is_empty() {
+    if !restart && r.running(&identity.uuid)? {
+        if !requested.is_empty() {
             return Err("environment already running; use restart to switch deployment".into());
         }
         println!("{} is already running", identity.name);
         return Ok(());
     }
     trames_whpx::probe()?;
+    let options = deployment::resolve(r, &directory, requested)?;
+    if restart {
+        stop_locked(r, &directory)?;
+    }
     let event = format!("Local\\Trames-Ready-{}", model::uuid()?);
     let ready = super::native::Ready::create(&event)
         .map_err(|error| format!("create startup event: {error}"))?;
@@ -985,11 +1006,15 @@ fn start(r: &Registry, name: &str, options: &[String]) -> Result<()> {
     Ok(())
 }
 fn stop(r: &Registry, name: &str) -> Result<()> {
-    super::native::publish_identity()?;
-    use std::os::windows::io::AsRawHandle;
     let directory = selected(r, name)?;
     let identity = registry::instance(&directory)?;
     let _lifecycle = r.lifecycle_lock(&identity.uuid)?;
+    stop_locked(r, &directory)
+}
+fn stop_locked(r: &Registry, directory: &Path) -> Result<()> {
+    super::native::publish_identity()?;
+    use std::os::windows::io::AsRawHandle;
+    let identity = registry::instance(directory)?;
     if !r.running(&identity.uuid)? {
         println!("{} is already stopped", identity.name);
         return Ok(());
@@ -1188,21 +1213,17 @@ pub(super) fn dispatch(args: &[OsString], manager: bool) -> Result<u8> {
         }
         [command, name, rest @ ..] if !manager && command == "create" => create(&r, name, rest)?,
         [command, name, rest @ ..] if !manager && command == "run" => return run(&r, name, rest),
-        [command, name, flag, mode, args @ ..]
-            if !manager
-                && matches!(command.as_str(), "start" | "restart")
-                && flag == "--kernel"
-                && mode == "guest" =>
-        {
-            trames_distro::resident::Foreground::service(args)?;
-            if command == "restart" {
-                stop(&r, name)?;
-            }
-            let mut options = vec![flag.clone(), mode.clone()];
-            options.extend_from_slice(args);
-            start(&r, name, &options)?;
+        [command, name] if command == "kernel" => {
+            println!("{}", deployment::edit(&r, name, None)?);
         }
-        [command, name] if !manager && command == "start" => start(&r, name, &[])?,
+        [command, name, action, revision] if command == "kernel" && action == "set" => {
+            println!("{}", deployment::edit(&r, name, Some(revision))?);
+        }
+        [command, name, args @ ..]
+            if !manager && matches!(command.as_str(), "start" | "restart") =>
+        {
+            start(&r, name, args, command == "restart")?;
+        }
         [command, name] if !manager && command == "remove" => maintain(&r, name, true)?,
         [command, name, flag, mode]
             if !manager && command == "setup" && flag == "--init" && mode == "systemd" =>
