@@ -835,6 +835,10 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
         if flag != "--kernel" || mode != "guest" {
             return Err("invalid deployment".into());
         }
+        let failed = |stage: &str| {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "Guest failed while {stage}");
+        };
         let command = trames_distro::resident::Foreground::service(args)?;
         let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
         let config = {
@@ -842,11 +846,14 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             registry::effective(&directory, &r.config()?.defaults, &mut vfs)?
         };
         validate(&config)?;
-        let socket = r.socket(&identity.uuid)?;
+        let socket = r
+            .socket(&identity.uuid)
+            .inspect_err(|_| failed("resolving the control endpoint"))?;
         // The owner retains the authenticated stop endpoint through final
         // disk teardown. Only the monitor can duplicate its scene handles.
         let (command, control_path) = if config.display.windows {
-            let (vulkan, environment) = graphics(&config, &mut vfs)?;
+            let (vulkan, environment) =
+                graphics(&config, &mut vfs).inspect_err(|_| failed("preparing graphics"))?;
             (
                 command.desktop(socket.with_extension("gui"), vulkan, environment),
                 socket.with_extension("ctl"),
@@ -854,14 +861,16 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
         } else {
             (command, socket.with_extension("gui"))
         };
-        let mut control = super::control::Server::bind(&control_path, None)?;
+        let mut control = super::control::Server::bind(&control_path, None)
+            .inspect_err(|_| failed("binding the stop socket"))?;
         let _record = record(
             &directory,
             &control_path,
             &config,
             config.resolve_login(&mut vfs).argv,
         )?;
-        let event = super::native::Ready::open(ready)?;
+        let event =
+            super::native::Ready::open(ready).inspect_err(|_| failed("opening the ready event"))?;
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         return command.run_with_terminal(
             &config,
