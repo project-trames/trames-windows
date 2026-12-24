@@ -347,8 +347,8 @@ impl Executor {
             space.fault_history.observe(va);
         }
         let vm = &self.vm;
-        if memory.mm().hardware_ranges_enabled() && !matches!(access, Access::Execute) {
-            if let Some(range) = unsafe { memory.export_hardware_range(va, || vm.range()) }
+        if !matches!(access, Access::Execute) {
+            if let Some(range) = unsafe { memory.export_fault_block(va, access, || vm.range()) }
                 .map_err(|error| Self::memory(pc, error))?
             {
                 if let Some(path) = &mut path {
@@ -361,6 +361,8 @@ impl Executor {
                 drop(chunk);
                 return Ok(());
             }
+        }
+        if memory.mm().hardware_ranges_enabled() && !matches!(access, Access::Execute) {
             // Extend an observed sequential run in either direction. A lone
             // fault should not commit 16 pages, and the first ordinary leaf
             // already rules out re-admitting its own extent. Inspect only
