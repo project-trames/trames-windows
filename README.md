@@ -70,7 +70,9 @@ listeners. WinUI exposes the same network selection, rules and authorization.
 
 Hosted remains the default. To bundle a Guest profile, set `TRAMES_SESSION_IMAGES` to a directory of matching amd64 WHPX session images before building. Run `scripts/build-gui.ps1 -Channel Stable -Release -PromoteStable` for a stable package. The images must come from the same Runtime revision as the monitor.
 
-With `session-4-4096.ram` installed, try `trames env run NAME --kernel guest --offline --cpus 4 --memory-mib 4096 -- /bin/true` on a stopped test environment. Use `--outbound` in place of `--offline` for outbound networking. Keep environments that rely on host directory shares or listening ports reachable from the host on Hosted.
+With `session-4-4096.ram` installed, try `trames env run NAME --kernel guest --offline --cpus 4 --memory-mib 4096 -- /bin/true` on a stopped test environment. Use `--outbound` in place of `--offline` for outbound networking. Current product images also accept smaller CPU and memory requests within the environment limits.
+
+Use `--host` for host loopback access, add `--publish tcp,127.0.0.1:18080,8080` for a local listener, and use `--shares` to mount configured directories. These options require the corresponding owner grants. See [Guest resources and example launches](runtime/docs/architecture/environment-boot.md#desktop-guest-resources) for configuration, listener scope and filesystem limits.
 
 ## Architecture
 

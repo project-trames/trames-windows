@@ -1123,6 +1123,7 @@ dependencies = [
  "trames-platform",
  "trames-shared",
  "trames-wayland",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
