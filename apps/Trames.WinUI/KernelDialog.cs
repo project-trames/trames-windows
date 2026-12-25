@@ -26,19 +26,28 @@ internal static partial class ManagerDialogs
             body.Children.Add(Ui.Label($"{S.T("Running kernel")} · {row.CurrentKernel}", 13, scope: owner));
         body.Children.Add(mode);
         var guest = new StackPanel { Spacing = 10 };
+        var savedCpus = profile["cpus"]?.GetValue<double>();
+        var savedMemory = profile["memory_mib"]?.GetValue<double>();
+        var autoResources = new CheckBox
+        {
+            Content = S.T("Automatic CPU and memory (follow environment settings)"),
+            IsChecked = savedCpus is null && savedMemory is null,
+        };
+        AutomationProperties.SetAutomationId(autoResources, "Kernel.auto_resources");
+        guest.Children.Add(autoResources);
         var resources = new Grid { ColumnSpacing = 12 };
         resources.ColumnDefinitions.Add(new ColumnDefinition());
         resources.ColumnDefinitions.Add(new ColumnDefinition());
-        NumberBox Amount(string name, string header)
+        NumberBox Amount(string name, string header, double? saved, double fallback)
         {
             var box = new NumberBox { Header = S.T(header), Minimum = 1,
-                Value = profile[name]!.GetValue<double>(), SmallChange = 1,
+                Value = saved ?? fallback, SmallChange = 1,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
             AutomationProperties.SetAutomationId(box, "Kernel." + name);
             return box;
         }
-        var cpus = Amount("cpus", "CPU cores");
-        var memory = Amount("memory_mib", "Memory (MiB)");
+        var cpus = Amount("cpus", "CPU cores", savedCpus, Math.Min(Environment.ProcessorCount, 4));
+        var memory = Amount("memory_mib", "Memory (MiB)", savedMemory, 4096);
         Grid.SetColumn(memory, 1);
         resources.Children.Add(cpus);
         resources.Children.Add(memory);
@@ -71,9 +80,12 @@ internal static partial class ManagerDialogs
         void Update()
         {
             guest.Visibility = mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            resources.Visibility = autoResources.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             ports.Visibility = portInfo.Visibility = network.SelectedIndex == 2 || !string.IsNullOrWhiteSpace(ports.Text)
                 ? Visibility.Visible : Visibility.Collapsed;
         }
+        autoResources.Checked += (_, _) => Update();
+        autoResources.Unchecked += (_, _) => Update();
         network.SelectionChanged += (_, _) => Update();
         mode.SelectionChanged += (_, _) => Update();
         Update();
@@ -83,12 +95,14 @@ internal static partial class ManagerDialogs
             var deferral = e.GetDeferral();
             try
             {
-                if (!double.IsFinite(cpus.Value) || !double.IsFinite(memory.Value) ||
-                    cpus.Value != Math.Truncate(cpus.Value) || memory.Value != Math.Truncate(memory.Value))
+                var useAuto = autoResources.IsChecked == true;
+                if (!useAuto && (!double.IsFinite(cpus.Value) || !double.IsFinite(memory.Value) ||
+                    cpus.Value != Math.Truncate(cpus.Value) || memory.Value != Math.Truncate(memory.Value)))
                     throw new ArgumentException(S.T("Enter whole numbers for CPU cores and memory."));
                 var data = JsonSerializer.Serialize(new {
                     kernel = mode.SelectedIndex == 1 ? "guest" : "hosted",
-                    cpus = checked((int)cpus.Value), memory_mib = checked((long)memory.Value),
+                    cpus = useAuto ? (int?)null : checked((int)cpus.Value),
+                    memory_mib = useAuto ? (long?)null : checked((long)memory.Value),
                     network = network.SelectedIndex switch { 2 => "host", 1 => "outbound", _ => "offline" },
                     shares = shares.IsChecked == true,
                     publish = ports.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

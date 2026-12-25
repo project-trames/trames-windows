@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 use trames_distro::{
-    environment::{self as model, Manifest, NetworkMode},
+    environment::{Manifest, NetworkMode},
     registry::{self, Registry},
     resident::Foreground,
 };
@@ -33,8 +33,10 @@ enum Network {
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
     kernel: Kernel,
-    cpus: usize,
-    memory_mib: u64,
+    #[serde(default)]
+    cpus: Option<usize>,
+    #[serde(default)]
+    memory_mib: Option<u64>,
     network: Network,
     shares: bool,
     publish: Vec<String>,
@@ -46,26 +48,10 @@ fn available() -> usize {
 }
 impl Profile {
     pub(super) fn defaults(c: &Manifest) -> Self {
-        // Preserve explicit sizes. For automatic resources suggest the
-        // standard desktop image, subject to the installed bank check.
-        let resources = &c.resources;
-        let memory = model::memory_mib(
-            resources
-                .memory_limit
-                .as_deref()
-                .unwrap_or(&resources.memory),
-        )
-        .ok()
-        .flatten()
-        .unwrap_or(4096);
-        let cpus = match resources.cpus {
-            model::CpuCount::Count(n) => n,
-            model::CpuCount::All(_) => available().min(4),
-        };
         Self {
             kernel: Kernel::Hosted,
-            cpus,
-            memory_mib: memory,
+            cpus: None,
+            memory_mib: None,
             network: if c.network.mode == NetworkMode::Host {
                 Network::Outbound
             } else {
@@ -94,15 +80,13 @@ impl Profile {
         if network != "--host" && !self.publish.is_empty() {
             return Err("Guest port publication requires host access".into());
         }
-        let mut args = vec![
-            "--kernel".into(),
-            "guest".into(),
-            network.into(),
-            "--cpus".into(),
-            self.cpus.to_string(),
-            "--memory-mib".into(),
-            self.memory_mib.to_string(),
-        ];
+        let mut args = vec!["--kernel".into(), "guest".into(), network.into()];
+        if let Some(cpus) = self.cpus {
+            args.extend(["--cpus".into(), cpus.to_string()]);
+        }
+        if let Some(memory_mib) = self.memory_mib {
+            args.extend(["--memory-mib".into(), memory_mib.to_string()]);
+        }
         if self.shares {
             args.push("--shares".into());
         }
@@ -168,15 +152,26 @@ mod tests {
     #[test]
     fn hosted_preserves_guest_settings_without_using_them() {
         let mut p = Profile::defaults(&Manifest::new("test"));
+        assert_eq!(p.cpus, None);
+        assert_eq!(p.memory_mib, None);
         p.shares = true;
         p.network = Network::Host;
         p.publish = vec!["tcp,127.0.0.1:2000,80".into(), "tcp,[::1]:2000,80".into()];
         assert!(p.options().unwrap().is_empty());
         p.kernel = Kernel::Guest;
         let args = p.options().unwrap();
+        assert!(!args
+            .iter()
+            .any(|arg| arg == "--cpus" || arg == "--memory-mib"));
         assert!(args.iter().any(|arg| arg == "--shares"));
         assert_eq!(args.iter().filter(|arg| *arg == "--publish").count(), 2);
         assert!(Foreground::service(&args[2..]).is_ok());
+        p.cpus = Some(4);
+        p.memory_mib = Some(4096);
+        let explicit = p.options().unwrap();
+        assert!(explicit.iter().any(|arg| arg == "--cpus"));
+        assert!(explicit.iter().any(|arg| arg == "--memory-mib"));
+        assert!(Foreground::service(&explicit[2..]).is_ok());
         p.network = Network::Outbound;
         assert!(p.options().is_err());
     }

@@ -17,6 +17,7 @@ internal static class S
         ["Repair settings"] = "修复设置",
         ["Hosted · Run the kernel in Windows"] = "Hosted · 内核运行在 Windows 中",
         ["Guest · Run the kernel in the WHPX VM"] = "Guest · 内核运行在 WHPX 虚拟机中",
+        ["Automatic CPU and memory (follow environment settings)"] = "自动分配 CPU 和内存（沿用环境配置与可用模板）",
         ["Memory (MiB)"] = "内存 (MiB)",
         ["Guest network"] = "Guest 网络",
         ["Offline"] = "离线",
