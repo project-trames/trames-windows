@@ -428,9 +428,6 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
     config.components.vulkan.resolve(true)?;
     config.components.vaapi.resolve(true)?;
     config.components.thunking.resolve(false)?;
-    if config.components.audio || config.components.audio_input {
-        return Err("requested native audio is not yet available on Windows".into());
-    }
     Ok(())
 }
 type Runtime = trames_session::Runtime<trames_whpx::Cpu>;
@@ -547,6 +544,11 @@ fn prepare(
     } else {
         graphics(&config, &mut vfs)?
     };
+    let audio_output = !installing && config.components.audio;
+    let audio_input = !installing && config.components.audio_input;
+    if audio_output || audio_input {
+        trames_distro::audio::prepare_available(&guest_bundle()?, &mut vfs)?;
+    }
     let video = if installing {
         false
     } else {
@@ -660,6 +662,8 @@ fn prepare(
     }
     let mut options = trames_session::RuntimeOptions {
         vulkan_accelerator: vulkan,
+        audio_output,
+        audio_input,
         video_accelerator: video,
         ..Default::default()
     };

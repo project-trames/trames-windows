@@ -21,6 +21,8 @@ pub(super) fn fields() -> Value {
         {"path":"session.user","title":"Login user","kind":"text"},
         {"path":"session.cwd","title":"Working directory","kind":"text"},
         {"path":"components.vulkan","title":"Vulkan GPU","kind":"switch"},
+        {"path":"components.audio","title":"Audio output","kind":"bool"},
+        {"path":"components.audio_input","title":"Microphone","kind":"bool"},
         {"path":"components.vaapi","title":"Video acceleration","kind":"switch"},
         {"path":"display.windows","title":"Application windows","kind":"bool"},
         {"path":"network.mode","title":"Network mode","kind":"text"},

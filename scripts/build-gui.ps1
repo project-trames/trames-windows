@@ -44,6 +44,10 @@ if ($env:TRAMES_SESSION_IMAGES) {
 }
 if (Test-Path 'guest\amd64') { Copy-Item 'guest' $destination -Recurse -Force }
 [IO.File]::WriteAllText((Join-Path $destination 'trames-channel'), $Channel.ToLowerInvariant() + "`n", [Text.UTF8Encoding]::new($false))
+if ($env:TRAMES_GUEST_AUDIO_DIR) {
+    python.exe runtime/scripts/stage-audio-guest.py amd64 $env:TRAMES_GUEST_AUDIO_DIR (Join-Path $destination 'guest')
+    if ($LASTEXITCODE) { throw 'Guest audio packaging failed' }
+}
 $metadata = [ordered]@{ version=1; channel_protocol=1; channel=$Channel.ToLowerInvariant(); product_revision=(& git rev-parse HEAD); runtime_revision=(& git -C runtime rev-parse HEAD); dirty=[bool](& git status --porcelain); built_utc=[DateTime]::UtcNow.ToString('o') }
 $metadata | ConvertTo-Json | Set-Content (Join-Path $destination 'trames-build.json') -Encoding UTF8
 if ($Install) { & (Join-Path $PSScriptRoot 'install.ps1') -Channel $Channel -SourceDirectory $destination -PromoteStable:$PromoteStable }

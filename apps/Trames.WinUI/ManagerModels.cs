@@ -161,6 +161,8 @@ internal static class ManagerModelHelpers
             ["session.cwd"] = ("Working directory", "Startup and sessions", "text", [], "Leave empty to use the login user's home directory"),
             ["display.windows"] = ("Application windows", "Native components", "bool", [], "Open native windows only when a guest application needs them"),
             ["components.vulkan"] = ("Vulkan GPU", "Native components", "switch", ["auto", "true", "false"], "Native GPU graphics and compute; guest loaders are separate"),
+            ["components.audio"] = ("Audio output", "Native components", "bool", [], "Play ALSA audio through the default Windows output"),
+            ["components.audio_input"] = ("Microphone", "Native components", "bool", [], "Allow this environment to capture the default Windows microphone"),
             ["components.vaapi"] = ("Video acceleration", "Native components", "switch", ["auto", "true", "false"], "VA-API hardware video decoding through Direct3D 11"),
             ["network.mode"] = ("Network mode", "Network connection", "choice", ["host", "bridge", "none"], "Host uses Windows networking; bridge joins a Trames network; none disables networking"),
             ["interop.ports.enabled"] = ("Request port publication", "Network connection", "bool", [], "Host listening also needs an independent ports grant"),
