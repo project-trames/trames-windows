@@ -2259,9 +2259,17 @@ internal sealed class LauncherWindow : Window
             LaunchWaylandApp(row, "/bin/sh", "-lc", command);
     }
 
+    private static bool IsMissingCommandError(string message) =>
+        message.Contains("cannot execute", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("no such file", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("errno 2", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("exit 127", StringComparison.OrdinalIgnoreCase);
+
     private async void LaunchWaylandApp(EnvironmentRow row, params string[] arguments)
     {
         applications++;
+        var isFoot = arguments.Length == 1 && arguments[0] == "/usr/bin/foot";
         try
         {
             var args = new[] { "env", "exec", row.RawPath, "--" }.Concat(arguments).ToArray();
@@ -2275,6 +2283,30 @@ internal sealed class LauncherWindow : Window
             TramesApplication.Log(ex);
             DispatcherQueue.TryEnqueue(async () =>
             {
+                if (isFoot && IsMissingCommandError(ex.Message))
+                {
+                    if (!managerHidden && windowRoot.XamlRoot is not null)
+                    {
+                        var installCmd = row.Distribution.Equals("alpine", StringComparison.OrdinalIgnoreCase)
+                            ? "apk add foot"
+                            : row.Distribution.Equals("debian", StringComparison.OrdinalIgnoreCase)
+                                ? "apt update && apt install -y foot"
+                                : "foot";
+                        var msg = string.Format(
+                            S.T("Wayland terminal (foot) is not installed in \"{0}\".\n\nInstall it inside the environment with:\n  {1}\n\nYou can also open Windows Terminal instead."),
+                            row.Name,
+                            installCmd);
+                        if (await ManagerDialogs.ConfirmAsync(
+                            windowRoot,
+                            S.T("Wayland terminal (foot) is not installed"),
+                            msg,
+                            S.T("Open Windows Terminal")))
+                        {
+                            LaunchConsoleTerminal(row, preferWt: true);
+                        }
+                    }
+                    return;
+                }
                 errorMessage = ex.Message;
                 Render();
                 if (!managerHidden && windowRoot.XamlRoot is not null)

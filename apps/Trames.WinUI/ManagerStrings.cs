@@ -394,6 +394,8 @@ internal static class S
         ["Show Configuration in Explorer"] = "在资源管理器中显示配置",
         ["Open Windows Terminal"] = "打开 Windows 终端",
         ["Open Wayland Terminal (foot)"] = "打开 Wayland 终端 (foot)",
+        ["Wayland terminal (foot) is not installed"] = "未安装 Wayland 终端 (foot)",
+        ["Wayland terminal (foot) is not installed in \"{0}\".\n\nInstall it inside the environment with:\n  {1}\n\nYou can also open Windows Terminal instead."] = "环境“{0}”中尚未安装 Wayland 终端 (foot)。\n\n可以在环境内运行以下命令安装：\n  {1}\n\n也可以直接改用 Windows 终端打开。",
 
         // System tray & autostart
         ["Open Trames"] = "打开 Trames",
