@@ -23,6 +23,9 @@ internal sealed class GuestWindow : Window
     private bool software;
     private SceneFrame? last;
     private bool closed, guestClosing, resizing;
+    private ulong request;
+    private OverlappedPresenter? previousPresenter;
+    private RectInt32? previousBounds;
     private uint buttons;
     private ulong[]? lastOutputs;
     private uint lastScale120;
@@ -60,17 +63,13 @@ internal sealed class GuestWindow : Window
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) buttons = 0; send(new { kind = "focus", window = e.WindowActivationState == WindowActivationState.Deactivated ? (ulong?)null : id }); if (e.WindowActivationState != WindowActivationState.Deactivated) { input.Focus(FocusState.Programmatic); send(new { kind = "redraw", window = id }); } };
         AppWindow.Changed += (_, change) =>
         {
-            if (closed || last is null) return;
-            if (Minimized) { RetirePresentations(); return; }
-            if (change.DidPresenterChange) send(new { kind = "redraw", window = id });
-            if (change.DidPositionChange) ReportOutputs();
-            if (change.DidSizeChange && !resizing)
+            if (closed || resizing || last is null) return;
+            if (change.DidPositionChange || change.DidSizeChange) ReportOutputs();
+            if (change.DidPresenterChange || change.DidSizeChange)
             {
-                ReportOutputs();
-                var width = Math.Max(1, (int)Math.Round(AppWindow.ClientSize.Width / Scale) - (last.Bounds[2] - last.Width));
-                var height = Math.Max(1, (int)Math.Round(AppWindow.ClientSize.Height / Scale) - (last.Bounds[3] - last.Height));
-                send(new { kind = "resize", window = id, width = Math.Min(width, 8192), height = Math.Min(height, 8192) });
-                send(new { kind = "redraw", window = id });
+                ConfirmWindow();
+                if (Minimized) RetirePresentations();
+                else send(new { kind = "redraw", window = id });
             }
         };
         Closed += (_, _) => { closed = true; if (gpu is not null) _ = gpu.CloseAsync(); RetirePresentations(); icon?.Dispose(); icon = null; if (!guestClosing) send(new { kind = "close", window = id }); };
@@ -93,10 +92,62 @@ internal sealed class GuestWindow : Window
         uint modifiers = (GetKeyState(0x10) < 0 ? 1u : 0) | ((GetKeyState(0x14) & 1) != 0 ? 2u : 0) | (GetKeyState(0x11) < 0 ? 4u : 0) | (GetKeyState(0x12) < 0 ? 8u : 0) | (GetKeyState(0x5b) < 0 || GetKeyState(0x5c) < 0 ? 64u : 0);
         send(new { kind = "key", window = id, key, pressed, modifiers });
     }
+    private void ConfirmWindow()
+    {
+        if (closed || last is null || resizing) return;
+        bool fullscreen = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        var normal = AppWindow.Presenter as OverlappedPresenter ?? previousPresenter;
+        bool maximized = normal?.State == OverlappedPresenterState.Maximized;
+        var size = AppWindow.ClientSize;
+        int width = Minimized ? last.Width : Math.Max(1, (int)Math.Round(size.Width / Scale) - (last.Bounds[2] - last.Width));
+        int height = Minimized ? last.Height : Math.Max(1, (int)Math.Round(size.Height / Scale) - (last.Bounds[3] - last.Height));
+        send(new { kind = "configure", window = id, request, width, height, fullscreen, maximized, minimized = Minimized });
+    }
+    private void ApplyWindow(SceneFrame frame)
+    {
+        if (request == frame.Request) return;
+        request = frame.Request;
+        resizing = true;
+        try
+        {
+            if (!frame.Fullscreen && AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                if (previousPresenter is not null) AppWindow.SetPresenter(previousPresenter);
+                else AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+                if (previousBounds is { } bounds) AppWindow.MoveAndResize(bounds);
+                previousBounds = null;
+                previousPresenter = null;
+            }
+            if (AppWindow.Presenter is OverlappedPresenter normal)
+            {
+                if (frame.Minimized) normal.Minimize();
+                else
+                {
+                    if (frame.Maximized && normal.State != OverlappedPresenterState.Maximized) normal.Maximize();
+                    if (!frame.Maximized && normal.State != OverlappedPresenterState.Restored) normal.Restore();
+                    if (frame.Fullscreen)
+                    {
+                        previousPresenter = normal;
+                        if (frame.Output is ulong id && DisplayOutputs.Enumerate().Find(m => m.Id == id) is { } monitor)
+                        {
+                            var pos = AppWindow.Position;
+                            var size = AppWindow.Size;
+                            previousBounds = new RectInt32(pos.X, pos.Y, size.Width, size.Height);
+                            AppWindow.Move(new PointInt32(monitor.Left, monitor.Top));
+                        }
+                        AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                    }
+                }
+            }
+        }
+        finally { resizing = false; }
+        ReportOutputs(force: true);
+        ConfirmWindow();
+    }
     internal async Task ApplyAsync(SceneFrame frame, GpuHandles gpuHandles)
     {
         if (frame.Window != id || frame.Bounds.Length != 4 || frame.Bounds[2] <= 0 || frame.Bounds[3] <= 0) throw new InvalidDataException("Invalid Wayland window geometry.");
-        if (closed || Minimized) { Ack(frame.Sequence, false); return; }
+        if (closed) { Ack(frame.Sequence, false); return; }
         var applyUs = traceFrames ? UnixUs() : 0;
         Title = frame.Title;
         var first = last is null; last = frame;
@@ -109,6 +160,8 @@ internal sealed class GuestWindow : Window
             HookXamlRoot();
             ReportOutputs(force: true);
         }
+        ApplyWindow(frame);
+        if (Minimized) { Ack(frame.Sequence, false); return; }
         var scale = Scale;
         var width = Math.Max(1, (int)Math.Ceiling(frame.Bounds[2] * scale));
         var height = Math.Max(1, (int)Math.Ceiling(frame.Bounds[3] * scale));

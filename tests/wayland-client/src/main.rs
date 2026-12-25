@@ -38,12 +38,36 @@ impl Client {
    ("registry",0)=>{let name=word(&body,0);let len=word(&body,1) as usize;let interface=std::str::from_utf8(&body[8..8+len-1]).unwrap().to_string();let version=word(&body,2+len.div_ceil(4));self.globals.insert(interface,(name,version));},
    ("sync",0)=>{return false},
    ("wm",0)=>self.send(id,3,&body),
-   ("xdg",0)=>{self.send(id,4,&body);if self.stage==u32::MAX{self.stage=0;self.draw()}},
+   ("xdg",0)=>{self.send(id,4,&body);
+    if self.stage==11 {
+     self.stage=12;
+     self.send(self.top,12,&[]);
+     self.send(self.surface,6,&[]);
+    }
+    if self.stage==u32::MAX{self.stage=0;self.draw()}},
    ("top",1)=>{println!("PASS CLOSE_FROM_NATIVE");std::process::exit(0)},
+   ("frame",0) if self.stage==0 && std::env::var_os("TRAMES_TEST_FULLSCREEN").is_some()=>{
+    self.stage=10;
+    self.send(self.top,11,&words(&[0]));
+    self.send(self.surface,6,&[]);
+    println!("REQUEST FULLSCREEN");
+   },
    ("frame",0)=>println!("PRESENTED stage={} callback={id}",self.stage),
    ("pointer",3) if word(&body,3)==1=>{self.stage=1;self.draw();println!("PASS POINTER_BUTTON {}",word(&body,2))},
    ("keyboard",3) if word(&body,2)==30 && word(&body,3)==1=>{self.stage=2;self.draw();println!("PASS EVDEV_KEY_A")},
-   ("top",0)=>println!("CONFIGURE {}x{}",word(&body,0),word(&body,1)),
+   ("top",0)=>{
+    let (w,h)=(word(&body,0),word(&body,1));
+    let full=(0..word(&body,2) as usize/4).any(|i|word(&body,3+i)==2);
+    println!("CONFIGURE {w}x{h} fullscreen={full}");
+    if self.stage==10 && full {
+     assert!(w>320 && h>240);
+     self.stage=11;
+    } else if self.stage==12 && !full {
+     assert!(w>0 && h>0 && w<=500 && h<=400);
+     println!("PASS FULLSCREEN_RESTORE");
+     std::process::exit(0)
+    }
+   },
    _=>{}
   } true
  }

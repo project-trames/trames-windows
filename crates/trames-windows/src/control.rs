@@ -80,6 +80,15 @@ enum Request {
         pressed: bool,
         modifiers: u32,
     },
+    Configure {
+        window: u64,
+        request: u64,
+        width: u32,
+        height: u32,
+        fullscreen: bool,
+        maximized: bool,
+        minimized: bool,
+    },
     Resize {
         window: u64,
         width: u32,
@@ -151,7 +160,7 @@ struct Peer {
     outgoing: VecDeque<u8>,
     process: Option<Arc<Process>>,
     pending: BTreeMap<u64, Frame>,
-    sent: BTreeMap<u64, (u64, usize)>,
+    sent: BTreeMap<u64, (u64, usize, u64)>,
 }
 impl Peer {
     fn packet(&mut self, value: Value) -> io::Result<()> {
@@ -195,6 +204,7 @@ impl Server {
     pub fn bind(path: &Path, wayland: Option<Wayland>) -> io::Result<Self> {
         if let Some(server) = &wayland {
             server.server_side_decorations(true)?;
+            server.manage_windows()?;
         }
         if fs::symlink_metadata(path).is_ok() {
             trames_platform::local_record::socket_key(path)?;
@@ -479,6 +489,26 @@ impl Server {
                             time: 0,
                         })
                     }
+                    Request::Configure {
+                        window,
+                        request,
+                        width,
+                        height,
+                        fullscreen,
+                        maximized,
+                        minimized,
+                    } => server.configure_window(
+                        window,
+                        width.min(4096),
+                        height.min(4096),
+                        trames_wayland::WindowState {
+                            fullscreen,
+                            maximized,
+                            minimized,
+                            resizing: false,
+                        },
+                        request,
+                    ),
                     Request::Resize {
                         window,
                         width,
@@ -540,9 +570,20 @@ impl Server {
         }
         for window in snapshot.windows {
             let icon = snapshot.window_icons.get(&window.id).cloned();
+            // A state request need not commit a new surface buffer.
+            let request = snapshot
+                .window_requests
+                .get(&window.id)
+                .map_or(0, |r| r.serial);
+            let state = snapshot
+                .window_states
+                .get(&window.id)
+                .copied()
+                .unwrap_or_default();
             let stamp = (
                 window.revision,
                 icon.as_ref().map_or(0, |icon| Arc::as_ptr(icon) as usize),
+                request,
             );
             if peer.sent.get(&window.id) == Some(&stamp)
                 || peer
@@ -650,7 +691,10 @@ impl Server {
             }
             self.sequence = self.sequence.checked_add(1).ok_or(io::ErrorKind::Other)?;
             let handles: Vec<_> = files.iter().map(|file| json!({"handle":file.handle as u64,"volume":file.volume,"id":file.identity})).collect();
-            peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),"scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles,"gpus":gpu_metadata}))?;
+            peer.packet(json!({"kind":"frame","sequence":self.sequence,"window":window.id,"revision":window.revision,"title":window.title,"app_id":window.app_id,"width":window.width,"height":window.height,"bounds":window.bounds(),
+                "request":request,"maximized":state.maximized,"minimized":state.minimized,
+                "fullscreen":state.fullscreen,"output":snapshot.fullscreen_outputs.get(&window.id),
+                "scene":scene,"icon":icon_image,"icon_name":icon.as_ref().and_then(|icon|icon.name.as_ref()),"files":handles,"gpus":gpu_metadata}))?;
             // An icon-only update can reuse a much older content revision.
             // Report the frame but do not time that image a second time.
             let previous = peer.sent.insert(window.id, stamp);
