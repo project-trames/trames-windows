@@ -1754,7 +1754,14 @@ internal sealed class LauncherWindow : Window
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var statusStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        statusStack.Children.Add(Ui.Label(job?.Title ?? S.T("No operations recorded in this manager session."), 14, semiBold: true, scope: windowRoot));
+        if (job is not null && !job.IsComplete)
+        {
+            statusStack.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+        }
+        var jobHeading = job is null
+            ? S.T("No operations recorded in this manager session.")
+            : job.IsComplete ? FormatCompletedJobTitle(job.Title) : job.Title;
+        statusStack.Children.Add(Ui.Label(jobHeading, 14, semiBold: true, scope: windowRoot));
         if (job is not null)
         {
             var pill = job.IsComplete
@@ -1814,6 +1821,14 @@ internal sealed class LauncherWindow : Window
         contentCanvas.Children.Add(Ui.Label(footerNote, 12, secondary: true, scope: windowRoot));
 
         RenderActiveTasksSection();
+    }
+
+    private static string FormatCompletedJobTitle(string title)
+    {
+        var text = (title ?? "").Trim().TrimEnd('…', '.');
+        if (text.StartsWith("正在", StringComparison.Ordinal))
+            text = text[2..];
+        return text.Trim();
     }
 
     private void RenderActiveTasksSection()
