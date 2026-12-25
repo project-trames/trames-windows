@@ -97,8 +97,25 @@ when set. Set `TRAMES_VIDEO_TRACE=1` on the host to log the adapter and failures
 
 This path supports progressive 8-bit H.264 4:2:0 with NV12 output. The guest
 driver passes picture parameters, scaling matrices and compressed slices to the
-native decoder. Frame reads and CPU mappings download on demand. Direct texture
-import into Vulkan and browser presentation remain separate work.
+native decoder. Frame reads and CPU mappings download on demand. When Zink and video
+are both enabled, the launcher also exposes the VA driver directory on the
+graphics library search path for sandboxed Firefox. The decoder samples the
+Vulkan adapter choice and exports two GPU textures for import, keeping native
+handles on the host. Video-only sessions still work without Vulkan.
+
+For a browser check, use a graphical session with its presenter attached.
+Start the Dev environment with `TRAMES_VIDEO_TRACE=1` on the host. Copy
+`runtime/tests/perf/firefox-video.py` and
+`runtime/tests/acceptance/release/guest.py` into the guest. Run
+`python3 firefox-video.py clip.mp4 guest.py` with a short fast-start H.264 clip.
+Verify VA initialization, frame callbacks, both R8 and RG8 imports in the
+host log, and no D3D11VA CPU readback. A completed video alone can be software
+decoded.
+
+The RTX 4070 SUPER passed Firefox 142 H.264 playback on Hosted and Guest.
+The UHD 770 with Windows driver 30.0.101.1002 passed Vulkan and EGL pixel
+checks, but Firefox could stall before the page loaded. A pending GPU
+wait also delayed shutdown. Intel browser playback is still unverified.
 
 Build the Linux driver probe with `cc runtime/tests/abi/guest/video_vaapi.c -ldl
 -o video-vaapi` and run it inside the environment. A libva and FFmpeg installation

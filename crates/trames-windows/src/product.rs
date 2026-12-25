@@ -549,10 +549,7 @@ fn prepare(
         trames_distro::prepare_vaapi(&guest_bundle()?, &mut vfs, &config.components.vaapi)?
     };
     if video {
-        display_env.extend([
-            "LIBVA_DRIVER_NAME=trames".into(),
-            "LIBVA_DRIVERS_PATH=/usr/local/lib/dri".into(),
-        ]);
+        trames_distro::add_vaapi_environment(&mut display_env);
     }
     if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
         let backend =
