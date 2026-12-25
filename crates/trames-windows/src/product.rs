@@ -419,11 +419,6 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
     if let Some(name) = &config.network.bridge {
         registry::name(name)?;
     }
-    if config.environment.kind != trames_distro::boot::Target::Linux
-        || config.boot.mode == model::Init::Android
-    {
-        return Err("this Windows session requires a Linux shell or systemd boot".into());
-    }
     config.components.vulkan.resolve(true)?;
     config.components.vaapi.resolve(true)?;
     config.components.thunking.resolve(false)?;
@@ -538,6 +533,9 @@ fn prepare(
         registry::effective(directory, &r.config()?.defaults, &mut vfs)?
     };
     validate(&config)?;
+    if config.boot.mode == model::Init::Android {
+        return Err("Android requires the Guest kernel on Windows".into());
+    }
     let (vulkan, mut display_env) = if installing {
         (false, Vec::new())
     } else {
@@ -879,8 +877,11 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
         // The owner retains the authenticated stop endpoint through final
         // disk teardown. Only the monitor can duplicate its scene handles.
         let (command, control_path) = if config.display.windows {
-            let (vulkan, environment) =
-                graphics(&config, &mut vfs).inspect_err(|_| failed("preparing graphics"))?;
+            let (vulkan, environment) = if config.boot.mode == model::Init::Android {
+                (config.components.vulkan.resolve(true)?, Vec::new())
+            } else {
+                graphics(&config, &mut vfs).inspect_err(|_| failed("preparing graphics"))?
+            };
             (
                 command.desktop(socket.with_extension("gui"), vulkan, environment),
                 socket.with_extension("ctl"),
