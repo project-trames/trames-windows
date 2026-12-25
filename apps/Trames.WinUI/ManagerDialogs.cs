@@ -26,6 +26,7 @@ internal sealed record NetworkCreateRequest(string Name, bool Internal);
 internal sealed record PortPublishRequest(string Host, int GuestPort, string Protocol);
 
 internal sealed record ImportFileRequest(string HostPath, string GuestPath, bool Executable);
+internal sealed record SharedFolderRequest(string HostPath, string Alias, string GuestPath, bool ReadOnly);
 
 internal static partial class ManagerDialogs
 {
@@ -314,6 +315,93 @@ internal static partial class ManagerDialogs
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             return new ImportFileRequest(hostBox.Text.Trim(), guestBox.Text.Trim(), executableCheck.IsChecked == true);
         return null;
+    }
+
+    public static async Task<SharedFolderRequest?> PromptSharedFolderAsync(
+        FrameworkElement owner,
+        IntPtr hwnd,
+        string envName,
+        IReadOnlyCollection<string> existingAliases)
+    {
+        var picked = await PickFolderAsync(hwnd);
+        if (string.IsNullOrEmpty(picked)) return null;
+
+        var leaf = Path.GetFileName(picked.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var sanitized = new string((leaf ?? "").Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').ToArray());
+        if (string.IsNullOrEmpty(sanitized)) sanitized = "project";
+        var defaultAlias = sanitized;
+        for (var i = 2; existingAliases.Contains(defaultAlias, StringComparer.OrdinalIgnoreCase); i++)
+            defaultAlias = $"{sanitized}-{i}";
+
+        var dialog = MakeDialog(owner, $"{envName} · {S.T("Shared Folder")}");
+        var body = new StackPanel { Spacing = 12, MinWidth = 460 };
+        body.Children.Add(Ui.Label(S.T("The host path stays in this Windows PC's grants. TOML stores only the share alias and guest path."), 12.5, secondary: true, scope: owner));
+
+        var hostBox = new TextBox { Header = S.T("Host folder"), Text = picked, IsReadOnly = true };
+        var aliasBox = new TextBox { Header = S.T("Share alias"), Text = defaultAlias, PlaceholderText = "project" };
+        var guestBox = new TextBox { Header = S.T("Guest path"), Text = "/mnt/" + defaultAlias, PlaceholderText = "/mnt/project" };
+        var roCheck = new CheckBox { Content = S.T("Read only"), IsChecked = false };
+        var errorLabel = Ui.Label("", 12, scope: owner);
+        errorLabel.Foreground = new SolidColorBrush(Ui.ErrorRed);
+        errorLabel.Visibility = Visibility.Collapsed;
+
+        AutomationProperties.SetAutomationId(aliasBox, "share.alias");
+        AutomationProperties.SetAutomationId(guestBox, "share.guest");
+        AutomationProperties.SetAutomationId(roCheck, "share.readonly");
+
+        body.Children.Add(hostBox);
+        body.Children.Add(aliasBox);
+        body.Children.Add(guestBox);
+        body.Children.Add(roCheck);
+        body.Children.Add(errorLabel);
+
+        dialog.Content = body;
+        dialog.PrimaryButtonText = S.T("Continue");
+        dialog.CloseButtonText = S.T("Cancel");
+        dialog.DefaultButton = ContentDialogButton.Primary;
+
+        dialog.PrimaryButtonClick += (_, e) =>
+        {
+            var alias = aliasBox.Text.Trim();
+            var target = guestBox.Text.Trim();
+            if (!Directory.Exists(picked))
+            {
+                e.Cancel = true;
+                errorLabel.Text = S.T("Please choose an existing host folder.");
+                errorLabel.Visibility = Visibility.Visible;
+                return;
+            }
+            if (string.IsNullOrEmpty(alias) || !alias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            {
+                e.Cancel = true;
+                errorLabel.Text = S.T("Share alias must use letters, numbers, '-' or '_'.");
+                errorLabel.Visibility = Visibility.Visible;
+                return;
+            }
+            if (!target.StartsWith('/') || target == "/")
+            {
+                e.Cancel = true;
+                errorLabel.Text = S.T("Guest path must be an absolute path starting with '/' (not '/').");
+                errorLabel.Visibility = Visibility.Visible;
+            }
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            return new SharedFolderRequest(picked, aliasBox.Text.Trim(), guestBox.Text.Trim(), roCheck.IsChecked == true);
+        return null;
+    }
+
+    public static async Task ShowNoticesAsync(FrameworkElement owner, string title, string text)
+    {
+        var dialog = MakeDialog(owner, title);
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        var body = new StackPanel { Spacing = 12, Width = 640 };
+        body.Children.Add(Ui.Label(S.T("Trames is licensed under GPL-3.0-or-later."), 12.5, secondary: true, scope: owner));
+        var (viewer, _, _) = Ui.MonospaceScrollViewer(text, owner, height: 380, wrap: true);
+        body.Children.Add(viewer);
+        dialog.Content = body;
+        dialog.CloseButtonText = S.T("Close");
+        await dialog.ShowAsync();
     }
 
     public static async Task ShowDiagnosticsAsync(FrameworkElement owner, string report)

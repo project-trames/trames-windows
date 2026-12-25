@@ -19,7 +19,7 @@ internal sealed class BackendClient
             ? Path.GetFullPath(args[index + 1])
             : Path.Combine(AppContext.BaseDirectory, "trames.exe");
         if (AppChannel.Read(Path.GetDirectoryName(executable)!) != AppChannel.Name)
-            throw new IOException("启动器和后端必须属于同一版本通道。");
+            throw new IOException(S.T("Launcher and backend must belong to the same release channel."));
     }
 
     public static string StripExtendedPrefix(string? path)
@@ -53,7 +53,7 @@ internal sealed class BackendClient
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
 
         using var process = new Process { StartInfo = start };
-        if (!process.Start()) throw new IOException("无法启动 Trames 后端。");
+        if (!process.Start()) throw new IOException(S.T("Unable to start the Trames backend."));
 
         using var registration = cancellation.Register(() =>
         {
@@ -95,7 +95,7 @@ internal sealed class BackendClient
         if (process.ExitCode != 0)
         {
             throw new IOException(string.IsNullOrWhiteSpace(stderr)
-                ? $"Trames 后端退出，状态 {process.ExitCode}。"
+                ? S.BackendExited(process.ExitCode)
                 : stderr);
         }
 
@@ -250,6 +250,7 @@ internal sealed class BackendClient
         return new ManagerSnapshot
         {
             Version = root.TryGetProperty("version", out var v) && v.TryGetInt32(out var ver) ? ver : 1,
+            AppVersion = root.TryGetProperty("app_version", out var av) && av.ValueKind == JsonValueKind.String ? av.GetString() ?? "" : "",
             Channel = channel,
             Product = product,
             RegistryRaw = registry,

@@ -138,6 +138,8 @@ internal static class S
         ["Backup saved"] = "备份已保存",
         ["Boot mode"] = "启动方式",
         ["Vulkan GPU"] = "Vulkan GPU",
+        ["Video acceleration"] = "视频硬件加速",
+        ["VA-API hardware video decoding through Direct3D 11"] = "通过 Direct3D 11 提供 VA-API 硬件视频解码",
         ["Application windows"] = "应用窗口",
         ["Memory is allocated on demand. Saved settings apply at the next environment start."] = "内存按需分配。已保存的设置在环境下次启动时生效。",
         ["Configuration source"] = "配置来源",
@@ -222,7 +224,25 @@ internal static class S
         ["Import File…"] = "导入文件…",
         ["Host folder sharing"] = "宿主机目录共享",
         ["Mounted directories"] = "挂载目录",
-        ["Windows HostFS directory sharing is not yet connected in this build. Use Import File for stopped environments."] = "此版本尚未接入 Windows 宿主目录共享授权。环境停止时可使用上方“导入文件”功能。",
+        ["No shared folders"] = "暂无共享目录",
+        ["Add a Windows folder and choose its guest path."] = "选择一个 Windows 目录并设置环境内挂载路径。",
+        ["Add Shared Folder…"] = "添加共享目录…",
+        ["Remove Mount"] = "移除挂载",
+        ["Authorized Windows folders"] = "已授权的 Windows 目录",
+        ["Revoke"] = "撤销授权",
+        ["Remove and save its mounts before revoking this directory."] = "撤销目录授权前，请先移除相关挂载并保存。",
+        ["Revoke this shared folder?"] = "撤销此共享目录授权？",
+        ["This removes the directory grant on this Windows PC. Existing environment files are preserved."] = "将移除此 Windows 电脑上的目录授权，保留环境内的现有文件。",
+        ["Shared Folder"] = "共享目录",
+        ["The host path stays in this Windows PC's grants. TOML stores only the share alias and guest path."] = "宿主路径仅保存在此 Windows 电脑的授权中，TOML 只记录共享别名和环境内路径。",
+        ["Host folder"] = "宿主机目录",
+        ["Share alias"] = "共享别名",
+        ["Guest path"] = "环境内路径",
+        ["Read only"] = "只读",
+        ["Authorizing shared folder…"] = "正在授权共享目录…",
+        ["Please choose an existing host folder."] = "请选择一个已有的宿主机目录。",
+        ["Share alias must use letters, numbers, '-' or '_'."] = "共享别名仅限字母、数字、“-”或“_”。",
+        ["Guest path must be an absolute path starting with '/' (not '/')."] = "环境内路径必须是以“/”开头的非根绝对路径。",
         ["Portable configuration stores share aliases. Host paths and grants stay on this Windows PC."] = "便携配置只保存目录别名；宿主路径和授权保留在这台 Windows 电脑。",
         [" · Read only"] = " · 只读",
 
@@ -310,6 +330,17 @@ internal static class S
         ["Collect WHPX availability, channel identity, and build version"] = "检查 WHPX 可用性、通道标识与构建版本",
         ["Diagnostics"] = "诊断",
         ["Run Diagnostics"] = "运行诊断",
+        ["About and notices"] = "关于与许可声明",
+        ["License & Notices"] = "许可与声明",
+        ["Third-Party Notices"] = "第三方许可声明",
+        ["Trames is licensed under GPL-3.0-or-later."] = "Trames 采用 GPL-3.0-or-later 许可协议。",
+        ["Alpine Linux"] = "Alpine Linux",
+        ["Debian Linux"] = "Debian Linux",
+        ["Please choose a valid host file."] = "请选择一个有效的宿主机文件。",
+        ["Unable to start the application window."] = "无法启动应用窗口。",
+        ["Launcher and backend must belong to the same release channel."] = "启动器和后端必须属于同一版本通道。",
+        ["Unable to start the Trames backend."] = "无法启动 Trames 后端。",
+        ["Guest GPU presentation encountered an error and closed the window."] = "Guest GPU 呈现发生错误，已关闭图形窗口。",
 
         // Wizard & Dialogs
         ["1 · Choose source"] = "1 · 选择来源",
@@ -378,6 +409,9 @@ internal static class S
 
     internal static string T(string key) =>
         Chinese && Zh.TryGetValue(key, out var translated) ? translated : key;
+
+    internal static string BackendExited(int exitCode) =>
+        Chinese ? $"Trames 后端退出，状态 {exitCode}。" : $"Trames backend exited with code {exitCode}.";
 
     internal static string EnvCountStatus(int total, int running)
     {

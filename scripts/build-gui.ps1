@@ -26,6 +26,8 @@ New-Item -ItemType Directory -Force $destination | Out-Null
 Copy-Item 'apps\Trames.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\*' $destination -Recurse -Force
 Copy-Item (Join-Path $TargetDirectory "$profile\trames.exe") (Join-Path $destination 'trames.exe') -Force
 Copy-Item (Join-Path $TargetDirectory "$profile\trames_win_gpu.dll") $destination -Force
+if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' (Join-Path $destination 'LICENSE.txt') -Force }
+if (Test-Path 'runtime\THIRD_PARTY_NOTICES.txt') { Copy-Item 'runtime\THIRD_PARTY_NOTICES.txt' (Join-Path $destination 'THIRD_PARTY_NOTICES.txt') -Force }
 $kernelDir = Join-Path $destination 'kernel'
 if (Test-Path -LiteralPath $kernelDir) {
     Get-ChildItem -LiteralPath $kernelDir -File | Where-Object {

@@ -139,6 +139,14 @@ internal sealed class GuestWindow : Window
             }
             catch (Exception error) when (frame.Scene.All(s => s.Gpu is null))
             { TramesApplication.Log(error); if (gpu is not null) await gpu.CloseAsync(); gpu = null; software = true; }
+            catch (Exception error)
+            {
+                TramesApplication.Log(error);
+                if (gpu is not null) { try { await gpu.CloseAsync(); } catch { } gpu = null; }
+                Ack(frame.Sequence, false);
+                send(new { kind = "redraw", window = id });
+                return;
+            }
         }
         if (closed || Minimized) { Ack(frame.Sequence, false); return; }
         if (software)

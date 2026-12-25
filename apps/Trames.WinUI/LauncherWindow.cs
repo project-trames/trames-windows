@@ -162,7 +162,7 @@ internal sealed class LauncherWindow : Window
         }
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState != WindowActivationState.Deactivated && initialLoaded && !refreshing)
+            if (e.WindowActivationState != WindowActivationState.Deactivated && initialLoaded && !refreshing && !HasTextInputFocus())
                 _ = RefreshAsync();
         };
         AppWindow.Closing += OnWindowClosing;
@@ -183,6 +183,22 @@ internal sealed class LauncherWindow : Window
                 await SaveConfigurationAsync();
         };
         windowRoot.KeyboardAccelerators.Add(saveAccel);
+
+        var newAccel = new KeyboardAccelerator { Key = VirtualKey.N, Modifiers = VirtualKeyModifiers.Control };
+        newAccel.Invoked += async (_, e) => { e.Handled = true; await CreateEnvironmentAsync(); };
+        windowRoot.KeyboardAccelerators.Add(newAccel);
+
+        var refreshAccel = new KeyboardAccelerator { Key = VirtualKey.F5 };
+        refreshAccel.Invoked += async (_, e) => { e.Handled = true; await RefreshAsync(); };
+        windowRoot.KeyboardAccelerators.Add(refreshAccel);
+
+        var refreshCtrlAccel = new KeyboardAccelerator { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control };
+        refreshCtrlAccel.Invoked += async (_, e) => { e.Handled = true; await RefreshAsync(); };
+        windowRoot.KeyboardAccelerators.Add(refreshCtrlAccel);
+
+        var settingsAccel = new KeyboardAccelerator { Key = (VirtualKey)188, Modifiers = VirtualKeyModifiers.Control };
+        settingsAccel.Invoked += (_, e) => { e.Handled = true; page = "settings"; Render(); };
+        windowRoot.KeyboardAccelerators.Add(settingsAccel);
 
         Render();
     }
@@ -628,10 +644,19 @@ internal sealed class LauncherWindow : Window
     // Backend orchestration
     // -------------------------------------------------------------------------
 
+    private bool HasTextInputFocus()
+    {
+        if (windowRoot.XamlRoot is null) return false;
+        var focused = FocusManager.GetFocusedElement(windowRoot.XamlRoot);
+        return focused is TextBox or NumberBox;
+    }
+
     private void UpdatePresenters(IEnumerable<EnvironmentRow> environments)
     {
         if (isClosed) return;
-        foreach (var row in environments.Where(r => r.Running && !string.IsNullOrEmpty(r.Control)))
+        foreach (var row in environments.Where(r =>
+            r.Running && !string.IsNullOrEmpty(r.Control) &&
+            ManagerModelHelpers.UnwrapNode(ManagerModelHelpers.GetConfigNode(r.Config, "display.windows")) is not false))
         {
             if (!presenters.TryGetValue(row.Uuid, out var existing) || existing.HasExited)
             {
@@ -639,7 +664,9 @@ internal sealed class LauncherWindow : Window
                 presenters[row.Uuid] = Program.StartPresenter(row.Control!);
             }
         }
-        foreach (var stopped in presenters.Keys.Where(id => !environments.Any(r => r.Uuid == id && r.Running)).ToArray())
+        foreach (var stopped in presenters.Keys.Where(id => !environments.Any(r =>
+            r.Uuid == id && r.Running &&
+            ManagerModelHelpers.UnwrapNode(ManagerModelHelpers.GetConfigNode(r.Config, "display.windows")) is not false)).ToArray())
         {
             presenters[stopped].Dispose();
             presenters.Remove(stopped);
@@ -678,7 +705,13 @@ internal sealed class LauncherWindow : Window
             }
 
             WatchRegistry();
-            Render();
+            if (!HasTextInputFocus())
+            {
+                var scrollOffset = contentScroll.VerticalOffset;
+                Render();
+                if (scrollOffset > 0)
+                    DispatcherQueue.TryEnqueue(() => contentScroll.ChangeView(null, scrollOffset, null, disableAnimation: true));
+            }
             await Capture.SaveAsync(windowRoot, "launcher");
         }
         catch (OperationCanceledException) { }
@@ -772,7 +805,12 @@ internal sealed class LauncherWindow : Window
             errorMessage = ex.Message;
             TramesApplication.Log(ex);
             await RefreshAsync();
-            if (windowRoot.XamlRoot is null) ShowAndActivate();
+            if (windowRoot.XamlRoot is null)
+            {
+                ShowAndActivate();
+                for (var attempt = 0; attempt < 20 && windowRoot.XamlRoot is null; attempt++)
+                    await Task.Delay(50);
+            }
             if (windowRoot.XamlRoot is not null)
                 await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
             return false;
@@ -1525,28 +1563,51 @@ internal sealed class LauncherWindow : Window
             ], windowRoot),
             windowRoot));
 
-        // Mounted directories / HostFS status
+        // Mounted directories / HostFS sharing
+        var addShareBtn = Ui.IconTextButton("\uE8F4", S.T("Add Shared Folder…"));
+        addShareBtn.IsEnabled = !HasActiveWork(row.Key);
+        addShareBtn.Click += async (_, _) => await AddSharedFolderAsync(row);
+
+        var effectiveMounts = EffectiveMounts(row);
         var mountRows = new List<UIElement>();
-        if (ManagerModelHelpers.GetConfigNode(row.Config, "mounts") is JsonArray mounts && mounts.Count > 0)
+        for (var i = 0; i < effectiveMounts.Count; i++)
         {
-            foreach (var item in mounts)
+            if (effectiveMounts[i] is not JsonObject m) continue;
+            var index = i;
+            var alias = m["share"]?.GetValue<string>() ?? m["host"]?.GetValue<string>() ?? "";
+            var target = m["target"]?.GetValue<string>() ?? "";
+            var ro = m["readonly"]?.GetValue<bool>() == true;
+            var hostPath = ManagerModelHelpers.GetConfigNode(row.Grants, $"shares.{alias}.host")?.GetValue<string>();
+            var detail = $"{(string.IsNullOrEmpty(hostPath) ? alias : hostPath)} → {target}{(ro ? S.T(" · Read only") : "")}";
+            var removeMountBtn = new Button { Content = S.T("Remove Mount"), CornerRadius = new CornerRadius(6) };
+            removeMountBtn.Click += (_, _) =>
             {
-                if (item is not JsonObject m) continue;
-                var alias = m["share"]?.GetValue<string>() ?? m["host"]?.GetValue<string>() ?? "";
-                var target = m["target"]?.GetValue<string>() ?? "";
-                var ro = m["readonly"]?.GetValue<bool>() == true;
-                var detail = $"{alias} → {target}{(ro ? S.T(" · Read only") : "")}";
-                mountRows.Add(Ui.SettingRow(alias, detail, Ui.Badge(ro ? "RO" : "RW", false, windowRoot), windowRoot, "\uE838"));
-            }
+                var updated = EffectiveMounts(row);
+                if (index < updated.Count)
+                {
+                    updated.RemoveAt(index);
+                    RecordChange(row, "mounts", updated);
+                    Render();
+                }
+            };
+            mountRows.Add(Ui.SettingRow(alias, detail, removeMountBtn, windowRoot, "\uE838"));
+        }
+        if (mountRows.Count == 0)
+        {
+            mountRows.Add(Ui.SettingRow(
+                S.T("No shared folders"),
+                S.T("Add a Windows folder and choose its guest path."),
+                addShareBtn,
+                windowRoot,
+                "\uE838"));
         }
         else
         {
-            mountRows.Add(Ui.SettingRow(
-                S.T("Host folder sharing"),
-                S.T("Windows HostFS directory sharing is not yet connected in this build. Use Import File for stopped environments."),
-                Ui.Badge(S.T("Pending Windows host bridge"), false, windowRoot),
-                windowRoot,
-                "\uE838"));
+            contentCanvas.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { addShareBtn },
+            });
         }
 
         contentCanvas.Children.Add(Ui.Section(
@@ -1554,6 +1615,78 @@ internal sealed class LauncherWindow : Window
             Ui.CardGroup(mountRows, windowRoot),
             windowRoot,
             S.T("Portable configuration stores share aliases. Host paths and grants stay on this Windows PC.")));
+
+        if (ManagerModelHelpers.GetConfigNode(row.Grants, "shares") is JsonObject sharesObj && sharesObj.Count > 0)
+        {
+            var savedMounts = ManagerModelHelpers.GetConfigNode(row.Config, "mounts") as JsonArray;
+            var authRows = new List<UIElement>();
+            foreach (var kv in sharesObj.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var alias = kv.Key;
+                var host = (kv.Value as JsonObject)?["host"]?.GetValue<string>() ?? "";
+                var inUse = savedMounts?.OfType<JsonObject>().Any(m => string.Equals(m["share"]?.GetValue<string>(), alias, StringComparison.Ordinal)) == true;
+                var revokeBtn = new Button { Content = S.T("Revoke"), CornerRadius = new CornerRadius(6), IsEnabled = !inUse && !HasActiveWork(row.Key) };
+                revokeBtn.Click += async (_, _) =>
+                {
+                    if (await ManagerDialogs.ConfirmAsync(windowRoot, S.T("Revoke this shared folder?"), S.T("This removes the directory grant on this Windows PC. Existing environment files are preserved."), S.T("Revoke")))
+                        await RunJobAsync(row.Key, row.Name, S.T("Saving host grant…"), ["env", "grant", row.RawPath, "unshare", alias], switchToActivity: false);
+                };
+                authRows.Add(Ui.SettingRow(
+                    alias,
+                    inUse ? S.T("Remove and save its mounts before revoking this directory.") : host,
+                    revokeBtn,
+                    windowRoot,
+                    "\uE72E",
+                    selectableHelp: !inUse));
+            }
+            contentCanvas.Children.Add(Ui.Section(S.T("Authorized Windows folders"), Ui.CardGroup(authRows, windowRoot), windowRoot));
+        }
+    }
+
+    private JsonArray EffectiveMounts(EnvironmentRow row)
+    {
+        if (drafts.TryGetValue(row.Key, out var d) && d.Changes.TryGetValue("mounts", out var val) && val is JsonArray arr)
+            return JsonNode.Parse(arr.ToJsonString()) as JsonArray ?? [];
+        if (ManagerModelHelpers.GetConfigNode(row.Config, "mounts") is JsonArray saved)
+            return JsonNode.Parse(saved.ToJsonString()) as JsonArray ?? [];
+        return [];
+    }
+
+    private async Task AddSharedFolderAsync(EnvironmentRow row)
+    {
+        var existingAliases = new List<string>();
+        if (ManagerModelHelpers.GetConfigNode(row.Grants, "shares") is JsonObject sharesObj)
+            existingAliases.AddRange(sharesObj.Select(kv => kv.Key));
+
+        var req = await ManagerDialogs.PromptSharedFolderAsync(windowRoot, hwnd, row.Name, existingAliases);
+        if (req is null) return;
+
+        var ok = await RunJobAsync(
+            row.Key,
+            row.Name,
+            S.T("Authorizing shared folder…"),
+            ["env", "grant", row.RawPath, "share", req.Alias, req.HostPath, req.ReadOnly ? "ro" : "rw"],
+            switchToActivity: false);
+        if (!ok) return;
+
+        var latest = SelectedRow() ?? row;
+        var mounts = EffectiveMounts(latest);
+        for (var i = mounts.Count - 1; i >= 0; i--)
+        {
+            if (mounts[i] is JsonObject m && string.Equals(m["target"]?.GetValue<string>(), req.GuestPath, StringComparison.Ordinal))
+                mounts.RemoveAt(i);
+        }
+        mounts.Add(new JsonObject
+        {
+            ["share"] = req.Alias,
+            ["target"] = req.GuestPath,
+            ["readonly"] = req.ReadOnly,
+        });
+        if (drafts.TryGetValue(latest.Key, out var draft))
+            draft.Revision = latest.Revision;
+        RecordChange(latest, "mounts", mounts);
+        selectedTab = 2;
+        Render();
     }
 
     // --- Tab 3: Host Interop ---
@@ -1578,6 +1711,8 @@ internal sealed class LauncherWindow : Window
             {
                 var granted = ManagerModelHelpers.UnwrapNode(ManagerModelHelpers.GetConfigNode(row.Grants, cap.Key)) is true;
                 var combo = new ComboBox { Width = 156 };
+                AutomationProperties.SetName(combo, S.T(cap.Title));
+                AutomationProperties.SetAutomationId(combo, "Interop." + cap.Key);
                 combo.Items.Add(S.T("Not allowed"));
                 combo.Items.Add(S.T("Allowed"));
                 combo.SelectedIndex = granted ? 1 : 0;
@@ -1591,7 +1726,8 @@ internal sealed class LauncherWindow : Window
                         ["_manager", "permission", row.RawPath, capturedCap, allow ? "on" : "off", row.Revision],
                         switchToActivity: false);
                 };
-                capRows.Add(Ui.SettingRow(S.T(cap.Title), S.T(cap.Help) + (requested ? "" : " · " + S.T("Enable this capability in Configuration before use.")), combo, windowRoot, "\uE72E"));
+                var needsConfigHint = cap.Key == "ports" && !requested;
+                capRows.Add(Ui.SettingRow(S.T(cap.Title), S.T(cap.Help) + (needsConfigHint ? " · " + S.T("Enable this capability in Configuration before use.") : ""), combo, windowRoot, "\uE72E"));
             }
             else
             {
@@ -1729,7 +1865,8 @@ internal sealed class LauncherWindow : Window
         var netRows = new List<UIElement>();
         foreach (var net in snapshot.Networks)
         {
-            var help = $"{(net.Nat ? S.T("External access through NAT") : S.T("Internal network only"))} · {net.Members.Count}";
+            var membersText = net.Members.Count > 0 ? $"{net.Members.Count} ({string.Join(", ", net.Members)})" : "0";
+            var help = $"{(net.Nat ? S.T("External access through NAT") : S.T("Internal network only"))} · {membersText}";
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             controls.Children.Add(Ui.Badge(net.Nat ? "NAT" : S.T("Internal"), false, windowRoot));
             var remove = Ui.IconTextButton("\uE74D", S.T("Remove"));
@@ -1969,11 +2106,18 @@ internal sealed class LauncherWindow : Window
         var diagBtn = Ui.IconTextButton("\uE9D9", S.T("Run Diagnostics"));
         diagBtn.Click += async (_, _) => await ShowDiagnosticsAsync();
 
+        var noticesBtn = Ui.IconTextButton("\uE946", S.T("License & Notices"));
+        noticesBtn.Click += async (_, _) => await ShowNoticesAsync();
+        var versionDetail = string.IsNullOrEmpty(snapshot.AppVersion)
+            ? $"{AppChannel.Title} · GPL-3.0-or-later"
+            : $"{AppChannel.Title} {snapshot.AppVersion} · GPL-3.0-or-later";
+
         contentCanvas.Children.Add(Ui.Section(
             S.T("Configuration and diagnostics"),
             Ui.CardGroup([
                 Ui.SettingRow(S.T("Global defaults"), snapshot.GlobalPath, editGlobalBtn, windowRoot, "\uE943", selectableHelp: true),
                 Ui.SettingRow(S.T("Version and environment information"), S.T("Collect WHPX availability, channel identity, and build version"), diagBtn, windowRoot, "\uE9D9"),
+                Ui.SettingRow(S.T("About and notices"), versionDetail, noticesBtn, windowRoot, "\uE946"),
             ], windowRoot),
             windowRoot));
     }
@@ -2114,10 +2258,12 @@ internal sealed class LauncherWindow : Window
         catch (Exception ex)
         {
             TramesApplication.Log(ex);
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue.TryEnqueue(async () =>
             {
                 errorMessage = ex.Message;
                 Render();
+                if (!managerHidden && windowRoot.XamlRoot is not null)
+                    await ManagerDialogs.ShowMessageAsync(windowRoot, S.T("Operation failed"), ex.Message);
             });
         }
         finally
@@ -2331,6 +2477,21 @@ internal sealed class LauncherWindow : Window
         }
     }
 
+    private async Task ShowNoticesAsync()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var noticesPath = Path.Combine(baseDir, "THIRD_PARTY_NOTICES.txt");
+        var licensePath = Path.Combine(baseDir, "LICENSE.txt");
+        string content;
+        if (File.Exists(noticesPath))
+            content = await File.ReadAllTextAsync(noticesPath);
+        else if (File.Exists(licensePath))
+            content = await File.ReadAllTextAsync(licensePath);
+        else
+            content = $"{AppChannel.Title} {snapshot.AppVersion}\n{S.T("Trames is licensed under GPL-3.0-or-later.")}\n\nhttps://github.com/project-trames/trames-windows";
+        await ManagerDialogs.ShowNoticesAsync(windowRoot, S.T("Third-Party Notices"), content);
+    }
+
     // -------------------------------------------------------------------------
     // System Tray, Wakeup & Close Lifecycle
     // -------------------------------------------------------------------------
@@ -2382,7 +2543,8 @@ internal sealed class LauncherWindow : Window
             OnStartEnvironment = env => DispatcherQueue.TryEnqueue(async () => await StartEnvironmentAsync(env)),
             OnStopEnvironment = env => DispatcherQueue.TryEnqueue(async () =>
             {
-                await RunJobAsync(env.Key, env.Name, S.T("Stopping and saving…"), ["env", "stop", env.RawPath], switchToActivity: false);
+                ShowAndActivate();
+                await StopEnvironmentAsync(env);
             }),
             OnOpenTerminal = env => DispatcherQueue.TryEnqueue(() => OpenPreferredTerminal(env)),
             OnRunApplication = env => DispatcherQueue.TryEnqueue(async () =>

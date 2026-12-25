@@ -15,18 +15,19 @@ use trames_distro::{
 };
 pub(super) fn fields() -> Value {
     json!([
-        {"path":"resources.cpus","title":"CPU 核心","kind":"cpu"},
-        {"path":"resources.memory","title":"内存","kind":"text"},
-        {"path":"resources.memory_limit","title":"额外内存上限","kind":"optional"},
-        {"path":"session.user","title":"登录用户","kind":"text"},
-        {"path":"session.cwd","title":"工作目录","kind":"text"},
+        {"path":"resources.cpus","title":"CPU cores","kind":"cpu"},
+        {"path":"resources.memory","title":"Memory","kind":"text"},
+        {"path":"resources.memory_limit","title":"Optional hard limit","kind":"optional"},
+        {"path":"session.user","title":"Login user","kind":"text"},
+        {"path":"session.cwd","title":"Working directory","kind":"text"},
         {"path":"components.vulkan","title":"Vulkan GPU","kind":"switch"},
-        {"path":"display.windows","title":"应用窗口","kind":"bool"},
-        {"path":"network.mode","title":"网络（host / bridge / none）","kind":"text"},
-        {"path":"network.bridge","title":"Trames 网络","kind":"optional"},
-        {"path":"network.publish","title":"端口发布","kind":"publish"},
-        {"path":"interop.ports.enabled","title":"请求端口发布","kind":"bool"},
-        {"path":"boot.mode","title":"启动模式（shell / systemd）","kind":"text"}
+        {"path":"components.vaapi","title":"Video acceleration","kind":"switch"},
+        {"path":"display.windows","title":"Application windows","kind":"bool"},
+        {"path":"network.mode","title":"Network mode","kind":"text"},
+        {"path":"network.bridge","title":"Trames network","kind":"optional"},
+        {"path":"network.publish","title":"Published ports","kind":"publish"},
+        {"path":"interop.ports.enabled","title":"Request port publication","kind":"bool"},
+        {"path":"boot.mode","title":"Boot mode","kind":"text"}
     ])
 }
 pub(super) fn revision(directory: &Path) -> Result<String> {
@@ -62,7 +63,7 @@ fn prepare(directory: &Path, patch: Patch) -> Result<(Manifest, Value)> {
         return Err("unsupported manager protocol version".into());
     }
     if revision(directory)? != patch.revision {
-        return Err("配置已被其他操作修改；请刷新后重试，当前草稿已保留。".into());
+        return Err("Configuration changed outside the manager. Reload before saving; your draft was preserved.".into());
     }
     let before = registry::load(directory)?;
     let mut after = before.clone();

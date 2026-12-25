@@ -47,18 +47,24 @@ fn snapshot(r: &Registry) -> Result<serde_json::Value> {
                 let (deployment, deployment_error) = match Profile::load(&path, &config) {
                     Ok(p) => (p, None), Err(e) => (Profile::defaults(&config), Some(e.to_string())),
                 };
-                rows.push(serde_json::json!({"path":path,"config":config,"running":running,"current_kernel":current_kernel,"deployment":deployment,"deployment_error":deployment_error,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"grants":grants,"grants_error":grants_error,"error":null}));
+                let profile = path.join("env.toml");
+                let explicit = profile.is_file();
+                rows.push(serde_json::json!({"path":path,"profile":profile,"source":if explicit {"host"} else {"guest"},"source_note":if explicit {"Explicit host profile"} else {"Guest profile, cached at last start; omitted values use defaults"},"config":config,"running":running,"current_kernel":current_kernel,"deployment":deployment,"deployment_error":deployment_error,"control":r.socket(&identity.uuid)?.with_extension("gui"),"revision":super::manager::revision(&path)?,"grants":grants,"grants_error":grants_error,"error":null}));
             },
             Err(error) => rows.push(serde_json::json!({"path":path,"config":{"environment":{"name":identity.name,"uuid":identity.uuid},"image":{"distribution":identity.distribution}},"running":false,"error":error.to_string()})),
         }
     }
+    let (global, global_error) = match r.config() {
+        Ok(c) => (c, None),
+        Err(e) => (registry::CliConfig::default(), Some(e.to_string())),
+    };
     let (networks, networks_error) = match trames_distro::networks::Networks::at(&r.root).listing()
     {
         Ok(n) => (n, None),
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
     Ok(
-        serde_json::json!({"version":1,"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"environments":rows,"global":r.config()?,"product":"Trames","networks":networks,"networks_error":networks_error,"capabilities":[{"key":"clipboard","title":"Clipboard","help":"Clipboard permission for guest integrations. Windows Terminal copy and paste is separate.","device":"clipboard"},{"key":"ports","title":"Port management","help":"Authorize host port publication; changes apply on restart","device":"port-forward"}],"fields":super::manager::fields()}),
+        serde_json::json!({"version":1,"app_version":env!("CARGO_PKG_VERSION"),"channel":super::channel::Channel::installed()?.name(),"registry":r.root,"global_path":r.root.join("config.toml"),"environments":rows,"global":global,"global_error":global_error,"product":"Trames","networks":networks,"networks_error":networks_error,"capabilities":[{"key":"clipboard","title":"Clipboard","help":"Clipboard permission for guest integrations. Windows Terminal copy and paste is separate.","device":"clipboard"},{"key":"ports","title":"Port management","help":"Authorize host port publication; changes apply on restart","device":"port-forward"}],"fields":super::manager::fields()}),
     )
 }
 fn catalog(distribution: &str) -> Result<(&'static str, &'static str)> {

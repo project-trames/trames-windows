@@ -12,7 +12,7 @@ internal static class Program
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--presenter");
         start.ArgumentList.Add(path);
-        return Process.Start(start) ?? throw new IOException("无法启动应用窗口。");
+        return Process.Start(start) ?? throw new IOException(S.T("Unable to start the application window."));
     }
 
     [STAThread]

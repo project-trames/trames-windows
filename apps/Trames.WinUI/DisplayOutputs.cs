@@ -99,7 +99,80 @@ internal static class DisplayOutputs
 
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
         GC.KeepAlive(callback);
-        return list;
+        return NormalizeLogicalPositions(list);
+    }
+
+    // Win32 rcMonitor coordinates are in physical virtual-desktop pixels.
+    // On mixed-DPI multi-monitor setups, dividing each monitor's physical origin
+    // by its own scale leaves gaps or overlaps in Wayland logical space.
+    // Keep the primary monitor at (0, 0) and derive secondary logical origins
+    // from touching physical edges when scales differ.
+    private static List<MonitorSnapshot> NormalizeLogicalPositions(List<MonitorSnapshot> raw)
+    {
+        if (raw.Count <= 1 || raw.All(m => m.Scale120 == raw[0].Scale120))
+            return raw;
+
+        var primaryIdx = raw.FindIndex(m => m.Left == 0 && m.Top == 0);
+        if (primaryIdx < 0) primaryIdx = 0;
+
+        var placed = new bool[raw.Count];
+        var pos = new (int X, int Y)[raw.Count];
+        placed[primaryIdx] = true;
+        pos[primaryIdx] = (0, 0);
+
+        bool progress;
+        do
+        {
+            progress = false;
+            for (var i = 0; i < raw.Count; i++)
+            {
+                if (placed[i]) continue;
+                var m = raw[i];
+                for (var j = 0; j < raw.Count; j++)
+                {
+                    if (!placed[j]) continue;
+                    var anchor = raw[j];
+                    var anchorScale = anchor.Scale120 / 120.0;
+                    var aW = (int)anchor.LogicalSize[0];
+                    var aH = (int)anchor.LogicalSize[1];
+                    var mW = (int)m.LogicalSize[0];
+                    var mH = (int)m.LogicalSize[1];
+                    if (m.Left == anchor.Right)
+                    {
+                        pos[i] = (pos[j].X + aW, pos[j].Y + (int)Math.Round((m.Top - anchor.Top) / anchorScale));
+                        placed[i] = true; progress = true; break;
+                    }
+                    if (m.Right == anchor.Left)
+                    {
+                        pos[i] = (pos[j].X - mW, pos[j].Y + (int)Math.Round((m.Top - anchor.Top) / anchorScale));
+                        placed[i] = true; progress = true; break;
+                    }
+                    if (m.Top == anchor.Bottom)
+                    {
+                        pos[i] = (pos[j].X + (int)Math.Round((m.Left - anchor.Left) / anchorScale), pos[j].Y + aH);
+                        placed[i] = true; progress = true; break;
+                    }
+                    if (m.Bottom == anchor.Top)
+                    {
+                        pos[i] = (pos[j].X + (int)Math.Round((m.Left - anchor.Left) / anchorScale), pos[j].Y - mH);
+                        placed[i] = true; progress = true; break;
+                    }
+                }
+            }
+        } while (progress);
+
+        var primaryScale = raw[primaryIdx].Scale120 / 120.0;
+        var result = new List<MonitorSnapshot>(raw.Count);
+        for (var i = 0; i < raw.Count; i++)
+        {
+            var m = raw[i];
+            var (x, y) = placed[i]
+                ? pos[i]
+                : ((int)Math.Round((m.Left - raw[primaryIdx].Left) / primaryScale),
+                   (int)Math.Round((m.Top - raw[primaryIdx].Top) / primaryScale));
+            result.Add(m with { Position = [x, y] });
+        }
+        return result;
     }
 
     public static object BuildDesktopOutputsPacket()

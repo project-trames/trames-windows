@@ -84,6 +84,7 @@ internal sealed class EnvironmentRow
 internal sealed class ManagerSnapshot
 {
     public int Version { get; init; } = 1;
+    public string AppVersion { get; init; } = "";
     public string Channel { get; init; } = AppChannel.Name;
     public string Product { get; init; } = AppChannel.Title;
     public string RegistryRaw { get; init; } = AppChannel.DataRoot;
@@ -160,6 +161,7 @@ internal static class ManagerModelHelpers
             ["session.cwd"] = ("Working directory", "Startup and sessions", "text", [], "Leave empty to use the login user's home directory"),
             ["display.windows"] = ("Application windows", "Native components", "bool", [], "Open native windows only when a guest application needs them"),
             ["components.vulkan"] = ("Vulkan GPU", "Native components", "switch", ["auto", "true", "false"], "Native GPU graphics and compute; guest loaders are separate"),
+            ["components.vaapi"] = ("Video acceleration", "Native components", "switch", ["auto", "true", "false"], "VA-API hardware video decoding through Direct3D 11"),
             ["network.mode"] = ("Network mode", "Network connection", "choice", ["host", "bridge", "none"], "Host uses Windows networking; bridge joins a Trames network; none disables networking"),
             ["interop.ports.enabled"] = ("Request port publication", "Network connection", "bool", [], "Host listening also needs an independent ports grant"),
             ["network.bridge"] = ("Trames network", "Network connection", "network", [], "Required only in bridge mode"),
