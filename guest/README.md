@@ -69,3 +69,43 @@ Package both output directories, including `Notices` and the build records.
 Rebuild the paired ICDs from the same frontend as the Runtime pin. Firefox ESR
 can require robust EGL contexts. Zink needs native robust buffer access and
 image robustness for this path.
+
+## VA-API video decode
+
+The Windows host uses the Windows SDK and D3D11 video decode. Install a Linux
+amd64 VA driver in each supported guest SDK before building the desktop product.
+Run the following from the Windows repository on a Linux build host with libva
+headers and both target compilers. Use target sysroot wrappers for other toolchains.
+
+```sh
+for abi in glibc musl; do
+    compiler=gcc
+    if [ "$abi" = musl ]; then compiler=musl-gcc; fi
+    TRAMES_VIDEO_ARCH=amd64 TRAMES_VIDEO_CC="$compiler" \
+    TRAMES_VIDEO_OUTPUT="$PWD/guest/amd64/$abi" \
+        bash runtime/scripts/build-video-guest.sh
+done
+```
+
+Keep the paired `trames_drv_video.so` in each ABI directory. Rebuild the Guest
+RAM templates and set `TRAMES_SESSION_IMAGES` to their directory when running
+`scripts/build-gui.ps1 -Release -Install`. Both kernels use `components.vaapi`.
+Auto requires a matching driver and host capability. False removes the grant on
+cold start and leaves the file in place. True requires both. The device works
+without Vulkan or a desktop. The adapter follows `TRAMES_VULKAN_DEVICE` by name
+when set. Set `TRAMES_VIDEO_TRACE=1` on the host to log the adapter and failures.
+
+This path supports progressive 8-bit H.264 4:2:0 with NV12 output. The guest
+driver passes picture parameters, scaling matrices and compressed slices to the
+native decoder. Frame reads and CPU mappings download on demand. Direct texture
+import into Vulkan and browser presentation remain separate work.
+
+Build the Linux driver probe with `cc runtime/tests/abi/guest/video_vaapi.c -ldl
+-o video-vaapi` and run it inside the environment. A libva and FFmpeg installation
+can also exercise the full API on an H.264 stream.
+
+```sh
+ffmpeg -xerror -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 \
+    -hwaccel_output_format vaapi -i sample.h264 -vf hwdownload,format=nv12 \
+    -c:v rawvideo -f framemd5 -
+```

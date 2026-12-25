@@ -425,7 +425,7 @@ pub(super) fn validate(config: &Manifest) -> Result<()> {
         return Err("this Windows session requires a Linux shell or systemd boot".into());
     }
     config.components.vulkan.resolve(true)?;
-    config.components.vaapi.resolve(false)?;
+    config.components.vaapi.resolve(true)?;
     config.components.thunking.resolve(false)?;
     if config.components.audio || config.components.audio_input {
         return Err("requested native audio is not yet available on Windows".into());
@@ -445,15 +445,18 @@ struct Prepared {
     _network: Option<trames_net::Fabric>,
 }
 // Both deployments select the same guest driver assets and toolkit defaults.
-fn graphics(config: &Manifest, vfs: &mut Vfs) -> Result<(bool, Vec<String>)> {
-    let bundle = std::env::var_os("TRAMES_GUEST_ASSETS")
+fn guest_bundle() -> Result<PathBuf> {
+    Ok(std::env::var_os("TRAMES_GUEST_ASSETS")
         .map(PathBuf::from)
         .unwrap_or(
             std::env::current_exe()?
                 .parent()
                 .ok_or("missing executable directory")?
                 .join("guest"),
-        );
+        ))
+}
+fn graphics(config: &Manifest, vfs: &mut Vfs) -> Result<(bool, Vec<String>)> {
+    let bundle = guest_bundle()?;
     let exists = |vfs: &mut Vfs, path: &[u8]| -> Result<bool> {
         match vfs.stat_at(-100, path) {
             Ok(_) => Ok(true),
@@ -535,11 +538,22 @@ fn prepare(
         registry::effective(directory, &r.config()?.defaults, &mut vfs)?
     };
     validate(&config)?;
-    let (vulkan, display_env) = if installing {
+    let (vulkan, mut display_env) = if installing {
         (false, Vec::new())
     } else {
         graphics(&config, &mut vfs)?
     };
+    let video = if installing {
+        false
+    } else {
+        trames_distro::prepare_vaapi(&guest_bundle()?, &mut vfs, &config.components.vaapi)?
+    };
+    if video {
+        display_env.extend([
+            "LIBVA_DRIVER_NAME=trames".into(),
+            "LIBVA_DRIVERS_PATH=/usr/local/lib/dri".into(),
+        ]);
+    }
     if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
@@ -645,6 +659,7 @@ fn prepare(
     }
     let mut options = trames_session::RuntimeOptions {
         vulkan_accelerator: vulkan,
+        video_accelerator: video,
         ..Default::default()
     };
     let memory = model::memory_mib(
