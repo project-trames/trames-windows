@@ -4,7 +4,7 @@ members = ["crates/trames-whpx", "crates/trames-windows", "crates/trames-win-gpu
 exclude = ["runtime"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.101"
 license = "GPL-3.0-or-later"
