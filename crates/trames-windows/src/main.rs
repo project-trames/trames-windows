@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg_attr(windows, feature(windows_process_extensions_inherit_handles))]
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 mod args;
 mod channel;
 use args::HELP;

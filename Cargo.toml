@@ -22,7 +22,6 @@ unsafe_op_in_unsafe_fn = "deny"
 lto = "thin"
 
 [patch.crates-io]
-smoltcp = { path = "runtime/vendor/smoltcp" }
 wayland-backend = { path = "runtime/vendor/wayland-backend" }
 wayland-sys = { path = "runtime/vendor/wayland-sys" }
 wayland-server = { path = "runtime/vendor/wayland-server" }
