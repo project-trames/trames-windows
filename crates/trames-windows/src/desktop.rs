@@ -8,6 +8,8 @@
 mod control;
 #[path = "../../../runtime/crates/trames-vfs/examples/session_disk.rs"]
 mod disk;
+#[path = "desktop_dxg.rs"]
+mod dxg;
 #[path = "../../../runtime/crates/trames-vulkan/examples/session_gpu/monitor.rs"]
 mod monitor;
 #[allow(dead_code)]

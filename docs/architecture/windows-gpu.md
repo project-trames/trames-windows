@@ -66,5 +66,16 @@ OpenGL。冷启动将它们安装到 guest 的 `/usr/local/lib/trames/graphics`�
 视频解码和 Windows 原生 ImageFds 扩展尚不包含在这条渲染路径中。GPU 内复制
 与每帧导入的性能优化可在保持现有租约契约的基础上继续推进。
 
-CUDA 的 `/dev/dxg` 路线仍处于研究阶段，实测边界与接入关卡见
-[可行性研究](../research/dxg-cuda-20261207.md)。
+## 实验性 CUDA
+
+Windows amd64 上的 Hosted 和 WHPX Guest 都可以显式启用 `/dev/dxg`。
+两者共用 Runtime 的 Linux DXG 实现，Guest 通过现有的 GPU 通道访问
+Windows 原生 D3DKMT。无头会话也能使用这条路径，开关与 Vulkan 独立。
+应用使用本机驱动提供的 Linux CUDA 和 NVML 文件，安装包不附带这些文件。
+
+目前已在 RTX 4070 SUPER 和驱动 610.88 上验证 PTX 计算及 Qwen3 embedding
+推理。此功能默认关闭，仅供独立环境中的可信应用使用。同一 Windows 进程中的
+Linux 进程共用 GPU 地址空间。准备步骤、验收和限制见
+[Windows CUDA](../../tests/gpu/README.md) 和
+[Runtime DXG](../../runtime/docs/architecture/dxg.md)。
+[最初的可行性研究](../research/dxg-cuda-20261207.md)记录了早期接入过程。

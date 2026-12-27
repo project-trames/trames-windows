@@ -557,7 +557,7 @@ fn prepare(
     if video {
         trames_distro::add_vaapi_environment(&mut display_env);
     }
-    if std::env::var_os("TRAMES_DXG_EXPERIMENTAL").is_some() {
+    if std::env::var("TRAMES_DXG_EXPERIMENTAL").as_deref() == Ok("1") {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
         vfs.enable_dxg(backend)?;
