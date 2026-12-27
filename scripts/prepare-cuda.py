@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+from xml.etree import ElementTree
 
 LIB = "/usr/lib/wsl/lib"
 DRIVERS = "/usr/lib/wsl/drivers"
@@ -103,13 +104,52 @@ def check_query(output, fields):
                     raise ValueError(f"Invalid NVML reading {key} ({value})")
 
 
+def check_report(output, samples):
+    """Check the full NVML report, including repeated rows omitted from CSV."""
+    report = ElementTree.fromstring(output)
+    devices = report.findall("gpu")
+    if (report.tag != "nvidia_smi_log" or not devices
+            or report.findtext("attached_gpus") != str(len(devices))):
+        raise ValueError("Incomplete NVIDIA device report")
+    # Unsupported hardware features may be N/A. A Linux transport error can
+    # appear as a field value even when nvidia-smi exits successfully.
+    problem = re.compile(r"GPU access blocked|Unknown Error|Insufficient Permissions|ERR!", re.I)
+    for field in report.iter():
+        text = (field.text or "").strip()
+        # The device-level accounting mode is readable. The Windows PID
+        # list is intentionally outside this grant, even in a full report.
+        if field.tag == "accounted_processes" and text == "GPU access blocked by the operating system":
+            continue
+        if problem.search(text):
+            raise ValueError(f"NVML reported {text} for {field.tag}")
+    if problem.search(samples):
+        raise ValueError("NVML could not read the utilization or clock history")
+    if "Number of Samples" not in samples:
+        raise ValueError("No NVML utilization or clock history")
+    clocks = []
+    for device in devices:
+        rows = device.findall("supported_clocks/supported_mem_clock")
+        if not rows:
+            raise ValueError("No supported memory clocks")
+        for row in rows:
+            memory = row.findtext("value", "")
+            graphics = [clock.text for clock in row.findall("supported_graphics_clock")]
+            if not graphics or not all(re.fullmatch(r"[0-9]+ MHz", value or "")
+                                       for value in [memory, *graphics]):
+                raise ValueError("Incomplete supported clock table")
+            clocks.append((device.get("id"), memory, graphics))
+    print(f"nvml_xml=PASS devices={len(devices)} memory_clocks={len(clocks)} "
+          f"graphics_clocks={sum(len(row[2]) for row in clocks)}")
+    return clocks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", required=True)
     parser.add_argument("--nvml", action="store_true", help="Also stage NVML and test basic GPU queries")
     parser.add_argument("--probe", type=Path, help="Also install and run the amd64 Linux cuda-vector ELF")
     parser.add_argument("--telemetry", action="store_true",
-                        help="Include NVML and require temperature, power, clocks and usage readings")
+                        help="Check NVML readings, full XML, supported clocks and sample history")
     parser.add_argument("--runtime-probe", type=Path,
                         help="Install and run the Linux cuda-runtime ELF for CUDA Runtime tests")
     parser.add_argument("--pytorch", metavar="GUEST_PYTHON",
@@ -195,6 +235,7 @@ def main():
     shell(f'for f in {" ".join(links)}; do '
           'if test ! -L "$f"; then ln -s libcuda.so.1 "$f"; fi; done')
     print(f"Verified {len(files)} files in {name}")
+    reference_clocks = None
     for kernel in (("hosted", "guest") if args.kernel == "both" else (args.kernel,)):
         if nvml:
             print(f"Checking NVML on {kernel}", flush=True)
@@ -203,6 +244,12 @@ def main():
                            kernel, True)
             print(output, end="")
             check_query(output, fields)
+            if args.telemetry:
+                clocks = check_report(shell("exec nvidia-smi -q -x", kernel, True),
+                                      shell("exec nvidia-smi -q -d UTILIZATION,CLOCK", kernel, True))
+                if reference_clocks is not None and clocks != reference_clocks:
+                    raise ValueError("Hosted and Guest supported clock tables differ")
+                reference_clocks = clocks
         for label, probe in probes.items():
             print(f"Running {probe} on {kernel}", flush=True)
             modes = RUNTIME_TESTS if label == "cuda-runtime" else ("",)

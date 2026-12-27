@@ -135,9 +135,13 @@ script runs each mode in a separate Linux process. All eleven modes require
 a passing result, including repeated unaligned host registration, unified
 memory, VMM aliases, three concurrent callers, graph replay, callbacks,
 asynchronous pool allocation and device reset. The optional `--telemetry`
-includes NVML and checks 32 fields for identity, memory, sensors,
-performance state, clocks, power and PCIe status. Use `--nvml` alone on
-hardware without all of the tested sensors.
+includes NVML and checks 32 CSV fields for identity, memory, sensors,
+performance state, clocks, power and PCIe status. It also parses the
+full `nvidia-smi -q -x` report, checks `-q -d UTILIZATION,CLOCK` history
+and compares all supported clock rows when testing both kernels.
+An unavailable optional feature may be reported as `N/A`. The read-only
+device grant excludes the `accounted_processes` list. Use `--nvml` alone
+on hardware without all the tested sensors or clock tables.
 
 ```powershell
 python scripts/prepare-cuda.py --environment cuda-dev --telemetry --probe target/cuda-vector --runtime-probe target/cuda-runtime
