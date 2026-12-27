@@ -73,8 +73,16 @@ Windows amd64 上的 Hosted 和 WHPX Guest 都可以显式启用 `/dev/dxg`。
 Windows 原生 D3DKMT。无头会话也能使用这条路径，开关与 Vulkan 独立。
 应用使用本机驱动提供的 Linux CUDA 和 NVML 文件，安装包不附带这些文件。
 
-目前已在 RTX 4070 SUPER 和驱动 610.88 上验证 PTX 计算及 Qwen3 embedding
-推理。此功能默认关闭，仅供独立环境中的可信应用使用。同一 Windows 进程中的
+为已准备好的环境运行 `trames-dev env run NAME --cuda -- /usr/bin/env nvidia-smi`。
+`run`、`start` 和 `restart` 都可以在环境名后加 `--cuda`。也可以紧跟在
+`--kernel hosted` 或 `--kernel guest` 后。启动时会将 `/usr/lib/wsl/lib`
+追加到 Linux 的 `PATH` 和 `LD_LIBRARY_PATH`。`env exec` 使用本次启动已有的设备权限。
+此开关不写入启动配置。没有设置旧版 Windows 环境变量
+`TRAMES_DXG_EXPERIMENTAL=1` 时，重启省略 `--cuda` 即可关闭。
+
+目前已在 RTX 4070 SUPER 和驱动 610.88 上验证 NVML 只读指标、CUDA Runtime
+12.9、显存虚拟地址映射、PyTorch 2.7 和 Qwen3 embedding 推理。
+此功能默认关闭，仅供独立环境中的可信应用使用。同一 Windows 进程中的
 Linux 进程共用 GPU 地址空间。准备步骤、验收和限制见
 [Windows CUDA](../../tests/gpu/README.md) 和
 [Runtime DXG](../../runtime/docs/architecture/dxg.md)。

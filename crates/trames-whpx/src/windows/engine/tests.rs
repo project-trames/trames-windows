@@ -611,6 +611,77 @@ fn native_registered_private_page_retires_old_gpa_before_hardware_reentry() {
     }
 }
 
+fn native_extent_setup(base: u64, length: u64) -> (Memory, Executor) {
+    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
+    memory.map(CODE, 4096, Permissions::RW).unwrap();
+    memory.write(CODE, LOAD).unwrap();
+    memory.protect(CODE, 4096, Permissions::RX).unwrap();
+    let prefix = if length == EXTENT { PAGE as u64 } else { 0 };
+    memory
+        .map(base - prefix, length + prefix, Permissions::RW)
+        .unwrap();
+    memory.prepare_hardware().unwrap();
+
+    let mut e = Executor::new().unwrap();
+    if prefix != 0 {
+        let mut view = memory.hardware_view().unwrap();
+
+        e.synchronize(&view).unwrap();
+        e.map_page(&mut view, base - prefix, Access::Write, CODE)
+            .unwrap();
+        drop(view);
+        memory.publish_joined().unwrap();
+    }
+    (memory, e)
+}
+
+#[test]
+fn dxg_pin_splits_bulk_and_dense_extents_across_cached_cpus() {
+    fn read(e: &mut Executor, m: &mut Memory, at: u64, expected: u64) {
+        let mut view = m.hardware_view().unwrap();
+        let mut cpu = X86_64UserState::for_exec(CODE, 0x7fff_ffff_e000);
+        cpu.regs.rdi = at;
+        let outcome = e.run(&mut cpu, &mut view, Duration::from_secs(1));
+        assert!(matches!(outcome, Outcome::Syscall { .. }), "{outcome:?}");
+        assert_eq!(cpu.regs.rbx, expected);
+        drop(view);
+        m.publish_joined().unwrap();
+    }
+    for (base, length) in [(DATA, RANGE), (DATA + EXTENT, EXTENT)] {
+        let (mut m, mut a) = native_extent_setup(base, length);
+        let mut b = Executor::new().unwrap();
+        let at = base + PAGE as u64;
+        read(&mut a, &mut m, base, 0);
+        let owner = a
+            .ranges()
+            .get(&base)
+            .unwrap_or_else(|| panic!("no extent at {base:#x} for {length} bytes"))
+            .owner
+            .upgrade()
+            .unwrap();
+        assert_eq!(owner.len() as u64, length);
+        m.write_array(at, 37u64.to_le_bytes()).unwrap();
+        read(&mut a, &mut m, at, 37);
+        read(&mut b, &mut m, at, 37);
+        let pin = m.pin_native_rw(at, PAGE).unwrap();
+        // SAFETY: the native pin is retained and both CPUs have joined.
+        unsafe {
+            assert_eq!(pin.pointer().cast::<u64>().read_volatile(), 37);
+            pin.pointer().cast::<u64>().write_volatile(71);
+        }
+        read(&mut b, &mut m, at, 71);
+        read(&mut a, &mut m, at, 71);
+        m.write_array(base, 43u64.to_le_bytes()).unwrap();
+        read(&mut b, &mut m, base, 43);
+        read(&mut a, &mut m, at + PAGE as u64, 0);
+        m.write_array(at, 91u64.to_le_bytes()).unwrap();
+        // SAFETY: no CPU actor and the original registration is still live.
+        assert_eq!(unsafe { pin.pointer().cast::<u64>().read_volatile() }, 91);
+        drop(pin);
+        read(&mut b, &mut m, at, 91);
+    }
+}
+
 #[test]
 fn native_range_execution_keeps_page_borrows_and_original_cow_bytes() {
     native_extent_execution(DATA, RANGE);
@@ -760,26 +831,7 @@ fn native_extent_execution(base: u64, length: u64) {
         drop(view);
         memory.publish_joined().unwrap();
     };
-    let mut memory = Memory::new(trames_memory::ADDRESS_LIMIT as usize);
-    memory.map(CODE, 4096, Permissions::RW).unwrap();
-    memory.write(CODE, LOAD).unwrap();
-    memory.protect(CODE, 4096, Permissions::RX).unwrap();
-    let prefix = if length == EXTENT { PAGE as u64 } else { 0 };
-    memory
-        .map(base - prefix, length + prefix, Permissions::RW)
-        .unwrap();
-    memory.prepare_hardware().unwrap();
-
-    let mut e = Executor::new().unwrap();
-    if prefix != 0 {
-        let mut view = memory.hardware_view().unwrap();
-
-        e.synchronize(&view).unwrap();
-        e.map_page(&mut view, base - prefix, Access::Write, CODE)
-            .unwrap();
-        drop(view);
-        memory.publish_joined().unwrap();
-    }
+    let (mut memory, mut e) = native_extent_setup(base, length);
     load(&mut e, &mut memory, 0);
     let owner = e.ranges()[&base].owner.upgrade().unwrap();
     assert_eq!(owner.len() as u64, length);

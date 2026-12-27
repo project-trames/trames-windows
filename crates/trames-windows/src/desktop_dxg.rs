@@ -3,14 +3,21 @@
 use super::monitor::Monitor;
 use std::sync::Arc;
 use trames_memory::SharedMapping;
-use trames_platform::dxg::{self, MappedMemory};
+use trames_platform::dxg::{self, Completion, MappedMemory};
+use trames_platform::fd::{AsRawFd, OwnedFd};
 use trames_vfs::dxg::wire::{Aperture, Server};
 use trames_vulkan::transport::GuestRam;
+use trames_wayland::device::Events;
+use windows_sys::Win32::System::Threading::{
+    CloseThreadpoolWait, CreateThreadpoolWait, SetThreadpoolWait, WaitForThreadpoolWaitCallbacks,
+    PTP_CALLBACK_INSTANCE, PTP_WAIT,
+};
 
 type Map = unsafe extern "C" fn(usize, *mut u8, usize, u32) -> i32;
 struct Window {
     ram: Arc<dyn GuestRam>,
     map: Map,
+    irq: Arc<dyn Events>,
 }
 struct Binding {
     pin: SharedMapping,
@@ -46,7 +53,70 @@ unsafe impl dxg::Sysmem for Sysmem {
         self.0.allocation_len()
     }
 }
+// One-shot Windows wait. The monitor's existing GPU interrupt ring wakes
+// the original Linux task or eventfd. No vCPU is held while the GPU runs.
+struct Signal {
+    irq: Arc<dyn Events>,
+    token: u64,
+    _completion: Arc<dyn Completion>,
+    _fd: OwnedFd,
+}
+struct Wait {
+    wait: PTP_WAIT,
+    _signal: Box<Signal>,
+}
+unsafe extern "system" fn signal(
+    _: PTP_CALLBACK_INSTANCE,
+    context: *mut std::ffi::c_void,
+    _: PTP_WAIT,
+    _: u32,
+) {
+    // SAFETY: Wait owns this allocation through disarm and callback drain.
+    let signal = unsafe { &*context.cast::<Signal>() };
+    signal
+        .irq
+        .post(trames_shared::display_wire::WakeItem::wake(signal.token));
+}
+impl Drop for Wait {
+    fn drop(&mut self) {
+        // SAFETY: last registration owner, still retaining both the handle
+        // and the callback context. No capability-table lock is held here.
+        unsafe {
+            SetThreadpoolWait(self.wait, std::ptr::null_mut(), std::ptr::null());
+            WaitForThreadpoolWaitCallbacks(self.wait, 1);
+            CloseThreadpoolWait(self.wait);
+        }
+    }
+}
 impl Aperture for Window {
+    fn watch(&self, token: u64, source: Arc<dyn Completion>) -> dxg::Result<Arc<dyn Send + Sync>> {
+        let fd = source.descriptor().map_err(|_| 5u32)?;
+        let handle = fd.as_raw_fd().handle().map_err(|_| 5u32)?;
+        let context = Box::new(Signal {
+            irq: self.irq.clone(),
+            token,
+            _completion: source,
+            _fd: fd,
+        });
+        // SAFETY: the boxed context is stable. A manual-reset KMT event
+        // remains signalled even when the driver finished before we armed.
+        let wait = unsafe {
+            CreateThreadpoolWait(
+                Some(signal),
+                std::ptr::from_ref(&*context).cast_mut().cast(),
+                std::ptr::null(),
+            )
+        };
+        if wait == 0 {
+            return Err(12);
+        }
+        let registration = Arc::new(Wait {
+            wait,
+            _signal: context,
+        });
+        unsafe { SetThreadpoolWait(wait, handle as _, std::ptr::null()) };
+        Ok(registration)
+    }
     fn pin(&self, token: u64, offset: u64, len: usize) -> dxg::Result<Arc<dyn dxg::Sysmem>> {
         let pin = self.ram.pin_buffer(token, offset, len).ok_or(22u32)?;
         Ok(Arc::new(Sysmem(pin)))
@@ -95,7 +165,14 @@ pub unsafe extern "C" fn session_gpu_dxg(monitor: &mut Monitor, map: Map) -> i32
         eprintln!("native DXG provider unavailable");
         return 0;
     };
-    let server = Server::new(native, Arc::new(Window { ram, map }));
+    let server = Server::new(
+        native,
+        Arc::new(Window {
+            ram,
+            map,
+            irq: monitor.interrupts(),
+        }),
+    );
     let trace = std::env::var("TRAMES_DXG_TRACE").as_deref() == Ok("1");
     monitor.service.dxg = Some(Arc::new(move |op, id, args, input, out| {
         let status = server.request(op, id, args, input, out);

@@ -401,6 +401,9 @@ unsafe impl HardwareStorage for Slot<EXTENT> {
 }
 // SAFETY: contiguous committed RAM, no accessible bytes outside this slot.
 unsafe impl HardwareRange for Slot<EXTENT> {
+    fn relocatable_subpages(&self) -> bool {
+        true
+    }
     fn len(&self) -> usize {
         EXTENT
     }

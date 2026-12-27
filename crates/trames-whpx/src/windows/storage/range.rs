@@ -157,6 +157,9 @@ unsafe impl HardwareStorage for Range {
 // SAFETY: one uniform demand-zero extent, with page offset gates and live host
 // residency metadata. Runtime owns admission and every partial mapping edit.
 unsafe impl HardwareRange for Range {
+    fn relocatable_subpages(&self) -> bool {
+        true
+    }
     fn len(&self) -> usize {
         LENGTH
     }

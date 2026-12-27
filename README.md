@@ -82,6 +82,8 @@ $launch.profile | ConvertTo-Json -Depth 8 -Compress | trames env kernel work set
 
 An explicit `env start NAME --kernel hosted` or a fully specified Guest command overrides only that launch. Foreground `env run` keeps its explicit deployment options.
 
+On Windows x64 with an NVIDIA GPU, follow the [CUDA setup and checks](tests/gpu/README.md#cuda-on-windows-dev) to stage the matching Linux driver files. Then use `trames-dev env run NAME --cuda -- /usr/bin/env nvidia-smi` in a trusted Dev environment. Hosted and WHPX Guest support this experimental launch grant. It is off by default and never saved to the environment.
+
 To bundle a Guest profile, set `TRAMES_SESSION_IMAGES` to a directory of matching amd64 WHPX session images before building. Run `scripts/build-gui.ps1 -Channel Stable -Release -PromoteStable` for a stable package. The images must come from the same Runtime revision as the monitor.
 
 With `session-4-4096.ram` installed, try `trames env run NAME --kernel guest --offline --cpus 4 --memory-mib 4096 -- /bin/true` on a stopped test environment. Use `--outbound` in place of `--offline` for outbound networking. Current product images also accept smaller CPU and memory requests within the environment limits.

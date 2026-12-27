@@ -2,7 +2,7 @@
 //! Argument validation and help have no registry, device or Runtime side effects.
 use std::ffi::OsString;
 pub const HELP: &str = "Trames for Windows (amd64 WHPX)\n\nUsage: trames <command>\n\nCommands:\n  doctor       Check native Windows/amd64 and WHPX availability\n  smoke        Check Runtime monitor, syscall, SIMD/TLS and page faults\n  run ELF [ARG...]  Run an amd64 Linux ELF\n  network      Manage named bridge networks (trames network --help)\n  env          Manage Linux environments (trames env --help)\n  --version    Show version\n  --help       Show help\n";
-pub const ENV_HELP: &str = "Usage: trames env <command>\n\n  list                             List environments as JSON\n  create NAME [--distro alpine|debian] [--archive FILE] [--rootfs FILE [--sha256 HASH]] [--init shell|systemd]\n              [--cpus all|N] [--memory auto|SIZE] [--clipboard on|off]\n              [--packages standard|development|minimal] [--config FILE]\n  backup NAME FILE                 Back up a stopped environment\n  restore NAME FILE                Verify and restore with a fresh identity\n  import-store NAME DIR            Copy a stopped private store\n  setup NAME --init systemd       Prepare systemd without changing boot mode\n  remove NAME                     Permanently delete a stopped environment\n  run NAME [--kernel hosted] [--pty|--no-pty] [-- COMMAND [ARG...]]\n  run NAME --kernel guest (--offline|--outbound|--host [--publish tcp|udp,HOST:PORT,GUEST_PORT]...) [--shares] [--pty] [--cpus N] [--memory-mib N] -- /COMMAND [ARG...]\n  start|restart NAME --kernel guest (--offline|--outbound|--host [--publish tcp|udp,HOST:PORT,GUEST_PORT]...) [--shares] [--cpus N] [--memory-mib N]\n  start|restart NAME [--kernel hosted]  Use the saved kernel or override it for this launch\n  kernel NAME                      Show the launch profile and revision\n  kernel NAME set REVISION         Save a JSON profile from stdin for subsequent launches\n  stop NAME                        Stop and sync an environment\n  exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n  shell NAME [OPTIONS]             Open a shell in a running environment\n  put NAME HOST GUEST [--executable]  Import a new file while stopped\n  publish NAME HOST:PORT GUEST_PORT [tcp|udp]\n  unpublish NAME HOST:PORT [tcp|udp]\n  grant NAME share ALIAS HOST ro|rw           Grant a Windows directory\n  grant NAME unshare ALIAS                    Revoke on next start\n  grant NAME [ports|clipboard on|off]         Show or update host grants\n  config                           Show or update cold configuration\n\nUse trames env exec --help or trames env config --help for details.\n";
+pub const ENV_HELP: &str = "Usage: trames env <command>\n\n  list                             List environments as JSON\n  create NAME [--distro alpine|debian] [--archive FILE] [--rootfs FILE [--sha256 HASH]] [--init shell|systemd]\n              [--cpus all|N] [--memory auto|SIZE] [--clipboard on|off]\n              [--packages standard|development|minimal] [--config FILE]\n  backup NAME FILE                 Back up a stopped environment\n  restore NAME FILE                Verify and restore with a fresh identity\n  import-store NAME DIR            Copy a stopped private store\n  setup NAME --init systemd       Prepare systemd without changing boot mode\n  remove NAME                     Permanently delete a stopped environment\n  run NAME [--cuda] [--kernel hosted] [--pty|--no-pty] [-- COMMAND [ARG...]]\n  run NAME [--cuda] --kernel guest (--offline|--outbound|--host [--publish tcp|udp,HOST:PORT,GUEST_PORT]...) [--shares] [--pty] [--cpus N] [--memory-mib N] -- /COMMAND [ARG...]\n  start|restart NAME [--cuda] --kernel guest (--offline|--outbound|--host [--publish tcp|udp,HOST:PORT,GUEST_PORT]...) [--shares] [--cpus N] [--memory-mib N]\n  start|restart NAME [--cuda] [--kernel hosted]  Use the saved kernel or override it for this launch\n  kernel NAME                      Show the launch profile and revision\n  kernel NAME set REVISION         Save a JSON profile from stdin for subsequent launches\n  stop NAME                        Stop and sync an environment\n  exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n  shell NAME [OPTIONS]             Open a shell in a running environment\n  put NAME HOST GUEST [--executable]  Import a new file while stopped\n  publish NAME HOST:PORT GUEST_PORT [tcp|udp]\n  unpublish NAME HOST:PORT [tcp|udp]\n  grant NAME share ALIAS HOST ro|rw           Grant a Windows directory\n  grant NAME unshare ALIAS                    Revoke on next start\n  grant NAME [ports|clipboard on|off]         Show or update host grants\n  config                           Show or update cold configuration\n\n--cuda enables experimental NVIDIA access for this launch only. Use a trusted environment with Linux driver files installed.\nUse trames env exec --help or trames env config --help for details.\n";
 pub const EXEC_HELP: &str = "Usage: trames env exec NAME [OPTIONS] [-- COMMAND [ARG...]]\n       trames env shell NAME [OPTIONS]\n\n  -t, --pty       Request the existing guest PTY\n  -T, --no-pty    Use separate binary stdin/stdout/stderr pipes\n  --user USER    Guest user (defaults to environment login)\n  --cwd PATH     Absolute guest working directory\n  --env KEY=VALUE Add a guest environment variable; repeatable\n\nDefault: PTY on a native console, byte pipes when redirected.\nNo COMMAND opens the environment's login shell. Start the environment first.\nCtrl+C and resize use the existing Runtime protocol; closing the connection\nterminates that command, leaving the resident environment running.\n";
 pub const CONFIG_HELP: &str = "Usage: trames env config <command>\n\n  fields                       List editable fields and types as JSON\n  get NAME [KEY]               Show configuration and revision, or one value\n  set NAME KEY VALUE [KEY VALUE...] [--preview] [--revision HASH]\n\nValues accept JSON (2, true, null, \"auto\") or plain strings (4GiB, root).\n--preview validates and prints changes without saving.\n--revision rejects an update if another editor changed the configuration.\nChanges apply on the next start; running guests keep their current settings.\nAtomic example: set NAME network.mode bridge network.bridge NAME\nWhole-table JSON is also supported: set NAME network '{\"mode\":\"bridge\",\"bridge\":\"NAME\",\"publish\":[]}'\n";
 pub const NETWORK_HELP: &str = "Usage: trames network <command>\n\n  ls [--json]\n  create NAME [--internal]\n  inspect NAME\n  remove NAME\n\nBridge mode uses Trames private networks. NAT enables outbound access;\n--internal retains bridge-local traffic and DNS without external forwarding.\n";
@@ -119,6 +119,31 @@ impl ConfigEdit {
         Ok(result)
     }
 }
+/// Consume the launch-only grant next to NAME or --kernel MODE. Never
+/// search the command or its arguments for host permissions.
+pub fn cuda_launch<T: AsRef<str> + Clone>(
+    args: &[T],
+) -> Result<(bool, std::borrow::Cow<'_, [T]>), String> {
+    use std::borrow::Cow;
+    let leading = args.first().is_some_and(|s| s.as_ref() == "--cuda");
+    let rest = &args[usize::from(leading)..];
+    let pos = if matches!(rest, [flag, _, ..] if flag.as_ref() == "--kernel") {
+        2
+    } else {
+        0
+    };
+    if rest.get(pos).is_some_and(|s| s.as_ref() == "--cuda") {
+        if leading || rest.get(pos + 1).is_some_and(|s| s.as_ref() == "--cuda") {
+            return Err("choose --cuda only once".into());
+        }
+        let mut options = rest.to_vec();
+        options.remove(pos);
+        Ok((true, Cow::Owned(options)))
+    } else {
+        Ok((leading, Cow::Borrowed(rest)))
+    }
+}
+
 pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
     let args = args
         .iter()
@@ -161,7 +186,6 @@ pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
         ["env", "backup" | "restore" | "import-store", _, _]
         | ["env", "list"]
         | ["env", "start" | "restart" | "stop" | "remove", _]
-        | ["env", "start" | "restart", _, "--kernel", "hosted"]
         | ["env" | "_manager", "kernel", _]
         | ["env" | "_manager", "kernel", _, "set", _]
         | ["env", "setup", _, "--init", "systemd"]
@@ -191,9 +215,18 @@ pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
             }
             Ok(None)
         }
-        ["env", "start" | "restart", _, "--kernel", "guest", ..]
-        | ["env", "_boot", _, _, "--kernel", "guest", ..] => Ok(None),
-        ["env", "run", _, ..] => Ok(None),
+        ["env", "start" | "restart", _, options @ ..] => {
+            let (_, options) = cuda_launch(options)?;
+            match options.as_ref() {
+                [] | ["--kernel", "hosted"] | ["--kernel", "guest", ..] => Ok(None),
+                _ => Err("invalid deployment; use trames env start --help".into()),
+            }
+        }
+        ["env", "_boot", _, _, "--kernel", "guest", ..] => Ok(None),
+        ["env", "run", _, options @ ..] => {
+            cuda_launch(options)?;
+            Ok(None)
+        }
         ["env", "exec" | "shell", _, rest @ ..] => {
             Exec::parse(&rest.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
             Ok(None)
@@ -205,14 +238,7 @@ pub fn preflight(args: &[OsString]) -> Result<Option<&'static str>, String> {
             ConfigEdit::parse(&rest.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
             Ok(None)
         }
-        [
-            "_manager",
-            "permission",
-            _,
-            "ports" | "clipboard",
-            "on" | "off",
-            _,
-        ] => Ok(None),
+        ["_manager", "permission", _, "ports" | "clipboard", "on" | "off", _] => Ok(None),
         ["_manager", "snapshot"]
         | ["_manager", "save" | "validate", _]
         | ["env", "_boot", _, _] => Ok(None),
@@ -298,6 +324,9 @@ mod tests {
             "_manager kernel demo set revision",
             "env restart demo",
             "env restart demo --kernel hosted",
+            "env start demo --cuda",
+            "env restart demo --kernel hosted --cuda",
+            "env start demo --cuda --kernel guest --offline",
             "env remove demo",
         ] {
             let argv = args
@@ -305,6 +334,35 @@ mod tests {
                 .map(OsString::from)
                 .collect::<Vec<_>>();
             assert_eq!(preflight(&argv), Ok(None));
+        }
+    }
+
+    #[test]
+    fn cuda_grant_never_comes_from_guest_arguments() {
+        for args in [
+            vec!["--", "--cuda"],
+            vec!["/bin/echo", "--cuda"],
+            vec!["--kernel", "hosted", "--", "/bin/sh", "--cuda"],
+            vec![
+                "--kernel",
+                "guest",
+                "--offline",
+                "--",
+                "/bin/echo",
+                "--cuda",
+            ],
+        ] {
+            let (granted, rest) = cuda_launch(&args).unwrap();
+            assert!(!granted);
+            assert_eq!(rest.as_ref(), args);
+        }
+        for args in [
+            ["--cuda", "--kernel", "hosted", "--", "--cuda"],
+            ["--kernel", "hosted", "--cuda", "--", "--cuda"],
+        ] {
+            let (granted, rest) = cuda_launch(&args).unwrap();
+            assert!(granted);
+            assert_eq!(rest.as_ref(), ["--kernel", "hosted", "--", "--cuda"]);
         }
     }
 
@@ -326,6 +384,11 @@ mod tests {
         }
         for args in [
             vec!["env", "stop"],
+            vec!["env", "start", "demo", "--cuda", "--cuda"],
+            vec![
+                "env", "run", "demo", "--cuda", "--kernel", "guest", "--cuda",
+            ],
+            vec!["env", "exec", "demo", "--cuda"],
             vec!["env", "remove"],
             vec!["env", "restore", "demo"],
             vec!["env", "create", "demo", "--packages", "unknown"],

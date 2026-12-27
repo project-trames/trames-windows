@@ -89,28 +89,75 @@ Expect the device name, driver, memory and
 loads PTX with the actual driver and checks every result, including the
 last partial block and a complete hardware queue slot wrap.
 
-For another application, set `TRAMES_DXG_EXPERIMENTAL=1` on the Windows
-process that **starts** the environment. Set the Linux library search path
-inside it. The following PowerShell block scopes the opt-in to these calls.
+### Run another application
+
+Use `--cuda` on the Windows command that launches the environment. It
+appends the Linux driver directory to `PATH` and `LD_LIBRARY_PATH` for
+the session. Supply an absolute executable to `env run`. The following
+commands use `/usr/bin/env` for name lookup.
 
 ```powershell
 $cli = "$env:LOCALAPPDATA\Programs\Trames\dev\trames.exe"
-$prior = $env:TRAMES_DXG_EXPERIMENTAL
+& $cli env run cuda-dev --cuda --kernel hosted --no-pty -- /usr/bin/env nvidia-smi
+& $cli env run cuda-dev --cuda --kernel guest --offline --cpus 4 --memory-mib 4096 -- /usr/bin/env nvidia-smi
+```
+
+For a resident session, enable CUDA on `start` or `restart`. Its Linux
+processes, including subsequent `exec` calls, share that grant.
+
+```powershell
+& $cli env start cuda-dev --cuda --kernel guest --offline --cpus 4 --memory-mib 4096
 try {
-    $env:TRAMES_DXG_EXPERIMENTAL = '1'
-    $cmd = @('/usr/bin/env', 'LD_LIBRARY_PATH=/usr/lib/wsl/lib',
-             '/usr/lib/wsl/lib/nvidia-smi', '--query-gpu=name,driver_version,memory.total',
-             '--format=csv,noheader')
-    & $cli env run cuda-dev --kernel hosted --no-pty -- @cmd
-    & $cli env run cuda-dev --kernel guest --offline --cpus 4 --memory-mib 4096 -- @cmd
+    & $cli env exec cuda-dev --no-pty -- /usr/bin/env nvidia-smi -L
 } finally {
-    $env:TRAMES_DXG_EXPERIMENTAL = $prior
+    & $cli env stop cuda-dev
 }
 ```
 
-Only basic NVML identification and memory queries have been verified.
-The default dashboard can show missing sensor and utilization data.
-See [DXG](../../runtime/docs/architecture/dxg.md) for supported layouts.
+Place the flag just after the environment name or after `--kernel MODE`.
+The flag is never saved. Without the legacy Windows process setting
+`TRAMES_DXG_EXPERIMENTAL=1`, restarting without the flag removes the
+device. Setting a variable inside Linux cannot enable it.
+
+### Optional CUDA Runtime and PyTorch checks
+
+Compile the CUDA Runtime probe on amd64 Linux with the CUDA 12.9 toolkit.
+Select the target architecture for your GPU. The command below targets
+the RTX 4070 SUPER. The link-time driver stub stays on the build machine.
+
+```sh
+nvcc --std=c++17 -O2 -arch=sm_89 -cudart=static -Xcompiler -pthread \
+    tests/gpu/cuda-runtime.cu -L/usr/local/cuda/lib64/stubs -lcuda -o cuda-runtime
+```
+
+Copy the executable to `target/cuda-runtime` on Windows. The preparation
+script runs each mode in a separate Linux process. All eleven modes require
+a passing result, including repeated unaligned host registration, unified
+memory, VMM aliases, three concurrent callers, graph replay, callbacks,
+asynchronous pool allocation and device reset. The optional `--telemetry`
+includes NVML and checks 32 fields for identity, memory, sensors,
+performance state, clocks, power and PCIe status. Use `--nvml` alone on
+hardware without all of the tested sensors.
+
+```powershell
+python scripts/prepare-cuda.py --environment cuda-dev --telemetry --probe target/cuda-vector --runtime-probe target/cuda-runtime
+```
+
+If CUDA-enabled PyTorch and cuDNN are installed in Linux, supply the
+absolute path of that environment's Python executable. The script
+copies only the test source in addition to the local driver components.
+The check uses synthetic tensors, verifies CUDA placement and compares
+the results with CPU reference values. No package or model download is
+required. The Python path below is an example.
+
+```powershell
+python scripts/prepare-cuda.py --environment cuda-dev --pytorch /opt/venv/bin/python3
+```
+
+Host process enumeration and clock or power changes are outside this
+grant. The process table in `nvidia-smi` cannot establish that a Windows
+GPU is idle. See [DXG](../../runtime/docs/architecture/dxg.md) for the
+supported layouts and shared address-space limits.
 
 ### Optional offline inference check
 

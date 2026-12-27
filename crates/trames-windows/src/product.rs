@@ -184,7 +184,7 @@ test -x /usr/bin/whiptail && test -x /bin/bash
         args.extend(["systemd".into(), "dbus".into()]);
     }
     println!("Preparing Debian packages: {}", args[4..].join(" "));
-    let mut prepared = prepare(r, directory, &args, false, true)?;
+    let mut prepared = prepare(r, directory, &args, HostedLaunch::Install)?;
     let mut output = super::memory::Output::new(super::console::Output::new()?, prepared.managed)?;
     let result = prepared.runtime.run(&mut output, u64::MAX);
     prepared.runtime.linux.vfs.sync()?;
@@ -515,13 +515,23 @@ fn graphics(config: &Manifest, vfs: &mut Vfs) -> Result<(bool, Vec<String>)> {
     }
     Ok((vulkan, environment))
 }
+enum HostedLaunch {
+    Install,
+    Run { cuda: bool },
+    Service,
+}
+
 fn prepare(
     r: &Registry,
     directory: &Path,
     arguments: &[String],
-    resident: bool,
-    installing: bool,
+    launch: HostedLaunch,
 ) -> Result<Prepared> {
+    let installing = matches!(launch, HostedLaunch::Install);
+    let resident = matches!(launch, HostedLaunch::Service);
+    let cuda = !installing
+        && (matches!(launch, HostedLaunch::Run { cuda: true })
+            || trames_distro::resident::cuda_requested());
     let mut vfs = Vfs::open_disk(directory.join("store"), DiskOptions::default())?;
     let config = if installing {
         // Provision as guest root even when repairing a broken PID 1 selection.
@@ -557,7 +567,7 @@ fn prepare(
     if video {
         trames_distro::add_vaapi_environment(&mut display_env);
     }
-    if std::env::var("TRAMES_DXG_EXPERIMENTAL").as_deref() == Ok("1") {
+    if cuda {
         let backend =
             trames_platform::dxg::backend().ok_or("native D3DKMT discovery is unavailable")?;
         vfs.enable_dxg(backend)?;
@@ -649,6 +659,9 @@ fn prepare(
         environment.push(format!("XDG_RUNTIME_DIR=/run/user/{}", login.uid));
     }
     environment.extend(display_env);
+    if cuda {
+        trames_distro::resident::add_cuda_environment(&mut environment);
+    }
     if systemd {
         environment.extend([
             "container=trames".into(),
@@ -782,14 +795,15 @@ fn complete<I: trames_linux::GuestOutput>(
     }
 }
 fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
-    let (guest, arguments) = match arguments {
+    let (cuda, options) = super::args::cuda_launch(arguments)?;
+    let (guest, arguments) = match options.as_ref() {
         [flag, kernel, rest @ ..] if flag == "--kernel" && kernel == "guest" => (
-            Some(trames_distro::resident::Foreground::parse(rest)?),
+            Some(trames_distro::resident::Foreground::parse(rest)?.with_cuda(cuda)),
             rest,
         ),
         [flag, kernel, rest @ ..] if flag == "--kernel" && kernel == "hosted" => (None, rest),
         [flag, ..] if flag == "--kernel" => return Err(trames_distro::resident::USAGE.into()),
-        _ => (None, arguments),
+        _ => (None, options.as_ref()),
     };
     let (terminal, arguments) = match arguments.split_first() {
         Some((flag, rest)) if flag == "--pty" => (Some(true), rest),
@@ -812,7 +826,7 @@ fn run(r: &Registry, name: &str, arguments: &[String]) -> Result<u8> {
         }
         return command.run(&config, &directory, vfs, available);
     }
-    let mut prepared = prepare(r, &directory, arguments, false, false)?;
+    let mut prepared = prepare(r, &directory, arguments, HostedLaunch::Run { cuda })?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
@@ -932,7 +946,7 @@ fn boot(r: &Registry, name: &str, ready: &str, options: &[String]) -> Result<u8>
             },
         );
     }
-    let mut prepared = prepare(r, &directory, &[], true, false)?;
+    let mut prepared = prepare(r, &directory, &[], HostedLaunch::Service)?;
     let socket = r.socket(&identity.uuid)?;
     let control_path = socket.with_extension("gui");
     let control = super::control::Server::bind(&control_path, prepared.wayland)?;
@@ -979,7 +993,8 @@ fn start(r: &Registry, name: &str, requested: &[String], restart: bool) -> Resul
         return Ok(());
     }
     trames_whpx::probe()?;
-    let options = deployment::resolve(r, &directory, requested)?;
+    let (cuda, requested) = super::args::cuda_launch(requested)?;
+    let options = deployment::resolve(r, &directory, &requested)?;
     if restart {
         stop_locked(r, &directory)?;
     }
@@ -997,6 +1012,9 @@ fn start(r: &Registry, name: &str, requested: &[String], restart: bool) -> Resul
         System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW},
     };
     let mut command = Command::new(std::env::current_exe()?);
+    if cuda {
+        command.env("TRAMES_DXG_EXPERIMENTAL", "1");
+    }
     command
         .args(["env", "_boot", &identity.uuid, &event])
         .args(options)

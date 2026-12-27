@@ -2,15 +2,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stage this PC's Windows CUDA components into an existing stopped Dev environment."""
 import argparse
+import csv
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 
 LIB = "/usr/lib/wsl/lib"
 DRIVERS = "/usr/lib/wsl/drivers"
+RUNTIME_TESTS = ("streams", "pinned", "pool", "graph", "mapped", "register", "managed",
+                 "callback", "reset", "threads", "vmm")
+BASIC_FIELDS = "name,driver_version,memory.total"
+TELEMETRY = ("memory.used,memory.free,temperature.gpu,utilization.gpu,utilization.memory,"
+             "fan.speed,power.draw,power.limit,pstate,clocks.sm,clocks.mem,compute_mode,"
+             "index,pci.bus_id,pci.device_id,pci.sub_device_id,vbios_version,compute_cap,"
+             "display_active,persistence_mode,memory.reserved,clocks.current.graphics,"
+             "clocks.max.sm,clocks.max.memory,power.default_limit,power.min_limit,"
+             "power.max_limit,pcie.link.gen.current,pcie.link.width.current")
 COMPONENTS = (
     "libcuda.so.1.1", "libnvdxgdmal.so.1", "libnvvamanager.so.1", "nvcubins.bin",
     "libnvidia-ptxjitcompiler.so.1", "libnvidia-nvvm.so.4",
@@ -76,13 +87,37 @@ def driver_files(nvml):
     return files
 
 
+def check_query(output, fields):
+    rows = list(csv.reader(output.splitlines(), skipinitialspace=True))
+    if not rows:
+        raise ValueError("No NVIDIA adapters returned")
+    keys = fields.split(",")
+    for row in rows:
+        if len(row) != len(keys):
+            raise ValueError(f"Expected {len(keys)} NVML fields, got {len(row)}")
+        for key, value in zip(keys, row):
+            if not value or value.startswith("[") or value in ("N/A", "ERR!"):
+                raise ValueError(f"Unavailable NVML field {key} ({value})")
+            if key.startswith(("memory.", "power.", "clocks.", "temperature.", "utilization.", "fan.")):
+                if not re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?(?: (?:MiB|W|MHz|%))?", value):
+                    raise ValueError(f"Invalid NVML reading {key} ({value})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", required=True)
     parser.add_argument("--nvml", action="store_true", help="Also stage NVML and test basic GPU queries")
     parser.add_argument("--probe", type=Path, help="Also install and run the amd64 Linux cuda-vector ELF")
+    parser.add_argument("--telemetry", action="store_true",
+                        help="Include NVML and require temperature, power, clocks and usage readings")
+    parser.add_argument("--runtime-probe", type=Path,
+                        help="Install and run the Linux cuda-runtime ELF for CUDA Runtime tests")
+    parser.add_argument("--pytorch", metavar="GUEST_PYTHON",
+                        help="Run the PyTorch probe with this absolute Linux Python path")
     parser.add_argument("--kernel", choices=("hosted", "guest", "both"), default="both")
     args = parser.parse_args()
+    if args.pytorch is not None and not args.pytorch.startswith("/"):
+        parser.error("--pytorch needs an absolute path in the Linux environment")
     local = Path(os.environ["LOCALAPPDATA"])
     app = local / "Programs/Trames/dev"
     if (app / "trames-channel").read_text().strip() != "dev":
@@ -91,10 +126,13 @@ def main():
     for key in ("TRAMES_HOME", "TRAMES_SESSION_DXG", "TRAMES_DXG_TRACE", "TRAMES_DXG_EXPERIMENTAL"):
         env.pop(key, None)
 
-    def cli(*argv, dxg=False):
-        settings = dict(env, TRAMES_DXG_EXPERIMENTAL="1") if dxg else env
-        return subprocess.check_output([app / "trames.exe", "env", *argv], env=settings,
-                                       timeout=300).decode("utf-8")
+    def cli(*argv):
+        try:
+            return subprocess.check_output([app / "trames.exe", "env", *argv], env=env,
+                                           timeout=300).decode("utf-8")
+        except subprocess.CalledProcessError as exc:
+            print(exc.output.decode("utf-8", errors="replace"), end="", flush=True)
+            raise
 
     listing = json.loads(cli("list"))
     if listing["channel"] != "dev" or not Path(listing["registry"]).samefile(local / "TramesDev"):
@@ -108,19 +146,29 @@ def main():
     def shell(command, kernel="hosted", dxg=False):
         opts = ("--no-pty",) if kernel == "hosted" else (
             "--offline", "--cpus", "4", "--memory-mib", "4096")
-        return cli("run", name, "--kernel", kernel, *opts, "--",
-                   "/bin/sh", "-ec", command, dxg=dxg)
+        return cli("run", name, *(["--cuda"] if dxg else []), "--kernel", kernel, *opts, "--",
+                   "/bin/sh", "-ec", command)
 
-    files = driver_files(args.nvml)
-    probe = None
-    if args.probe:
-        with args.probe.open("rb") as src:
+    nvml = args.nvml or args.telemetry
+    files = driver_files(nvml)
+    probes = {}
+    for binary, label in [(args.probe, "cuda-vector"), (args.runtime_probe, "cuda-runtime")]:
+        if binary is None:
+            continue
+        with binary.open("rb") as src:
             header = src.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[18:] != b"\x3e\x00":
-            raise SystemExit("--probe requires an amd64 Linux ELF")
-        probe = "/opt/cuda-vector-" + digest(args.probe)[:12]
-        files[probe] = args.probe.resolve()
-    # Paths used in shell commands are fixed or validated driver directory names.
+            raise SystemExit(f"{label} requires an amd64 Linux ELF")
+        probe = f"/opt/{label}-{digest(binary)[:12]}"
+        probes[label] = probe
+        files[probe] = binary.resolve()
+    if args.pytorch:
+        python = shlex.quote(args.pytorch)
+        shell(f"test -x {python} && test -f {python}")
+        source = Path(__file__).resolve().parents[1] / "tests/gpu/cuda-pytorch.py"
+        script = f"/opt/cuda-pytorch.py-{digest(source)[:12]}"
+        files[script] = source
+    # Paths in the inventory are fixed or validated driver directory names.
     # Preflight every existing destination before changing the guest.
     sums = {dest: digest(src) for dest, src in files.items()}
     links = [f"{LIB}/libcuda.so", f"{LIB}/libcuda.so.1.1"]
@@ -139,7 +187,7 @@ def main():
     shell('mkdir -p ' + ' '.join(sorted({p.rsplit("/", 1)[0] for p in files})))
     for dest, src in files.items():
         if dest not in existing:
-            executable = dest == probe or dest == f"{LIB}/nvidia-smi"
+            executable = dest in probes.values() or dest == f"{LIB}/nvidia-smi"
             cli("put", name, src, dest, *(["--executable"] if executable else []))
     verify = shell(f'sha256sum {" ".join(files)}')
     if {dest: sha for sha, dest in (line.split() for line in verify.splitlines())} != sums:
@@ -148,21 +196,29 @@ def main():
           'if test ! -L "$f"; then ln -s libcuda.so.1 "$f"; fi; done')
     print(f"Verified {len(files)} files in {name}")
     for kernel in (("hosted", "guest") if args.kernel == "both" else (args.kernel,)):
-        if args.nvml:
+        if nvml:
             print(f"Checking NVML on {kernel}", flush=True)
-            print(shell(f"export LD_LIBRARY_PATH={LIB}; exec {LIB}/nvidia-smi "
-                        "--query-gpu=name,driver_version,memory.total --format=csv,noheader",
-                        kernel, True), end="")
-        if probe:
-            print(f"Running {probe} on {kernel}", flush=True)
-            try:
-                output = shell(f"export LD_LIBRARY_PATH={LIB}; exec {probe}", kernel, True)
-            except subprocess.CalledProcessError as exc:
-                print(exc.output.decode("utf-8", errors="replace"))
-                raise
+            fields = BASIC_FIELDS + ("," + TELEMETRY if args.telemetry else "")
+            output = shell(f"exec nvidia-smi --query-gpu={fields} --format=csv,noheader",
+                           kernel, True)
             print(output, end="")
-            if "vector_add=PASS" not in output:
-                raise SystemExit(f"Missing result on {kernel}")
+            check_query(output, fields)
+        for label, probe in probes.items():
+            print(f"Running {probe} on {kernel}", flush=True)
+            modes = RUNTIME_TESTS if label == "cuda-runtime" else ("",)
+            for mode in modes:
+                expected = (f"cuda_runtime=PASS mode={mode}" if mode else
+                            "vector_add=PASS elements=65539 rounds=3 launches=1027")
+                output = shell(f"exec {probe} {mode}", kernel, True)
+                print(output, end="", flush=True)
+                if expected not in output.splitlines():
+                    raise SystemExit(f"Missing {expected} on {kernel}")
+        if args.pytorch:
+            print(f"Running {script} on {kernel}", flush=True)
+            output = shell(f"exec {python} -u {script}", kernel, True)
+            print(output, end="", flush=True)
+            if "pytorch_cuda=PASS" not in output.splitlines():
+                raise SystemExit(f"PyTorch check failed on {kernel}")
 
 
 if __name__ == "__main__":

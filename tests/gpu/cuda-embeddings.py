@@ -13,8 +13,8 @@ import subprocess
 RUN = r"""
 set -eu
 cd /opt/tei-cuda
-export PATH=/usr/lib/wsl/lib:$PWD:$PATH
-export LD_LIBRARY_PATH=/usr/lib/wsl/lib:$PWD/lib
+export PATH=$PWD:$PATH
+export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/lib
 export HF_HUB_OFFLINE=1 TOKENIZATION_WORKERS=2 RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2
 export NO_COLOR=1
 if { exec 3<>/dev/tcp/127.0.0.1/17891; } 2>/dev/null; then
@@ -99,13 +99,12 @@ def main():
     ):
         raise SystemExit("Choose a stopped Dev environment")
     reference = check(json.loads(args.reference.read_bytes())) if args.reference else None
-    env["TRAMES_DXG_EXPERIMENTAL"] = "1"
     for kernel, opts in [
         ("hosted", ["--no-pty"]),
         ("guest", ["--offline", "--cpus", "4", "--memory-mib", "4096"]),
     ]:
         proc = subprocess.run([
-            *cli, "run", args.environment, "--kernel", kernel, *opts, "--",
+            *cli, "run", args.environment, "--cuda", "--kernel", kernel, *opts, "--",
             "/usr/bin/timeout", "-k", "6", "250", "/bin/bash", "-c", RUN,
         ], env=env, capture_output=True, timeout=280)
         try:
