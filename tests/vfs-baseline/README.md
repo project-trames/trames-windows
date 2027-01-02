@@ -2,7 +2,7 @@
 
 A 4 KiB cyclic read in the private WHPX Guest went from **1,188 to 29 MiB/s** when its working set grew from 256 to 257 pages. Three runs at 257 pages ranged from 28.86 to 30.01 MiB/s. A second experiment held the working set at 2 MiB. Splitting it between two files brought throughput from 28.69 to 1,188 MiB/s. This is the first issue to investigate for page-oriented databases.
 
-[All 72 medians](summary.csv) · [1,332 measurements from 51 invocations](runs.csv) · [Test program](vfs.c)
+[All 72 medians](summary.csv) · [1,332 measurements from 51 invocations](runs.csv) · [Test program](vfs.c) · [Read-ahead experiment and VFS plan](study/README.md)
 
 ## Environment and limits
 
