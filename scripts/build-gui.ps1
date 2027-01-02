@@ -3,6 +3,7 @@ param(
     [string]$TargetDirectory = 'runtime\target',
     [ValidateSet('Dev','Stable')][string]$Channel = 'Dev',
     [switch]$Install,
+    [switch]$ReadProbe,
     [switch]$PromoteStable
 )
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,10 @@ if ($Channel -eq 'Stable' -and -not $PromoteStable) { throw 'Use -PromoteStable 
 . (Join-Path $PSScriptRoot 'native-build-env.ps1')
 $toolchain = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]+)"').Matches[0].Groups[1].Value
 $arguments = @('run', $toolchain, 'cargo', 'build', '--locked', '--workspace', '--target-dir', $TargetDirectory)
+if ($ReadProbe) {
+    if ($Channel -ne 'Dev') { throw 'Read diagnostics require Dev.' }
+    $arguments += @('--features', 'trames-vfs/read-probe')
+}
 $profile = 'debug'
 if ($Release) { $arguments += '--release'; $profile = 'release' }
 # Build all Release targets together so the monitor and product share the
